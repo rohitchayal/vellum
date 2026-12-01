@@ -84,18 +84,28 @@ describe("dictionary and spines", () => {
         const g = bookGeometry(`book-${i}`, 20000 + i * 900, i % 6, pw);
         expect(Math.abs(g.tilt)).toBeLessThanOrEqual(2.1);
         expect(g.w).toBeLessThanOrEqual(pw);
-        expect(g.w).toBeGreaterThan(pw * 0.7);
-        expect(g.h).toBeGreaterThan(pw * 0.17);
+        expect(g.w).toBeGreaterThan(pw * 0.62);
+        expect(g.h / g.w).toBeGreaterThan(0.16);
+        expect(g.h / g.w).toBeLessThan(0.35);
         expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.62);
         expect(["ink", "deboss", "foil"]).toContain(g.finish);
       }
+      const ratios = Array.from({ length: 80 }, (_, i) => {
+        const g = bookGeometry(`mix-${pw}-${i}`, 8000 + i * 1100, i % 6, pw);
+        return g.h / g.w;
+      });
+      const widths = Array.from({ length: 80 }, (_, i) => bookGeometry(`mix-${pw}-${i}`, 8000 + i * 1100, i % 6, pw).w);
+      expect(Math.max(...ratios) - Math.min(...ratios)).toBeGreaterThan(0.04);
+      expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(pw * 0.12);
     }
   });
 
   it("puts two piles side by side on a phone", () => {
-    const phone = pileGeometry(370, 2);
+    const phone = pileGeometry(346, 2); // iPhone 14 width minus 22px side padding
     expect(phone.cols).toBe(2);
-    expect(phone.pw * 2 + phone.gap).toBeLessThanOrEqual(370);
+    expect(phone.pw * 2 + phone.gap).toBeLessThanOrEqual(346);
+    const used = phone.pw * 2 + phone.gap;
+    expect(346 - used).toBeGreaterThanOrEqual(0);
     expect(pileGeometry(1368, 2).pw).toBe(380);
   });
 

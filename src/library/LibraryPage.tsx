@@ -157,7 +157,7 @@ export function LibraryPage({
     if (canvas.width !== Math.round(size * dpr) || canvas.height !== Math.round(tall * dpr)) { canvas.width = Math.round(size * dpr); canvas.height = Math.round(tall * dpr); }
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#efeae3";
+    ctx.fillStyle = "#efe4de";
     ctx.fillRect(0, 0, size, tall);
     ctx.translate(size / 2, tall / 2);
     ctx.scale(loupe.mag, loupe.mag);
