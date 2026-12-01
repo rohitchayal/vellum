@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Point
 import { importBook } from "./importBook";
 import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
 import { dressPile } from "../spine/palette";
-import { loadSpineFonts, paintInto, PAD, sprite, spriteSize, type BookSpec } from "../spine/render";
+import { loadSpineFonts, paintInto, PAD, sprite, spriteSize, titleBoxes, type BookSpec } from "../spine/render";
 import { loadBytes } from "../storage/files";
 import type { BookRecord, Settings } from "../storage/db";
 
@@ -101,8 +101,11 @@ export function LibraryPage({
   const geometry = pileGeometry(stageWidth || 360, piles.length);
   const layouts = useMemo(() => {
     const map = new Map<string, BookLayout>();
+    let previous = new Set<number>();
     piles.forEach((pile, pileIndex) => {
-      const dress = dressPile(pile);
+      // Neighbouring piles lean on different colours, so the library reads as many books.
+      const dress = dressPile(pile, previous);
+      previous = new Set(dress.map((item) => item.swatch));
       pile.forEach((book, index) => {
         const g = bookGeometry(book.id, book.wordCount, index, geometry.pw);
         const spec: BookSpec = {
@@ -130,12 +133,14 @@ export function LibraryPage({
   // Warm the magnified sprites while the reader is still looking, so the first press is instant.
   useEffect(() => {
     if (!fontsReady || settings.view !== "piles") return;
-    const scale = loupeScale();
     const queue = [...layouts.values()];
     let handle = 0;
     const step = () => {
       const started = performance.now();
-      while (queue.length && performance.now() - started < 6) sprite(queue.shift()!.spec, scale);
+      while (queue.length && performance.now() - started < 6) {
+        const spec = queue.shift()!.spec;
+        sprite(spec, loupeScale(magFor(spec, window.innerWidth < 600 ? PHONE_LENS : DESK_LENS)));
+      }
       if (queue.length) handle = window.setTimeout(step, 16);
     };
     handle = window.setTimeout(step, 250);
@@ -148,15 +153,16 @@ export function LibraryPage({
     if (!loupe || !canvas) return;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     const size = loupe.size;
-    if (canvas.width !== Math.round(size * dpr)) { canvas.width = Math.round(size * dpr); canvas.height = Math.round(size * dpr); }
+    const tall = loupe.height;
+    if (canvas.width !== Math.round(size * dpr) || canvas.height !== Math.round(tall * dpr)) { canvas.width = Math.round(size * dpr); canvas.height = Math.round(tall * dpr); }
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#efeae3";
-    ctx.fillRect(0, 0, size, size);
-    ctx.translate(size / 2, size / 2);
-    ctx.scale(MAG, MAG);
+    ctx.fillRect(0, 0, size, tall);
+    ctx.translate(size / 2, tall / 2);
+    ctx.scale(loupe.mag, loupe.mag);
     ctx.translate(-loupe.cx, -loupe.cy);
-    const scale = loupeScale();
+    const scale = loupeScale(loupe.mag);
     const nodes = [...document.querySelectorAll<HTMLElement>(`[data-pile="${loupe.pile}"] [data-testid=book]`)].reverse();
     for (const node of nodes) {
       const layout = specsRef.current.get(node.dataset.id || "");
@@ -186,17 +192,31 @@ export function LibraryPage({
     if (!layout) return;
     const rect = element.getBoundingClientRect();
     const phone = window.innerWidth < 600;
-    const size = phone ? 136 : 168;
-    const cx = Math.min(Math.max(fingerX, rect.left + size / MAG / 2 - 6), rect.right - size / MAG / 2 + 6);
+    // A round lens on the phone, as in the mockup; a wider capsule on desktop where spines are long.
+    const size = phone ? PHONE_LENS : DESK_LENS;
+    const height = phone ? PHONE_LENS : DESK_LENS_H;
+    const mag = magFor(layout.spec, size);
+    // Centre on the title so the whole name reads in the lens; follow the finger a little.
+    const box = titleBoxes.get(layout.spec.key);
+    const art = element.querySelector("canvas")?.getBoundingClientRect();
+    const titleX = box && art ? art.left + box.cx : rect.left + rect.width / 2;
+    const titleWidth = box?.width || rect.width * 0.6;
+    const visible = size / mag;
+    // A title that fits sits centred in the lens; a longer one pans under the finger like a real loupe.
+    const cx = titleWidth * 1.04 <= visible
+      ? titleX + Math.max(-1, Math.min(1, (fingerX - titleX) / (rect.width / 2))) * rect.width * 0.05
+      : Math.min(Math.max(fingerX, titleX - titleWidth / 2 + visible / 2 - 10), titleX + titleWidth / 2 - visible / 2 + 10);
     const cy = rect.top + rect.height / 2;
     const left = Math.min(Math.max(8, cx - size / 2), window.innerWidth - size - 8);
-    const top = Math.max(8, rect.top - size - (phone ? 26 : 18));
+    // Above the whole pile, like the mockup, so the lens never hides another spine.
+    const pileTop = element.closest(".pile")?.querySelector("[data-testid=book]")?.getBoundingClientRect().top ?? rect.top;
+    const top = Math.max(8, Math.min(rect.top, pileTop) - height - (phone ? 22 : 18) - Math.round(layout.spec.ey));
     if (activeId.current !== id) {
       activeId.current = id;
       navigator.vibrate?.(10);
     }
     setActive(id);
-    setLoupe({ id, pile: layout.pile, cx, cy, left, top, size });
+    setLoupe({ id, pile: layout.pile, cx, cy, left, top, size, height, mag });
   }
 
   function bookFromPoint(x: number, y: number): HTMLElement | null {
@@ -225,10 +245,19 @@ export function LibraryPage({
           <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`}</div>
         </div>
         <div className="tools">
-          <div className="view-toggle">
-            <button className={settings.view === "piles" ? "on" : ""} onClick={() => onSettings({ ...settings, view: "piles" })}>Piles</button>
-            <span>|</span>
-            <button className={settings.view === "covers" ? "on" : ""} onClick={() => onSettings({ ...settings, view: "covers" })}>Covers</button>
+          <div className="view-switch">
+            <div className="view-toggle">
+              <button className={settings.view === "piles" ? "on" : ""} onClick={() => onSettings({ ...settings, view: "piles" })}>Piles</button>
+              <span>|</span>
+              <button className={settings.view === "covers" ? "on" : ""} onClick={() => onSettings({ ...settings, view: "covers" })}>Covers</button>
+            </div>
+            <button
+              className={`switch${settings.view === "covers" ? " right" : ""}`}
+              role="switch"
+              aria-checked={settings.view === "covers"}
+              aria-label="Show covers"
+              onClick={() => onSettings({ ...settings, view: settings.view === "covers" ? "piles" : "covers" })}
+            ><i /></button>
           </div>
           <button className="add" onClick={() => input.current?.click()}>Add</button>
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
@@ -309,8 +338,8 @@ export function LibraryPage({
         )}
       </div>
       {loupe ? (
-        <div className="loupe" data-testid="loupe" style={{ left: loupe.left, top: loupe.top, width: loupe.size, height: loupe.size }}>
-          <canvas ref={loupeCanvas} style={{ width: loupe.size, height: loupe.size }} />
+        <div className={`loupe${loupe.height < loupe.size ? " capsule" : ""}`} data-testid="loupe" style={{ left: loupe.left, top: loupe.top, width: loupe.size, height: loupe.height }}>
+          <canvas ref={loupeCanvas} style={{ width: loupe.size, height: loupe.height }} />
           <span className="loupe-shine" />
         </div>
       ) : null}
@@ -320,10 +349,19 @@ export function LibraryPage({
   );
 }
 
-const MAG = 1.75;
+const PHONE_LENS = 160;
+const DESK_LENS = 320;
+const DESK_LENS_H = 124;
 
-function loupeScale() {
-  return Math.min(3, window.devicePixelRatio || 1) * MAG;
+/** Enough magnification to make the spine plainly bigger, but the whole title still fits the lens. */
+function magFor(spec: BookSpec, size: number) {
+  const width = titleBoxes.get(spec.key)?.width || spec.w * 0.6;
+  const floor = size > PHONE_LENS ? 1.4 : 1.2;
+  return Math.max(floor, Math.min(2.2, Math.round(((size * 0.8) / width) * 20) / 20));
+}
+
+function loupeScale(mag: number) {
+  return Math.min(3, window.devicePixelRatio || 1) * Math.ceil(mag * 2) / 2;
 }
 
 type BookLayout = { spec: BookSpec; shift: number; tilt: number; pile: number; index: number };
@@ -336,6 +374,8 @@ type Loupe = {
   left: number;
   top: number;
   size: number;
+  height: number;
+  mag: number;
 };
 
 const BookArt = memo(function BookArt({ spec, scale, ready }: { spec: BookSpec; scale: number; ready: boolean }) {
@@ -344,6 +384,7 @@ const BookArt = memo(function BookArt({ spec, scale, ready }: { spec: BookSpec; 
     if (!ready || !ref.current) return;
     const started = performance.now();
     paintInto(ref.current, spec, scale);
+    ref.current.dataset.painted = "1";
     const perf = window.__vellumPerf || {};
     window.__vellumPerf = { ...perf, spriteMs: Math.round(((perf as { spriteMs?: number }).spriteMs || 0) + performance.now() - started) };
   }, [spec.key, spec.w, spec.h, scale, ready]);

@@ -22,8 +22,6 @@ export const SWATCHES: Swatch[] = [
   { color: "#245f6c", ink: LIGHT_INK, materials: ["cloth", "paper"] }, // teal
   { color: "#e6dac0", ink: DARK_INK, materials: ["linen", "paper"] }, // cream
   { color: "#3f6fb0", ink: LIGHT_INK, materials: ["paper", "cloth"] }, // cornflower
-  { color: "#6a2848", ink: LIGHT_INK, materials: ["cloth", "leather"] }, // plum
-  { color: "#6c7429", ink: LIGHT_INK, materials: ["linen", "cloth"] }, // olive
 ];
 
 export type Dress = { color: string; ink: string; material: Material; swatch: number };
@@ -32,12 +30,14 @@ export type Dress = { color: string; ink: string; material: Material; swatch: nu
  * Pick bold, clearly different colours for every book in one pile.
  * A book keeps the swatch nearest its cover colour when no neighbour already wears it.
  */
-export function dressPile(books: { id: string; color: string; coverMime?: string }[]): Dress[] {
+export function dressPile(books: { id: string; color: string; coverMime?: string }[], avoid: Set<number> = new Set()): Dress[] {
   const used = new Set<number>();
   const out: Dress[] = [];
   books.forEach((book, index) => {
     const random = rng(hashString(book.id) ^ 0x9e3779b9);
-    const ok = (i: number) => !used.has(i) && out.every((other) => hueGap(SWATCHES[i].color, other.color) > 30 || Math.abs(lum(SWATCHES[i].color) - lum(other.color)) > 0.3);
+    const score = (i: number) => out.reduce((low, other) => Math.min(low, hueGap(SWATCHES[i].color, other.color) + Math.abs(lum(SWATCHES[i].color) - lum(other.color)) * 160), 999);
+    let strict = true;
+    const ok = (i: number) => !used.has(i) && score(i) > 52 && (!strict || !avoid.has(i));
     let pick = -1;
     if (book.coverMime) {
       const near = SWATCHES.map((s, i) => [distance(s.color, book.color), i] as const).sort((a, b) => a[0] - b[0])[0];
@@ -49,7 +49,20 @@ export function dressPile(books: { id: string; color: string; coverMime?: string
         const i = (start + step * 7) % SWATCHES.length;
         if (ok(i)) { pick = i; break; }
       }
-      if (pick < 0) pick = start;
+    }
+    if (pick < 0) {
+      strict = false;
+      const start = Math.floor(random() * SWATCHES.length);
+      for (let step = 0; step < SWATCHES.length; step++) {
+        const i = (start + step * 7) % SWATCHES.length;
+        if (ok(i)) { pick = i; break; }
+      }
+    }
+    if (pick < 0) {
+      // Nothing is comfortably different: take the unused colour furthest from the rest.
+      let best = -1;
+      SWATCHES.forEach((_, i) => { if (!used.has(i) && (best < 0 || score(i) > score(best))) best = i; });
+      pick = best < 0 ? Math.floor(random() * SWATCHES.length) : best;
     }
     used.add(pick);
     const swatch = SWATCHES[pick];

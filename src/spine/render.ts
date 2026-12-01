@@ -28,6 +28,9 @@ export type BookSpec = {
 
 export const PAD = 14;
 
+/** Where the title sits on each sprite (css px from the sprite's left edge), for the loupe. */
+export const titleBoxes = new Map<string, { cx: number; width: number }>();
+
 export function spriteSize(spec: BookSpec) {
   return { width: Math.ceil(spec.w + spec.ex + PAD * 2), height: Math.ceil(spec.h + spec.ey + PAD * 2) };
 }
@@ -49,8 +52,8 @@ export const FONTS = [
   { family: "'Newsreader Variable', Newsreader, Georgia, serif", weight: 600, style: "normal", caps: false, track: -0.01, scale: 1 },
   { family: "'Playfair Display Variable', 'Playfair Display', Georgia, serif", weight: 700, style: "normal", caps: false, track: 0, scale: 0.98 },
   { family: "'Newsreader Variable', Newsreader, Georgia, serif", weight: 500, style: "italic", caps: false, track: 0, scale: 1.04 },
-  { family: "Outfit Variable, Outfit, 'Helvetica Neue', sans-serif", weight: 600, style: "normal", caps: true, track: 0.14, scale: 0.72 },
-  { family: "'Playfair Display Variable', 'Playfair Display', Georgia, serif", weight: 600, style: "normal", caps: true, track: 0.06, scale: 0.8 },
+  { family: "Outfit Variable, Outfit, 'Helvetica Neue', sans-serif", weight: 600, style: "normal", caps: true, track: 0.12, scale: 0.78 },
+  { family: "'Playfair Display Variable', 'Playfair Display', Georgia, serif", weight: 600, style: "normal", caps: true, track: 0.05, scale: 0.86 },
   { family: "UnifrakturMaguntia, 'Old English Text MT', serif", weight: 400, style: "normal", caps: false, track: 0, scale: 1.08 },
 ] as const;
 
@@ -179,6 +182,30 @@ function overlay(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, alpha
   ctx.restore();
 }
 
+/**
+ * The colour and its weave baked together into one small tile, so a face is a single
+ * plain pattern fill instead of several blended passes. Cheap on every engine.
+ */
+function cloth(ctx: CanvasRenderingContext2D, material: Material, color: string) {
+  const source = tile(`cloth|${material}|${color}`, 128, (t) => {
+    t.fillStyle = color;
+    t.fillRect(0, 0, 128, 128);
+    if (material !== "marble") texture(t, material, 0, 0, 128, 128);
+    else overlay(t, grain(), 0.12, 1, "overlay", 0, 0, 128, 128);
+  });
+  return pattern(ctx, source, 0.75);
+}
+
+function speckle() {
+  return tile("speckle", 128, (ctx, random) => {
+    for (let i = 0; i < 1400; i++) {
+      const light = random() > 0.5;
+      ctx.fillStyle = light ? `rgba(255,255,255,${random() * 0.12})` : `rgba(0,0,0,${random() * 0.14})`;
+      ctx.fillRect(random() * 128, random() * 128, 0.7, 0.7);
+    }
+  });
+}
+
 function texture(ctx: CanvasRenderingContext2D, material: Material, x: number, y: number, w: number, h: number, strength = 1) {
   if (material === "cloth") overlay(ctx, weave(true), 0.38 * strength, 0.7, "overlay", x, y, w, h);
   if (material === "linen") overlay(ctx, weave(false), 0.5 * strength, 0.75, "overlay", x, y, w, h);
@@ -261,14 +288,20 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   const board = Math.max(1.6, H * 0.075);
 
   // Soft contact shadow under the book (lands on the book below or the table).
-  ctx.save();
-  ctx.shadowColor = "rgba(24,15,6,0.55)";
-  ctx.shadowBlur = Math.max(5, H * 0.24);
-  ctx.shadowOffsetY = Math.max(2.5, H * 0.08);
-  ctx.fillStyle = "rgba(28,18,8,0.5)";
-  poly(ctx, [[fx - ex + 2, fy + H - ey - 2], [fx + 3, fy + H - 3], [fx + W - 3, fy + H - 3], [fx + W - 3, fy + H - 8], [fx - ex + 2, fy + H - ey - 8]]);
+  // Drawn as gradients rather than a canvas shadow blur, which is slow without a GPU.
+  const drop = Math.max(5, H * 0.26);
+  const under = ctx.createLinearGradient(0, fy + H - 2, 0, fy + H + drop);
+  under.addColorStop(0, "rgba(24,15,6,0.5)");
+  under.addColorStop(0.35, "rgba(24,15,6,0.22)");
+  under.addColorStop(1, "rgba(24,15,6,0)");
+  ctx.fillStyle = under;
+  poly(ctx, [[fx - ex + 1, fy + H - ey - 2], [fx + 1, fy + H - 2], [fx + W - 1, fy + H - 2], [fx + W + drop * 0.25, fy + H + drop], [fx - drop * 0.2, fy + H + drop], [fx - ex - drop * 0.3, fy + H - ey + drop * 0.6]]);
   ctx.fill();
-  ctx.restore();
+  const tip = ctx.createRadialGradient(fx + W, fy + H, 0, fx + W, fy + H, drop);
+  tip.addColorStop(0, "rgba(24,15,6,0.25)");
+  tip.addColorStop(1, "rgba(24,15,6,0)");
+  ctx.fillStyle = tip;
+  ctx.fillRect(fx + W - drop, fy + H - drop, drop * 2, drop * 2);
 
   // Left end: board edges with the head of the page block between them.
   const end: Pt[] = [[fx, fy], [fx, fy + H], [fx - ex, fy + H - ey], [fx - ex, fy - ey]];
@@ -293,9 +326,9 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.fillStyle = paper;
   ctx.fillRect(fx - ex - 1, fy - ey - 1, ex + 2, H + ey + 2);
   // individual leaves, running front to back
-  const leaves = Math.max(6, Math.floor((H - board * 2) / 1.15));
-  for (let i = 0; i < leaves; i++) {
-    const yy = fy + board + ((H - board * 2) * (i + 0.5)) / leaves;
+  const sheets = Math.max(6, Math.floor((H - board * 2) / 1.15));
+  for (let i = 0; i < sheets; i++) {
+    const yy = fy + board + ((H - board * 2) * (i + 0.5)) / sheets;
     ctx.strokeStyle = `rgba(120,98,64,${0.1 + random() * 0.22})`;
     ctx.lineWidth = 0.35 + random() * 0.35;
     ctx.beginPath();
@@ -325,10 +358,9 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.save();
   poly(ctx, top);
   ctx.clip();
-  ctx.fillStyle = mix(s.color, light ? 0.04 : 0.1, "white");
+  ctx.fillStyle = cloth(ctx, s.material, mix(s.color, light ? 0.04 : 0.1, "white"));
   ctx.fillRect(fx - ex, fy - ey, W + ex, ey);
   if (s.material === "marble") marble(ctx, hashString(s.key + "top"), fx - ex, fy - ey, W + ex, ey + 1);
-  texture(ctx, s.material, fx - ex, fy - ey, W + ex, ey);
   const sheen = ctx.createLinearGradient(fx - ex, fy - ey, fx + W * 0.7, fy);
   sheen.addColorStop(0, "rgba(255,255,255,0.22)");
   sheen.addColorStop(0.5, "rgba(255,255,255,0.06)");
@@ -346,20 +378,19 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   roundRect(ctx, fx, fy, W, H, Math.min(3, H * 0.08));
   ctx.save();
   ctx.clip();
-  ctx.fillStyle = s.color;
+  ctx.fillStyle = cloth(ctx, s.material, s.color);
   ctx.fillRect(fx, fy, W, H);
   if (s.material === "marble") marble(ctx, hashString(s.key), fx, fy, W, H);
-  texture(ctx, s.material, fx, fy, W, H);
   // curvature of a rounded spine: lit from above-left
   const curve = ctx.createLinearGradient(0, fy, 0, fy + H);
   const gloss = s.material === "paper" ? 1.35 : 1;
-  curve.addColorStop(0, "rgba(0,0,0,0.30)");
-  curve.addColorStop(0.06, `rgba(255,255,255,${0.10 * gloss})`);
-  curve.addColorStop(0.24, `rgba(255,255,255,${0.2 * gloss})`);
-  curve.addColorStop(0.42, "rgba(255,255,255,0.03)");
-  curve.addColorStop(0.72, "rgba(0,0,0,0.06)");
-  curve.addColorStop(0.92, "rgba(0,0,0,0.26)");
-  curve.addColorStop(1, "rgba(0,0,0,0.45)");
+  curve.addColorStop(0, "rgba(0,0,0,0.26)");
+  curve.addColorStop(0.05, `rgba(255,255,255,${0.12 * gloss})`);
+  curve.addColorStop(0.22, `rgba(255,255,255,${0.24 * gloss})`);
+  curve.addColorStop(0.42, "rgba(255,255,255,0.05)");
+  curve.addColorStop(0.76, "rgba(0,0,0,0.02)");
+  curve.addColorStop(0.93, "rgba(0,0,0,0.2)");
+  curve.addColorStop(1, "rgba(0,0,0,0.42)");
   ctx.fillStyle = curve;
   ctx.fillRect(fx, fy, W, H);
   // the hinges: the spine turns away at both ends
@@ -402,8 +433,10 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   }
 
   // Decoration.
-  const foil = s.finish === "foil";
-  const inkColor = s.finish === "deboss" ? (light ? "rgba(35,26,18,0.86)" : "rgba(246,239,226,0.9)") : s.ink;
+  // Gold only reads on dark cloth; pale books are printed in ink instead.
+  const finish: Finish = (s.finish === "deboss" && luminance(s.color) > 0.3) || (s.finish === "foil" && luminance(s.color) > 0.42) ? "ink" : s.finish;
+  const foil = finish === "foil";
+  const inkColor = finish === "deboss" ? (light ? "rgba(35,26,18,0.86)" : "rgba(246,239,226,0.9)") : s.ink;
   const decoColor = foil ? foilFill(ctx, fy, fy + H) : light ? "rgba(35,26,18,0.75)" : "rgba(246,239,226,0.8)";
   let left = fx + W * 0.07;
   let right = fx + W * 0.86;
@@ -470,30 +503,43 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   // Title.
   const title = spineTitle(s.title);
   let fontIndex = s.font % FONTS.length;
-  if (fontIndex === 5 && (title.length > 12 || /\s/.test(title) || light)) fontIndex = 0;
-  const font = FONTS[fontIndex];
-  const text = font.caps ? title.toUpperCase() : title;
-  const leafRoom = s.deco === 3 ? H * 0.75 : 0;
-  const avail = right - left - leafRoom * 2;
-  let size = Math.min(H * 0.5 * font.scale, 34);
-  const fontAt = (px: number) => `${font.style} ${font.weight} ${px}px ${font.family}`;
-  ctx.font = fontAt(size);
-  const tracking = (px: number) => font.track * px;
-  const measure = (px: number) => {
-    ctx.font = fontAt(px);
-    return ctx.measureText(text).width + tracking(px) * Math.max(0, text.length - 1);
+  if (fontIndex === 5 && (title.length > 12 || /\s/.test(title) || light || s.finish !== "ink")) fontIndex = 0;
+  const ideal = (i: number) => Math.min(H * 0.6 * FONTS[i].scale, 40);
+  const fontAt = (i: number, px: number) => `${FONTS[i].style} ${FONTS[i].weight} ${px}px ${FONTS[i].family}`;
+  const textOf = (i: number) => (FONTS[i].caps ? title.toUpperCase() : title);
+  const measure = (i: number, px: number) => {
+    ctx.font = fontAt(i, px);
+    const t = textOf(i);
+    return ctx.measureText(t).width + FONTS[i].track * px * Math.max(0, t.length - 1);
   };
-  let width = measure(size);
-  if (width > avail) {
-    size = Math.max(6, (size * avail) / width);
-    width = measure(size);
+  const fit = (i: number, room: number) => {
+    let px = ideal(i);
+    let wide = measure(i, px);
+    if (wide > room) { px = Math.max(6, (px * room) / wide); wide = measure(i, px); }
+    return { px, wide };
+  };
+  // Leaves only when the title still sets large beside them; otherwise drop them.
+  let leaves = s.deco === 3;
+  let room = right - left - (leaves ? H * 1.0 : 0);
+  let set = fit(fontIndex, room);
+  if (leaves && set.px < ideal(fontIndex) * 0.8) { leaves = false; room = right - left; set = fit(fontIndex, room); }
+  // A title that would set small switches to the compact serif, which carries long names best.
+  if (set.px < H * 0.36 && fontIndex !== 0) {
+    const plain = fit(0, room);
+    if (plain.px > set.px) { fontIndex = 0; set = plain; }
   }
+  const font = FONTS[fontIndex];
+  const text = textOf(fontIndex);
+  const size = set.px;
+  const width = set.wide;
+  const tracking = (px: number) => font.track * px;
   const cx = (left + right) / 2;
   const baseY = fy + H * 0.53;
+  titleBoxes.set(s.key, { cx, width: width + (leaves ? H * 1.1 : 0) });
   ctx.save();
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  ctx.font = fontAt(size);
+  ctx.font = fontAt(fontIndex, size);
   const drawText = (dx: number, dy: number) => {
     if (font.track) {
       let x = cx - width / 2 + dx;
@@ -503,20 +549,19 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
       }
     } else ctx.fillText(text, cx - width / 2 + dx, baseY + dy);
   };
-  if (s.finish === "deboss") {
+  if (finish === "deboss") {
     ctx.fillStyle = light ? "rgba(255,255,255,0.6)" : "rgba(255,255,255,0.2)";
     drawText(0, 0.9);
     ctx.fillStyle = "rgba(0,0,0,0.45)";
     drawText(0, -0.7);
   } else {
-    ctx.shadowColor = light ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.5)";
-    ctx.shadowOffsetY = light ? 0.7 : 0.9;
-    ctx.shadowBlur = 0.6;
+    ctx.fillStyle = light ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.42)";
+    drawText(0, light ? 0.7 : 0.9);
   }
   ctx.fillStyle = foil ? foilFill(ctx, baseY - size / 2, baseY + size / 2) : inkColor;
   drawText(0, 0);
   ctx.restore();
-  if (s.deco === 3) {
+  if (leaves) {
     ctx.save();
     ctx.fillStyle = ctx.strokeStyle = foil ? foilFill(ctx, baseY - H * 0.3, baseY + H * 0.3) : light ? "rgba(35,26,18,0.75)" : "rgba(222,200,140,0.9)";
     const ls = H * 0.26;
@@ -529,8 +574,15 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.save();
   roundRect(ctx, fx, fy, W, H, Math.min(3, H * 0.08));
   ctx.clip();
-  overlay(ctx, grain(), 0.08, 0.5, "overlay", fx, fy, W, H);
+  ctx.fillStyle = pattern(ctx, speckle(), 0.6);
+  ctx.fillRect(fx, fy, W, H);
   ctx.restore();
+}
+
+function luminance(hex: string) {
+  const v = hex.replace("#", "");
+  const r = parseInt(v.slice(0, 2), 16), g = parseInt(v.slice(2, 4), 16), b = parseInt(v.slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
 // ---------------------------------------------------------------- caching
@@ -562,8 +614,10 @@ export function paintInto(canvas: HTMLCanvasElement, spec: BookSpec, scale: numb
   if (canvas.height !== ph) canvas.height = ph;
   canvas.style.width = `${width}px`;
   canvas.style.height = `${height}px`;
+  // Draw straight into the visible canvas: copying a cached sprite costs more than drawing it.
   const ctx = canvas.getContext("2d")!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, pw, ph);
-  ctx.drawImage(sprite(spec, scale), 0, 0);
+  ctx.scale(scale, scale);
+  drawBook(ctx, spec);
 }
