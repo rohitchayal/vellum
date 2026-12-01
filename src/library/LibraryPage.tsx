@@ -351,13 +351,13 @@ export function LibraryPage({
 }
 
 const PHONE_LENS = 160;
-const DESK_LENS = 320;
+const DESK_LENS = 360;
 const DESK_LENS_H = 124;
 
 /** Enough magnification to make the spine plainly bigger, but the whole title still fits the lens. */
 function magFor(spec: BookSpec, size: number) {
   const width = titleBoxes.get(spec.key)?.width || spec.w * 0.6;
-  const floor = size > PHONE_LENS ? 1.4 : 1.2;
+  const floor = size > PHONE_LENS ? 1.3 : 1.2;
   return Math.max(floor, Math.min(2.2, Math.round(((size * 0.8) / width) * 20) / 20));
 }
 
