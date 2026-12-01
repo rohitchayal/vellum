@@ -38,3 +38,37 @@ export function chunkPiles<T>(items: T[], size = 6): T[][] {
   for (let i = 0; i < items.length; i += size) piles.push(items.slice(i, i + size));
   return piles;
 }
+
+export type PileGeometry = { pw: number; gap: number; cols: number; phone: boolean };
+
+/** How wide each pile is for the space available. Phones get two piles side by side. */
+export function pileGeometry(stageWidth: number, piles: number): PileGeometry {
+  const phone = stageWidth < 600;
+  const gap = phone ? 8 : 72;
+  const maxPW = phone ? 210 : 380;
+  const minPW = phone ? 150 : 280;
+  const cols = Math.max(1, Math.min(piles, Math.floor((stageWidth + gap) / (minPW + gap))));
+  const pw = Math.max(120, Math.min(maxPW, Math.floor((stageWidth - gap * (cols - 1)) / cols)));
+  return { pw, gap, cols, phone };
+}
+
+export type BookGeometry = { w: number; h: number; ex: number; ey: number; shift: number; tilt: number; font: number; finish: "foil" | "ink" | "deboss"; deco: number };
+
+/** Size, offset and lean of one book in a casually messy pile. Stable for a book. */
+export function bookGeometry(id: string, wordCount: number, index: number, pw: number): BookGeometry {
+  const random = rng(hashString(id) ^ Math.imul(index + 1, 2654435761));
+  const w = Math.round(pw * (0.8 + random() * 0.18));
+  const bulk = Math.min(1, Math.sqrt(Math.max(wordCount, 1)) / 420);
+  const h = Math.round(pw * (0.175 + random() * 0.055 + bulk * 0.04));
+  const room = pw - w;
+  const shift = Math.round((random() - 0.5) * Math.min(room + pw * 0.04, pw * 0.14));
+  let tilt = (random() - 0.5) * 2.4;
+  if (random() < 0.18) tilt *= 1.7;
+  const ex = Math.round(pw * (0.062 + random() * 0.02));
+  const ey = Math.round(pw * (0.04 + random() * 0.01));
+  const font = Math.floor(random() * 6);
+  const finishes = ["foil", "ink", "ink", "deboss"] as const;
+  const finish = finishes[Math.floor(random() * finishes.length)];
+  const deco = Math.floor(random() * 4);
+  return { w, h, ex, ey, shift, tilt: Math.round(tilt * 100) / 100, font, finish, deco };
+}

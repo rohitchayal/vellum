@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { importBook } from "./importBook";
-import { chunkPiles, placement } from "../spine/layout";
+import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
+import { dressPile } from "../spine/palette";
+import { loadSpineFonts, paintInto, PAD, sprite, spriteSize, type BookSpec } from "../spine/render";
 import { loadBytes } from "../storage/files";
 import type { BookRecord, Settings } from "../storage/db";
 
@@ -25,24 +27,17 @@ export function LibraryPage({
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [loupe, setLoupe] = useState<Loupe | null>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+  const [fontsReady, setFontsReady] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const loupeCanvas = useRef<HTMLCanvasElement>(null);
+  const specsRef = useRef(new Map<string, BookLayout>());
   const moved = useRef(false);
   const dragging = useRef(false);
   const activeId = useRef<string | null>(null);
   const origin = useRef({ x: 0, y: 0 });
   const booksRef = useRef(books);
   booksRef.current = books;
-
-  useEffect(() => {
-    if (!loupe) return;
-    const node = document.querySelector<HTMLElement>(".book.out");
-    const stage = node?.closest<HTMLElement>(".stage");
-    if (!node || !stage) return;
-    const limit = stage.getBoundingClientRect().bottom - 12;
-    const current = node.getBoundingClientRect();
-    if (current.bottom > limit) stage.scrollTop += current.bottom - limit;
-    const y = node.getBoundingClientRect().top - loupe.height - 16;
-    if (Math.abs(y - loupe.y) > 3) setLoupe({ ...loupe, y: Math.max(6, y) });
-  }, [loupe]);
 
   useEffect(() => {
     const over = (event: DragEvent) => {
@@ -82,6 +77,102 @@ export function LibraryPage({
     }
   }
 
+  useEffect(() => {
+    let live = true;
+    void loadSpineFonts().then(() => { if (live) setFontsReady(true); });
+    return () => { live = false; };
+  }, []);
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const measure = () => {
+      const style = getComputedStyle(stage);
+      const width = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      setStageWidth((old) => (Math.abs(old - width) > 2 ? Math.round(width) : old));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [settings.view, books.length === 0]);
+
+  const piles = useMemo(() => chunkPiles(books), [books]);
+  const geometry = pileGeometry(stageWidth || 360, piles.length);
+  const layouts = useMemo(() => {
+    const map = new Map<string, BookLayout>();
+    piles.forEach((pile, pileIndex) => {
+      const dress = dressPile(pile);
+      pile.forEach((book, index) => {
+        const g = bookGeometry(book.id, book.wordCount, index, geometry.pw);
+        const spec: BookSpec = {
+          key: `${book.id}:${dress[index].swatch}:${dress[index].material}:${g.font}:${g.finish}:${g.deco}`,
+          title: book.title,
+          author: book.author,
+          color: dress[index].color,
+          ink: dress[index].ink,
+          material: dress[index].material,
+          finish: g.finish,
+          deco: g.deco,
+          font: g.font,
+          w: g.w,
+          h: g.h,
+          ex: g.ex,
+          ey: g.ey,
+        };
+        map.set(book.id, { spec, shift: g.shift, tilt: g.tilt, pile: pileIndex, index });
+      });
+    });
+    return map;
+  }, [piles, geometry.pw]);
+  specsRef.current = layouts;
+
+  // Warm the magnified sprites while the reader is still looking, so the first press is instant.
+  useEffect(() => {
+    if (!fontsReady || settings.view !== "piles") return;
+    const scale = loupeScale();
+    const queue = [...layouts.values()];
+    let handle = 0;
+    const step = () => {
+      const started = performance.now();
+      while (queue.length && performance.now() - started < 6) sprite(queue.shift()!.spec, scale);
+      if (queue.length) handle = window.setTimeout(step, 16);
+    };
+    handle = window.setTimeout(step, 250);
+    return () => window.clearTimeout(handle);
+  }, [layouts, fontsReady, settings.view]);
+
+  // Draw the loupe: a real magnification of the pile under the finger.
+  useLayoutEffect(() => {
+    const canvas = loupeCanvas.current;
+    if (!loupe || !canvas) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const size = loupe.size;
+    if (canvas.width !== Math.round(size * dpr)) { canvas.width = Math.round(size * dpr); canvas.height = Math.round(size * dpr); }
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#efeae3";
+    ctx.fillRect(0, 0, size, size);
+    ctx.translate(size / 2, size / 2);
+    ctx.scale(MAG, MAG);
+    ctx.translate(-loupe.cx, -loupe.cy);
+    const scale = loupeScale();
+    const nodes = [...document.querySelectorAll<HTMLElement>(`[data-pile="${loupe.pile}"] [data-testid=book]`)].reverse();
+    for (const node of nodes) {
+      const layout = specsRef.current.get(node.dataset.id || "");
+      const art = node.querySelector("canvas");
+      if (!layout || !art) continue;
+      const rect = art.getBoundingClientRect();
+      const { width, height } = spriteSize(layout.spec);
+      const tilt = node.classList.contains("out") ? 0 : layout.tilt;
+      ctx.save();
+      ctx.translate(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      ctx.rotate((tilt * Math.PI) / 180);
+      ctx.drawImage(sprite(layout.spec, scale), -width / 2, -height / 2, width, height);
+      ctx.restore();
+    }
+  }, [loupe]);
+
   function clearLoupe() {
     dragging.current = false;
     activeId.current = null;
@@ -91,36 +182,21 @@ export function LibraryPage({
 
   function focus(element: HTMLElement, fingerX: number) {
     const id = element.dataset.id || "";
-    const book = booksRef.current.find((item) => item.id === id);
-    if (!book) return;
-    const face = element.querySelector(".face")?.getBoundingClientRect();
-    let rect = element.getBoundingClientRect();
-    const thick = face?.height || parseFloat(element.style.getPropertyValue("--h")) || Math.max(36, rect.height - 12);
-    const scale = 1.75;
-    const width = Math.min(window.innerWidth - 24, Math.max(220, Math.round(rect.width * 0.9)));
-    const height = Math.round(thick * scale);
-    const parked = element.classList.contains("out");
-    const stage = element.closest(".stage");
-    if (!parked && stage) {
-      const limit = stage.getBoundingClientRect().bottom - 8;
-      const futureBottom = rect.bottom + height + 28;
-      if (futureBottom > limit) stage.scrollTop += futureBottom - limit;
-      rect = element.getBoundingClientRect();
-    }
-    const bookTop = parked ? rect.top : rect.top + height + 28;
-    const top = bookTop - height - 14;
-    const minLeft = Math.max(8, rect.left);
-    const maxLeft = Math.min(window.innerWidth - width - 8, rect.right - width);
-    const left = Math.min(Math.max(minLeft, maxLeft), Math.max(minLeft, fingerX - width * 0.38));
-    const local = Math.min(Math.max(fingerX - rect.left, 0), rect.width);
-    const magnified = rect.width * scale;
-    const shiftX = Math.min(0, Math.max(width - magnified, width * 0.58 - local * scale));
+    const layout = specsRef.current.get(id);
+    if (!layout) return;
+    const rect = element.getBoundingClientRect();
+    const phone = window.innerWidth < 600;
+    const size = phone ? 136 : 168;
+    const cx = Math.min(Math.max(fingerX, rect.left + size / MAG / 2 - 6), rect.right - size / MAG / 2 + 6);
+    const cy = rect.top + rect.height / 2;
+    const left = Math.min(Math.max(8, cx - size / 2), window.innerWidth - size - 8);
+    const top = Math.max(8, rect.top - size - (phone ? 26 : 18));
     if (activeId.current !== id) {
       activeId.current = id;
       navigator.vibrate?.(10);
     }
     setActive(id);
-    setLoupe({ id, x: left, y: Math.max(6, top), width, height, slide: 18, shiftX, bookWidth: rect.width, thick, scale });
+    setLoupe({ id, pile: layout.pile, cx, cy, left, top, size });
   }
 
   function bookFromPoint(x: number, y: number): HTMLElement | null {
@@ -129,10 +205,8 @@ export function LibraryPage({
     let bestDist = Infinity;
     for (const button of buttons) {
       const rect = button.getBoundingClientRect();
-      const face = button.querySelector(".face")?.getBoundingClientRect() || rect;
-      const center = face.top + face.height / 2;
       if (x < rect.left - 28 || x > rect.right + 36) continue;
-      const dist = Math.abs(y - center);
+      const dist = Math.abs(y - (rect.top + rect.height / 2));
       if (dist < bestDist) {
         bestDist = dist;
         best = button;
@@ -141,8 +215,7 @@ export function LibraryPage({
     return bestDist < 96 ? best : null;
   }
 
-  const piles = chunkPiles(books);
-  const activeBook = books.find((book) => book.id === loupe?.id);
+  const dpr = typeof window === "undefined" ? 1 : Math.min(3, window.devicePixelRatio || 1);
 
   return (
     <div className="app" data-testid="library">
@@ -161,7 +234,7 @@ export function LibraryPage({
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
         </div>
       </header>
-      <div className="stage" data-testid={settings.view === "piles" ? "piles" : "covers"}>
+      <div ref={stageRef} className={`stage${settings.view === "piles" && books.length ? " stage-piles" : ""}`} data-testid={settings.view === "piles" ? "piles" : "covers"}>
         {books.length === 0 ? (
           <div className="empty">
             <div className="kicker">Library</div>
@@ -175,19 +248,25 @@ export function LibraryPage({
             {books.map((book) => <Cover key={book.id} book={book} onOpen={() => onOpen(book.id)} />)}
           </div>
         ) : (
-          <div className="piles" onPointerLeave={() => { if (!dragging.current) clearLoupe(); }}>
-            {piles.map((pile, index) => (
-              <div className="pile" key={pile[0]?.id || index} data-testid="pile">
-                {pile.map((book, bookIndex) => {
-                  const place = placement(book.id, book.wordCount, bookIndex);
-                  const light = book.ink === "#241c16";
+          <div className="piles" style={{ gap: `0 ${geometry.gap}px` }} onPointerLeave={() => { if (!dragging.current) clearLoupe(); }}>
+            {piles.map((pile, pileIndex) => (
+              <div className="pile" key={pile[0]?.id || pileIndex} data-testid="pile" data-pile={pileIndex} style={{ width: geometry.pw, paddingTop: PAD + Math.round(geometry.pw * 0.05) }}>
+                {pile.map((book, index) => {
+                  const layout = layouts.get(book.id)!;
+                  const out = active === book.id;
+                  const room = Math.max(0, (stageWidth - geometry.pw * geometry.cols - geometry.gap * (geometry.cols - 1)) / 2 + 6);
+                  const pull = out ? Math.min(Math.round(layout.spec.w * 0.06), Math.max(0, (geometry.pw - layout.spec.w) / 2 - layout.shift + room)) : 0;
                   return (
                     <button
                       key={book.id}
-                      className={`book${light ? " light" : ""}${active === book.id ? " out" : ""}`}
-                      data-finish={place.finish}
+                      className={`book${out ? " out" : ""}`}
                       data-id={book.id}
-                      style={{ ["--h" as string]: `${place.thick}px`, ["--c" as string]: book.color, ["--ink" as string]: book.ink, ["--tilt" as string]: `${place.tilt}deg`, ["--tilt-n" as string]: String(place.tilt), ["--shift" as string]: `${place.shift}px`, ["--w" as string]: `${place.width}%`, ["--out" as string]: loupe?.id === book.id ? `${loupe.slide}px` : "0px", ["--gap" as string]: loupe?.id === book.id ? `${loupe.height + 28}px` : "0px" }}
+                      style={{
+                        width: layout.spec.w,
+                        height: layout.spec.h,
+                        zIndex: out ? 50 : pile.length - index + 1,
+                        transform: `translate3d(${layout.shift + pull}px, 0, 0) rotate(${out ? 0 : layout.tilt}deg)`,
+                      }}
                       aria-label={book.title}
                       data-testid="book"
                       onPointerEnter={(event) => { if (event.pointerType === "mouse" && !dragging.current) focus(event.currentTarget, event.clientX); }}
@@ -220,7 +299,7 @@ export function LibraryPage({
                         onOpen(book.id);
                       }}
                     >
-                      <Volume book={book} />
+                      <BookArt spec={layout.spec} scale={dpr} ready={fontsReady} />
                     </button>
                   );
                 })}
@@ -229,16 +308,9 @@ export function LibraryPage({
           </div>
         )}
       </div>
-      {loupe && activeBook ? (
-        <div
-          className={`loupe${activeBook.ink === "#241c16" ? " light" : ""}`}
-          data-testid="loupe"
-          data-finish={finishOf(piles, activeBook)}
-          style={{ left: loupe.x, top: loupe.y, width: loupe.width, height: loupe.height, ["--c" as string]: activeBook.color, ["--ink" as string]: activeBook.ink }}
-        >
-          <span className="loupe-mag" style={{ width: loupe.bookWidth, height: loupe.thick, ["--h" as string]: `${loupe.thick}px`, transform: `translateX(${loupe.shiftX}px) scale(${loupe.scale})`, transformOrigin: "0 0" }}>
-            <Volume book={activeBook} bare />
-          </span>
+      {loupe ? (
+        <div className="loupe" data-testid="loupe" style={{ left: loupe.left, top: loupe.top, width: loupe.size, height: loupe.size }}>
+          <canvas ref={loupeCanvas} style={{ width: loupe.size, height: loupe.size }} />
           <span className="loupe-shine" />
         </div>
       ) : null}
@@ -248,47 +320,41 @@ export function LibraryPage({
   );
 }
 
-function finishOf(piles: BookRecord[][], book: BookRecord) {
-  for (const pile of piles) {
-    const index = pile.findIndex((item) => item.id === book.id);
-    if (index >= 0) return placement(book.id, book.wordCount, index).finish;
-  }
-  return "ink" as const;
+const MAG = 1.75;
+
+function loupeScale() {
+  return Math.min(3, window.devicePixelRatio || 1) * MAG;
 }
+
+type BookLayout = { spec: BookSpec; shift: number; tilt: number; pile: number; index: number };
 
 type Loupe = {
   id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  slide: number;
-  shiftX: number;
-  bookWidth: number;
-  thick: number;
-  scale: number;
+  pile: number;
+  cx: number;
+  cy: number;
+  left: number;
+  top: number;
+  size: number;
 };
 
-function Volume({ book, bare = false }: { book: BookRecord; bare?: boolean }) {
-  const long = book.title.length > 26;
+const BookArt = memo(function BookArt({ spec, scale, ready }: { spec: BookSpec; scale: number; ready: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    if (!ready || !ref.current) return;
+    const started = performance.now();
+    paintInto(ref.current, spec, scale);
+    const perf = window.__vellumPerf || {};
+    window.__vellumPerf = { ...perf, spriteMs: Math.round(((perf as { spriteMs?: number }).spriteMs || 0) + performance.now() - started) };
+  }, [spec.key, spec.w, spec.h, scale, ready]);
+  const { width, height } = spriteSize(spec);
   return (
     <>
-      {bare ? null : <span className="cap"><span className="gather" /></span>}
-      <span className="face">
-        <span className="spine">
-          <span className={long ? "spine-title long" : "spine-title"}>{book.title}</span>
-          <span className="spine-author">{surname(book.author)}</span>
-        </span>
-        <span className="fore" />
-      </span>
+      <canvas ref={ref} className="art" aria-hidden="true" style={{ width, height, left: -(PAD + spec.ex), top: -(PAD + spec.ey) }} />
+      <span className="title-text">{spec.title}</span>
     </>
   );
-}
-
-function surname(author: string): string {
-  const parts = author.trim().split(/\s+/).filter(Boolean);
-  return (parts[parts.length - 1] || "BOOK").toUpperCase();
-}
+});
 
 function Cover({ book, onOpen }: { book: BookRecord; onOpen: () => void }) {
   const [url, setUrl] = useState<string | null>(null);

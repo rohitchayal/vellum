@@ -2,6 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/newsreader/wght.css";
 import "@fontsource-variable/outfit/wght.css";
+import "@fontsource-variable/newsreader/wght-italic.css";
+import "@fontsource-variable/playfair-display/wght.css";
+import "@fontsource/unifrakturmaguntia/latin-400.css";
 import { App } from "./App";
 import "./app.css";
 
