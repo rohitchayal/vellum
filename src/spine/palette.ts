@@ -87,6 +87,34 @@ export function knownLook(title?: string): { color: string; ink: string; materia
   return null;
 }
 
+
+export type PilePose = { len: number; shift: number; tilt: number };
+
+/** Overhangs, lengths and leans sampled from the approved pile mockup. */
+const MOCKUP_POSE: Record<string, PilePose> = {
+  "pride and prejudice": { len: 0.92, shift: -0.04, tilt: -1.0 },
+  "klara and the sun": { len: 0.88, shift: 0.06, tilt: 0.8 },
+  "sapiens": { len: 0.93, shift: -0.05, tilt: -0.6 },
+  "the overstory": { len: 0.90, shift: 0.04, tilt: 0.5 },
+  "frankenstein": { len: 0.94, shift: -0.03, tilt: -0.8 },
+  "thinking fast and slow": { len: 0.97, shift: 0.02, tilt: 0.3 },
+  "piranesi": { len: 0.74, shift: -0.10, tilt: 3.4 },
+  "atomic habits": { len: 0.88, shift: 0.08, tilt: 1.2 },
+  "moby dick": { len: 0.91, shift: -0.02, tilt: -0.4 },
+  "dune": { len: 0.85, shift: 0.07, tilt: 0.9 },
+  "norwegian wood": { len: 0.89, shift: -0.04, tilt: -0.7 },
+  "the alchemist": { len: 0.95, shift: 0.03, tilt: 0.2 },
+};
+
+export function knownPose(title?: string): PilePose | null {
+  const n = normTitle(title);
+  if (!n) return null;
+  for (const [key, pose] of Object.entries(MOCKUP_POSE)) {
+    if (n === key || n.startsWith(key + " ")) return pose;
+  }
+  return null;
+}
+
 export function dressPile(books: { id: string; color: string; title?: string; coverMime?: string }[], avoid: Set<number> = new Set()): Dress[] {
   const used = new Set<number>();
   const out: Dress[] = [];

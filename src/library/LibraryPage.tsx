@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { importBook } from "./importBook";
 import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
-import { dressPile, knownType } from "../spine/palette";
+import { dressPile, knownPose, knownType } from "../spine/palette";
 import { loadSpineFonts, paintInto, paintTightLoupe, PAD, sprite, spriteSize, titleBoxes, type BookSpec } from "../spine/render";
 import { loadBytes } from "../storage/files";
 import type { BookRecord, Settings } from "../storage/db";
@@ -108,6 +108,14 @@ export function LibraryPage({
       previous = new Set(dress.map((item) => item.swatch));
       pile.forEach((book, index) => {
         const g = bookGeometry(book.id, book.wordCount, index, geometry.pw);
+        const pose = knownPose(book.title);
+        if (pose) {
+          const ratio = g.h / g.w;
+          g.w = Math.round((geometry.pw - geometry.pw * 0.05) * pose.len);
+          g.h = Math.max(12, Math.round(g.w * ratio));
+          g.shift = Math.round(geometry.pw * pose.shift);
+          g.tilt = pose.tilt;
+        }
         const type = knownType(book.title);
         const font = type?.font ?? g.font;
         const finish = type?.finish ?? g.finish;
@@ -143,7 +151,8 @@ export function LibraryPage({
       const started = performance.now();
       while (queue.length && performance.now() - started < 6) {
         const spec = queue.shift()!.spec;
-        if (window.innerWidth >= 600) sprite(spec, loupeScale(magFor(spec, DESK_LENS, DESK_LENS_H, false)));
+        const phone = window.innerWidth < 600;
+        sprite(spec, loupeScale(magFor(spec, phone ? PHONE_LENS : DESK_LENS, phone ? PHONE_LENS : DESK_LENS_H, phone)));
       }
       if (queue.length) handle = window.setTimeout(step, 16);
     };
@@ -171,7 +180,7 @@ export function LibraryPage({
     const tight = loupe.tight && layout;
     if (tight) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paintTightLoupe(ctx, layout.spec, size, layout.tilt);
+      paintTightLoupe(ctx, layout.spec, size, layout.tilt, loupe.mag);
     } else {
       const nodes = [...document.querySelectorAll<HTMLElement>(`[data-pile="${loupe.pile}"] [data-testid=book]`)].reverse();
       for (const node of nodes) {
@@ -370,9 +379,9 @@ const DESK_LENS_H = 124;
 function magFor(spec: BookSpec, size: number, height = size, tight = false) {
   const titleW = titleBoxes.get(spec.key)?.width || spec.w * 0.6;
   if (tight) {
-    // The whole title must sit in the circle, like the mockup. The cloth-coloured
-    // fill keeps the lens looking like one spine even when mag is the fit, not the fill.
-    const fill = (height * 0.88) / Math.max(8, spec.h);
+    // Magnify the real hardcover. The title must sit fully in the lens; the spine
+    // plus its top board fill as much of the circle as that allows.
+    const fill = (height * 0.84) / Math.max(8, spec.h + spec.ey * 0.55);
     const fit = (size * 0.86) / Math.max(24, titleW);
     return Math.max(1.35, Math.min(2.8, Math.round(Math.min(fill, fit) * 20) / 20));
   }

@@ -5,7 +5,7 @@ import { bookFraction, pageCount, pageForOffset } from "../shared/pages";
 import { clip, userPrompt } from "../shared/prompts";
 import { candidates, stem } from "../src/dict/lookup";
 import { bookGeometry, chunkPiles, pileGeometry } from "../src/spine/layout";
-import { dressPile, knownLook, knownType, SWATCHES } from "../src/spine/palette";
+import { dressPile, knownLook, knownPose, knownType, SWATCHES } from "../src/spine/palette";
 import { spineTitle, surname } from "../src/spine/render";
 import { clothColor } from "../src/spine/color";
 import { displayAuthor, parseEpubBytes, toPlain } from "../src/formats/epub/parse";
@@ -82,12 +82,12 @@ describe("dictionary and spines", () => {
     for (const pw of [180, 380]) {
       for (let i = 0; i < 200; i++) {
         const g = bookGeometry(`book-${i}`, 20000 + i * 900, i % 6, pw);
-        expect(Math.abs(g.tilt)).toBeLessThanOrEqual(2.1);
+        expect(Math.abs(g.tilt)).toBeLessThanOrEqual(4.6);
         expect(g.w).toBeLessThanOrEqual(pw);
         expect(g.w).toBeGreaterThan(pw * 0.62);
         expect(g.h / g.w).toBeGreaterThan(0.16);
         expect(g.h / g.w).toBeLessThan(0.36);
-        expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.66);
+        expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.72);
         expect(["ink", "deboss", "foil"]).toContain(g.finish);
       }
       const ratios = Array.from({ length: 80 }, (_, i) => {
@@ -96,7 +96,9 @@ describe("dictionary and spines", () => {
       });
       const widths = Array.from({ length: 80 }, (_, i) => bookGeometry(`mix-${pw}-${i}`, 8000 + i * 1100, i % 6, pw).w);
       expect(Math.max(...ratios) - Math.min(...ratios)).toBeGreaterThan(0.04);
-      expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(pw * 0.12);
+      expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(pw * 0.16);
+      const shifts = Array.from({ length: 80 }, (_, i) => Math.abs(bookGeometry(`mix-${pw}-${i}`, 8000 + i * 1100, i % 6, pw).shift));
+      expect(Math.max(...shifts)).toBeGreaterThan(pw * 0.05);
     }
   });
 
@@ -114,6 +116,8 @@ describe("dictionary and spines", () => {
     expect(knownLook("Piranesi")?.material).toBe("marble");
     expect(knownType("Atomic Habits")?.font).toBe(0);
     expect(knownType("Frankenstein")?.font).toBe(5);
+    expect(knownPose("Piranesi")?.tilt).toBeGreaterThan(2);
+    expect(knownPose("Atomic Habits")?.shift).toBeGreaterThan(0);
     const dress = dressPile([
       { id: "1", color: "#000", title: "Atomic Habits" },
       { id: "2", color: "#000", title: "Piranesi" },

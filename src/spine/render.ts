@@ -220,10 +220,10 @@ function speckle() {
 }
 
 function texture(ctx: CanvasRenderingContext2D, material: Material, x: number, y: number, w: number, h: number, strength = 1) {
-  if (material === "cloth") overlay(ctx, weave(true), 0.38 * strength, 0.7, "overlay", x, y, w, h);
-  if (material === "linen") overlay(ctx, weave(false), 0.5 * strength, 0.75, "overlay", x, y, w, h);
-  if (material === "leather") overlay(ctx, pebble(), 0.55 * strength, 0.6, "overlay", x, y, w, h);
-  overlay(ctx, grain(), (material === "paper" ? 0.1 : 0.16) * strength, 0.5, "overlay", x, y, w, h);
+  if (material === "cloth") overlay(ctx, weave(true), 0.46 * strength, 0.7, "overlay", x, y, w, h);
+  if (material === "linen") overlay(ctx, weave(false), 0.58 * strength, 0.75, "overlay", x, y, w, h);
+  if (material === "leather") overlay(ctx, pebble(), 0.62 * strength, 0.6, "overlay", x, y, w, h);
+  overlay(ctx, grain(), (material === "paper" ? 0.14 : 0.20) * strength, 0.5, "overlay", x, y, w, h);
 }
 
 function marble(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number, w: number, h: number) {
@@ -295,21 +295,21 @@ function wear(ctx: CanvasRenderingContext2D, random: () => number, x: number, y:
   ctx.save();
   // rubbed sheen along the head of the spine, where a real book catches the light
   const sheen = ctx.createLinearGradient(0, y, 0, y + h * 0.18);
-  sheen.addColorStop(0, light ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.1)");
+  sheen.addColorStop(0, light ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.14)");
   sheen.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = sheen;
   ctx.fillRect(x, y, w, h * 0.18);
   // slightly worn, darker corners
   for (const [cx, cy] of [[x + 1, y + 1], [x + w - 1, y + 1], [x + 1, y + h - 1], [x + w - 1, y + h - 1]]) {
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(3, h * 0.18));
-    g.addColorStop(0, "rgba(0,0,0,0.16)");
+    g.addColorStop(0, "rgba(0,0,0,0.24)");
     g.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = g;
     ctx.fillRect(cx - 8, cy - 8, 16, 16);
   }
   // a few tiny scuffs
-  ctx.globalAlpha = light ? 0.18 : 0.14;
-  for (let i = 0; i < 5; i++) {
+  ctx.globalAlpha = light ? 0.28 : 0.22;
+  for (let i = 0; i < 8; i++) {
     const sx = x + w * (0.08 + random() * 0.84);
     const sy = y + h * (0.15 + random() * 0.7);
     ctx.strokeStyle = random() > 0.5 ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)";
@@ -324,7 +324,7 @@ function wear(ctx: CanvasRenderingContext2D, random: () => number, x: number, y:
 
 // ---------------------------------------------------------------- the book
 
-export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
+export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec, opts: { shadow?: boolean } = {}) {
   const random = rng(hashString(s.key));
   const { w: W, h: H, ex, ey } = s;
   const fx = PAD + ex;
@@ -334,10 +334,12 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
 
   // Soft contact shadow under the book (lands on the book below or the table).
   // A blurred tile baked once and stretched, rather than a per-book canvas blur.
-  const drop = Math.max(6, H * 0.42);
-  ctx.globalAlpha = 0.56;
-  ctx.drawImage(softShadow(), fx - ex - drop * 0.6, fy + H - ey * 0.5 - drop * 0.75, W + ex + drop * 1.2, ey * 0.5 + drop * 1.7);
-  ctx.globalAlpha = 1;
+  if (opts.shadow !== false) {
+    const drop = Math.max(7, H * 0.5);
+    ctx.globalAlpha = 0.7;
+    ctx.drawImage(softShadow(), fx - ex - drop * 0.6, fy + H - ey * 0.5 - drop * 0.75, W + ex + drop * 1.2, ey * 0.5 + drop * 1.7);
+    ctx.globalAlpha = 1;
+  }
 
   // Left end: board edges with the head of the page block between them.
   const end: Pt[] = [[fx, fy], [fx, fy + H], [fx - ex, fy + H - ey], [fx - ex, fy - ey]];
@@ -365,8 +367,8 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   const sheets = Math.max(8, Math.floor((H - board * 2) / 0.8));
   for (let i = 0; i < sheets; i++) {
     const yy = fy + board + ((H - board * 2) * (i + 0.5)) / sheets;
-    ctx.strokeStyle = `rgba(150,124,90,${0.06 + random() * 0.11})`;
-    ctx.lineWidth = 0.22 + random() * 0.18;
+    ctx.strokeStyle = `rgba(132,108,78,${0.14 + random() * 0.18})`;
+    ctx.lineWidth = 0.28 + random() * 0.22;
     ctx.beginPath();
     ctx.moveTo(fx - t0 * ex, yy - t0 * ey);
     ctx.lineTo(fx - t1 * ex, yy - t1 * ey);
@@ -404,14 +406,14 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.fillStyle = sheen;
   ctx.fillRect(fx - ex, fy - ey, W + ex, ey);
   const back = ctx.createLinearGradient(0, fy - ey, 0, fy);
-  back.addColorStop(0, "rgba(0,0,0,0.16)");
-  back.addColorStop(0.4, "rgba(0,0,0,0)");
+  back.addColorStop(0, "rgba(0,0,0,0.28)");
+  back.addColorStop(0.55, "rgba(0,0,0,0)");
   ctx.fillStyle = back;
   ctx.fillRect(fx - ex, fy - ey, W + ex, ey);
   ctx.restore();
 
   // Spine.
-  roundRect(ctx, fx, fy, W, H, Math.min(1.25, H * 0.05));
+  roundRect(ctx, fx, fy, W, H, Math.min(2.2, H * 0.08));
   ctx.save();
   ctx.clip();
   ctx.fillStyle = cloth(ctx, s.material, s.color);
@@ -421,13 +423,26 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   const lift = 0.04 + random() * 0.08;
   const curve = ctx.createLinearGradient(0, fy, 0, fy + H);
   const gloss = s.material === "paper" ? 1.35 : 1;
-  curve.addColorStop(0, "rgba(0,0,0,0.16)");
-  curve.addColorStop(Math.min(0.12, lift), `rgba(255,255,255,${0.08 * gloss})`);
-  curve.addColorStop(Math.min(0.36, lift + 0.22), `rgba(255,255,255,${0.14 * gloss})`);
-  curve.addColorStop(0.55, "rgba(255,255,255,0.02)");
-  curve.addColorStop(0.86, "rgba(0,0,0,0.05)");
-  curve.addColorStop(1, "rgba(0,0,0,0.22)");
+  curve.addColorStop(0, "rgba(0,0,0,0.22)");
+  curve.addColorStop(Math.min(0.12, lift), `rgba(255,255,255,${0.10 * gloss})`);
+  curve.addColorStop(Math.min(0.34, lift + 0.22), `rgba(255,255,255,${0.18 * gloss})`);
+  curve.addColorStop(0.55, "rgba(255,255,255,0.03)");
+  curve.addColorStop(0.82, "rgba(0,0,0,0.08)");
+  curve.addColorStop(1, "rgba(0,0,0,0.32)");
   ctx.fillStyle = curve;
+  ctx.fillRect(fx, fy, W, H);
+  // a faint specular streak even on cloth, so the spine isn't a flat fill
+  const spec = ctx.createLinearGradient(0, fy, 0, fy + H);
+  spec.addColorStop(0.18, "rgba(255,255,255,0)");
+  spec.addColorStop(0.28, `rgba(255,255,255,${s.material === "paper" ? 0.22 : 0.10})`);
+  spec.addColorStop(0.38, "rgba(255,255,255,0)");
+  ctx.fillStyle = spec;
+  ctx.fillRect(fx, fy, W, H);
+  // occlusion where this book rests on the one below
+  const foot = ctx.createLinearGradient(0, fy + H * 0.72, 0, fy + H);
+  foot.addColorStop(0, "rgba(0,0,0,0)");
+  foot.addColorStop(1, "rgba(20,12,6,0.28)");
+  ctx.fillStyle = foot;
   ctx.fillRect(fx, fy, W, H);
   // the hinges: the spine turns away at both ends
   const ends = ctx.createLinearGradient(fx, 0, fx + W, 0);
@@ -609,7 +624,7 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
 
   // Final grain over the type so print sits in the cloth.
   ctx.save();
-  roundRect(ctx, fx, fy, W, H, Math.min(1.25, H * 0.05));
+  roundRect(ctx, fx, fy, W, H, Math.min(2.2, H * 0.08));
   ctx.clip();
   ctx.fillStyle = pattern(ctx, speckle(), 0.6);
   ctx.fillRect(fx, fy, W, H);
@@ -627,76 +642,25 @@ function luminance(hex: string) {
 // ---------------------------------------------------------------- tight phone loupe
 
 /**
- * Paint a close-up of one spine that fills the round phone lens, like the
- * approved mockup: cloth + title, no neighbours, no empty bands.
+ * Magnify the real hardcover sprite into the round phone lens: spine, top board,
+ * page-block edge and shading, sitting on the desk colour, like the mockup.
  */
-export function paintTightLoupe(ctx: CanvasRenderingContext2D, spec: BookSpec, size: number, tilt = 0) {
-  const light = luminance(spec.color) > 0.55;
-  ctx.save();
-  ctx.fillStyle = spec.color;
+export function paintTightLoupe(ctx: CanvasRenderingContext2D, spec: BookSpec, size: number, tilt = 0, mag = 2) {
+  ctx.fillStyle = "#efe4de";
   ctx.fillRect(0, 0, size, size);
+  const { width, height } = spriteSize(spec);
+  const box = titleBoxes.get(spec.key);
+  const titleX = box?.cx ?? PAD + spec.ex + spec.w / 2;
+  // Rotate about the title so the name stays in the middle of the lens.
+  const titleY = PAD + spec.ey + spec.h * 0.53;
+  const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 2;
+  const scale = dpr * Math.min(2, Math.ceil(mag * 2) / 2);
+  ctx.save();
   ctx.translate(size / 2, size / 2);
   // The mockup lens shows the spine at a slight casual clockwise tilt.
-  ctx.rotate(((tilt || 0) + 8) * Math.PI / 180);
-  ctx.translate(-size / 2, -size / 2);
-  const pad = size * 0.24;
-  const x = -pad, y = -pad, w = size + pad * 2, h = size + pad * 2;
-  ctx.fillStyle = cloth(ctx, spec.material, spec.color);
-  ctx.fillRect(x, y, w, h);
-  if (spec.material === "marble") marble(ctx, hashString(spec.key + "loupe"), x, y, w, h);
-  const shade = ctx.createLinearGradient(0, 0, 0, size);
-  shade.addColorStop(0, "rgba(0,0,0,0.22)");
-  shade.addColorStop(0.2, "rgba(0,0,0,0.04)");
-  shade.addColorStop(0.48, "rgba(255,255,255,0.07)");
-  shade.addColorStop(0.82, "rgba(0,0,0,0.05)");
-  shade.addColorStop(1, "rgba(0,0,0,0.24)");
-  ctx.fillStyle = shade;
-  ctx.fillRect(x, y, w, h);
-
-  const title = spineTitle(spec.title);
-  let fontIndex = spec.font % FONTS.length;
-  if (fontIndex === 5 && (title.length > 12 || /\s/.test(title) || light || spec.finish !== "ink")) fontIndex = 0;
-  const font = FONTS[fontIndex];
-  const text = font.caps ? title.toUpperCase() : title;
-  const room = size * 0.82;
-  const fontAt = (px: number) => `${font.style} ${font.weight} ${px}px ${font.family}`;
-  const measure = (px: number) => {
-    ctx.font = fontAt(px);
-    return ctx.measureText(text).width + font.track * px * Math.max(0, text.length - 1);
-  };
-  let px = Math.min(size * 0.175, 30);
-  let wide = measure(px);
-  if (wide > room) { px = Math.max(11, (px * room) / wide); wide = measure(px); }
-  const cx = size / 2;
-  const cy = size / 2 + size * 0.01;
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.font = fontAt(px);
-  const tracking = font.track * px;
-  const drawText = (dx: number, dy: number) => {
-    if (font.track) {
-      let tx = cx - wide / 2 + dx;
-      for (const ch of text) {
-        ctx.fillText(ch, tx, cy + dy);
-        tx += ctx.measureText(ch).width + tracking;
-      }
-    } else ctx.fillText(text, cx - wide / 2 + dx, cy + dy);
-  };
-  const foil = spec.finish === "foil";
-  if (spec.finish === "deboss") {
-    ctx.fillStyle = light ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.18)";
-    drawText(0, 1.1);
-    ctx.fillStyle = "rgba(0,0,0,0.4)";
-    drawText(0, -0.8);
-  } else {
-    ctx.fillStyle = light ? "rgba(255,255,255,0.4)" : "rgba(0,0,0,0.35)";
-    drawText(0, light ? 0.9 : 1.1);
-  }
-  ctx.fillStyle = foil ? foilFill(ctx, cy - px / 2, cy + px / 2) : spec.ink;
-  drawText(0, 0);
-
-  ctx.fillStyle = pattern(ctx, speckle(), 0.7);
-  ctx.fillRect(x, y, w, h);
+  ctx.rotate(((tilt || 0) + 5) * Math.PI / 180);
+  ctx.scale(mag, mag);
+  ctx.drawImage(sprite(spec, scale, { shadow: false }), -titleX, -titleY, width, height);
   ctx.restore();
 }
 
@@ -705,8 +669,8 @@ export function paintTightLoupe(ctx: CanvasRenderingContext2D, spec: BookSpec, s
 const sprites = new Map<string, HTMLCanvasElement>();
 
 /** A cached sprite of the book at a device scale. */
-export function sprite(spec: BookSpec, scale: number): HTMLCanvasElement {
-  const id = `${spec.key}|${spec.w}|${spec.h}|${scale}`;
+export function sprite(spec: BookSpec, scale: number, opts: { shadow?: boolean } = {}): HTMLCanvasElement {
+  const id = `${spec.key}|${spec.w}|${spec.h}|${scale}|${opts.shadow === false ? "ns" : "s"}`;
   const cached = sprites.get(id);
   if (cached) return cached;
   const { width, height } = spriteSize(spec);
@@ -715,7 +679,7 @@ export function sprite(spec: BookSpec, scale: number): HTMLCanvasElement {
   canvas.height = Math.ceil(height * scale);
   const ctx = canvas.getContext("2d")!;
   ctx.scale(scale, scale);
-  drawBook(ctx, spec);
+  drawBook(ctx, spec, opts);
   if (sprites.size > 96) sprites.delete(sprites.keys().next().value as string);
   sprites.set(id, canvas);
   return canvas;

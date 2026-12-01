@@ -42,9 +42,9 @@ export type BookGeometry = { w: number; h: number; ex: number; ey: number; shift
 /** Size, offset and lean of one book in a casually messy pile. Stable for a book. */
 export function bookGeometry(id: string, wordCount: number, index: number, pw: number): BookGeometry {
   const random = rng(hashString(id) ^ Math.imul(index + 1, 2654435761));
-  // Lengths vary enough that pile edges look ragged, like the mockup.
+  // Lengths vary widely so pile edges are ragged, like the mockup and messy_ref.
   const ex0 = pw * 0.05;
-  const w = Math.round((pw - ex0) * (0.82 + random() * 0.17));
+  const w = Math.round((pw - ex0) * (0.68 + random() * 0.28));
   const bulk = Math.min(1, Math.sqrt(Math.max(wordCount, 1)) / 420);
   // Thickness is relative to the book's own length. Measured on the approved
   // mockup: typical spines are about 0.23–0.27 of their length, slimmer
@@ -56,11 +56,15 @@ export function bookGeometry(id: string, wordCount: number, index: number, pw: n
   else ratio = 0.295 + random() * 0.032 + bulk * 0.01; // a few thicker hardcovers
   const h = Math.max(12, Math.round(w * ratio));
   const ex = Math.round(pw * (0.062 + random() * 0.018));
-  const ey = Math.round(pw * (0.078 + random() * 0.028)); // steeper view: a real top board, like the mockup
-  const maxShift = Math.max(0, (pw - w - ex) / 2 - 2);
-  const shift = Math.round((random() - 0.5) * 2 * maxShift);
-  let tilt = (random() - 0.5) * 2.2;
-  if (random() < 0.16) tilt *= 1.6;
+  const ey = Math.round(pw * (0.082 + random() * 0.032)); // steeper view: a real receding top board
+  // Neighbouring books often lean opposite ways, and may overhang the column a little.
+  const slack = Math.max(0, (pw - w - ex) / 2);
+  const maxShift = slack + pw * 0.055;
+  const side = (index % 2 === 0 ? -1 : 1) * (0.4 + random() * 0.6);
+  const shift = Math.round(side * maxShift * (0.55 + random() * 0.45));
+  let tilt = (random() - 0.5) * 3.4;
+  if (random() < 0.22) tilt *= 1.7;
+  if (random() < 0.08) tilt *= 1.25;
   const font = Math.floor(random() * 6);
   const finishes = ["foil", "ink", "ink", "deboss"] as const;
   const finish = finishes[Math.floor(random() * finishes.length)];
