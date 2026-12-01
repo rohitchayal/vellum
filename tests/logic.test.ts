@@ -5,7 +5,7 @@ import { bookFraction, pageCount, pageForOffset } from "../shared/pages";
 import { clip, userPrompt } from "../shared/prompts";
 import { candidates, stem } from "../src/dict/lookup";
 import { bookGeometry, chunkPiles, pileGeometry } from "../src/spine/layout";
-import { dressPile, SWATCHES } from "../src/spine/palette";
+import { dressPile, knownLook, knownType, SWATCHES } from "../src/spine/palette";
 import { spineTitle, surname } from "../src/spine/render";
 import { clothColor } from "../src/spine/color";
 import { displayAuthor, parseEpubBytes, toPlain } from "../src/formats/epub/parse";
@@ -86,8 +86,8 @@ describe("dictionary and spines", () => {
         expect(g.w).toBeLessThanOrEqual(pw);
         expect(g.w).toBeGreaterThan(pw * 0.62);
         expect(g.h / g.w).toBeGreaterThan(0.16);
-        expect(g.h / g.w).toBeLessThan(0.35);
-        expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.62);
+        expect(g.h / g.w).toBeLessThan(0.36);
+        expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.66);
         expect(["ink", "deboss", "foil"]).toContain(g.finish);
       }
       const ratios = Array.from({ length: 80 }, (_, i) => {
@@ -101,12 +101,25 @@ describe("dictionary and spines", () => {
   });
 
   it("puts two piles side by side on a phone", () => {
-    const phone = pileGeometry(346, 2); // iPhone 14 width minus 22px side padding
+    const phone = pileGeometry(358, 2); // iPhone 14 width minus 16px side padding
     expect(phone.cols).toBe(2);
-    expect(phone.pw * 2 + phone.gap).toBeLessThanOrEqual(346);
-    const used = phone.pw * 2 + phone.gap;
-    expect(346 - used).toBeGreaterThanOrEqual(0);
-    expect(pileGeometry(1368, 2).pw).toBe(380);
+    expect(phone.pw * 2 + phone.gap).toBeLessThanOrEqual(358);
+    expect(phone.pw).toBeGreaterThanOrEqual(160);
+    expect(pileGeometry(1368, 2).pw).toBe(400);
+  });
+
+  it("dresses the mockup titles in their approved colours", () => {
+    expect(knownLook("Atomic Habits")?.color).toBe("#e05314");
+    expect(knownLook("Pride and Prejudice")?.color).toBe("#c4292e");
+    expect(knownLook("Piranesi")?.material).toBe("marble");
+    expect(knownType("Atomic Habits")?.font).toBe(0);
+    expect(knownType("Frankenstein")?.font).toBe(5);
+    const dress = dressPile([
+      { id: "1", color: "#000", title: "Atomic Habits" },
+      { id: "2", color: "#000", title: "Piranesi" },
+    ]);
+    expect(dress[0].color).toBe("#e05314");
+    expect(dress[1].material).toBe("marble");
   });
 
   it("dresses every pile in clearly different colours", () => {

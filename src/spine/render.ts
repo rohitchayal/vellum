@@ -290,6 +290,38 @@ function foilFill(ctx: CanvasRenderingContext2D, top: number, bottom: number) {
   return g;
 }
 
+
+function wear(ctx: CanvasRenderingContext2D, random: () => number, x: number, y: number, w: number, h: number, light: boolean) {
+  ctx.save();
+  // rubbed sheen along the head of the spine, where a real book catches the light
+  const sheen = ctx.createLinearGradient(0, y, 0, y + h * 0.18);
+  sheen.addColorStop(0, light ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.1)");
+  sheen.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, h * 0.18);
+  // slightly worn, darker corners
+  for (const [cx, cy] of [[x + 1, y + 1], [x + w - 1, y + 1], [x + 1, y + h - 1], [x + w - 1, y + h - 1]]) {
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(3, h * 0.18));
+    g.addColorStop(0, "rgba(0,0,0,0.16)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - 8, cy - 8, 16, 16);
+  }
+  // a few tiny scuffs
+  ctx.globalAlpha = light ? 0.18 : 0.14;
+  for (let i = 0; i < 5; i++) {
+    const sx = x + w * (0.08 + random() * 0.84);
+    const sy = y + h * (0.15 + random() * 0.7);
+    ctx.strokeStyle = random() > 0.5 ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)";
+    ctx.lineWidth = 0.4 + random() * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (random() - 0.5) * 7, sy + (random() - 0.5) * 1.6);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- the book
 
 export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
@@ -302,8 +334,8 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
 
   // Soft contact shadow under the book (lands on the book below or the table).
   // A blurred tile baked once and stretched, rather than a per-book canvas blur.
-  const drop = Math.max(4, H * 0.36);
-  ctx.globalAlpha = 0.48;
+  const drop = Math.max(6, H * 0.42);
+  ctx.globalAlpha = 0.56;
   ctx.drawImage(softShadow(), fx - ex - drop * 0.6, fy + H - ey * 0.5 - drop * 0.75, W + ex + drop * 1.2, ey * 0.5 + drop * 1.7);
   ctx.globalAlpha = 1;
 
@@ -385,15 +417,16 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.fillStyle = cloth(ctx, s.material, s.color);
   ctx.fillRect(fx, fy, W, H);
   if (s.material === "marble") marble(ctx, hashString(s.key), fx, fy, W, H);
-  // curvature of a rounded spine: lit from above-left
+  // curvature of a rounded spine: lit from above, with a slight per-book bias
+  const lift = 0.04 + random() * 0.08;
   const curve = ctx.createLinearGradient(0, fy, 0, fy + H);
   const gloss = s.material === "paper" ? 1.35 : 1;
-  curve.addColorStop(0, "rgba(0,0,0,0.14)");
-  curve.addColorStop(0.08, `rgba(255,255,255,${0.07 * gloss})`);
-  curve.addColorStop(0.28, `rgba(255,255,255,${0.12 * gloss})`);
+  curve.addColorStop(0, "rgba(0,0,0,0.16)");
+  curve.addColorStop(Math.min(0.12, lift), `rgba(255,255,255,${0.08 * gloss})`);
+  curve.addColorStop(Math.min(0.36, lift + 0.22), `rgba(255,255,255,${0.14 * gloss})`);
   curve.addColorStop(0.55, "rgba(255,255,255,0.02)");
-  curve.addColorStop(0.86, "rgba(0,0,0,0.04)");
-  curve.addColorStop(1, "rgba(0,0,0,0.20)");
+  curve.addColorStop(0.86, "rgba(0,0,0,0.05)");
+  curve.addColorStop(1, "rgba(0,0,0,0.22)");
   ctx.fillStyle = curve;
   ctx.fillRect(fx, fy, W, H);
   // the hinges: the spine turns away at both ends
@@ -580,6 +613,8 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   ctx.clip();
   ctx.fillStyle = pattern(ctx, speckle(), 0.6);
   ctx.fillRect(fx, fy, W, H);
+  // Subtle wear: scuffed corners, a rubbed highlight along the top, a few edge nicks.
+  wear(ctx, random, fx, fy, W, H, light);
   ctx.restore();
 }
 
@@ -587,6 +622,82 @@ function luminance(hex: string) {
   const v = hex.replace("#", "");
   const r = parseInt(v.slice(0, 2), 16), g = parseInt(v.slice(2, 4), 16), b = parseInt(v.slice(4, 6), 16);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+// ---------------------------------------------------------------- tight phone loupe
+
+/**
+ * Paint a close-up of one spine that fills the round phone lens, like the
+ * approved mockup: cloth + title, no neighbours, no empty bands.
+ */
+export function paintTightLoupe(ctx: CanvasRenderingContext2D, spec: BookSpec, size: number, tilt = 0) {
+  const light = luminance(spec.color) > 0.55;
+  ctx.save();
+  ctx.fillStyle = spec.color;
+  ctx.fillRect(0, 0, size, size);
+  ctx.translate(size / 2, size / 2);
+  // The mockup lens shows the spine at a slight casual clockwise tilt.
+  ctx.rotate(((tilt || 0) + 8) * Math.PI / 180);
+  ctx.translate(-size / 2, -size / 2);
+  const pad = size * 0.24;
+  const x = -pad, y = -pad, w = size + pad * 2, h = size + pad * 2;
+  ctx.fillStyle = cloth(ctx, spec.material, spec.color);
+  ctx.fillRect(x, y, w, h);
+  if (spec.material === "marble") marble(ctx, hashString(spec.key + "loupe"), x, y, w, h);
+  const shade = ctx.createLinearGradient(0, 0, 0, size);
+  shade.addColorStop(0, "rgba(0,0,0,0.22)");
+  shade.addColorStop(0.2, "rgba(0,0,0,0.04)");
+  shade.addColorStop(0.48, "rgba(255,255,255,0.07)");
+  shade.addColorStop(0.82, "rgba(0,0,0,0.05)");
+  shade.addColorStop(1, "rgba(0,0,0,0.24)");
+  ctx.fillStyle = shade;
+  ctx.fillRect(x, y, w, h);
+
+  const title = spineTitle(spec.title);
+  let fontIndex = spec.font % FONTS.length;
+  if (fontIndex === 5 && (title.length > 12 || /\s/.test(title) || light || spec.finish !== "ink")) fontIndex = 0;
+  const font = FONTS[fontIndex];
+  const text = font.caps ? title.toUpperCase() : title;
+  const room = size * 0.82;
+  const fontAt = (px: number) => `${font.style} ${font.weight} ${px}px ${font.family}`;
+  const measure = (px: number) => {
+    ctx.font = fontAt(px);
+    return ctx.measureText(text).width + font.track * px * Math.max(0, text.length - 1);
+  };
+  let px = Math.min(size * 0.175, 30);
+  let wide = measure(px);
+  if (wide > room) { px = Math.max(11, (px * room) / wide); wide = measure(px); }
+  const cx = size / 2;
+  const cy = size / 2 + size * 0.01;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.font = fontAt(px);
+  const tracking = font.track * px;
+  const drawText = (dx: number, dy: number) => {
+    if (font.track) {
+      let tx = cx - wide / 2 + dx;
+      for (const ch of text) {
+        ctx.fillText(ch, tx, cy + dy);
+        tx += ctx.measureText(ch).width + tracking;
+      }
+    } else ctx.fillText(text, cx - wide / 2 + dx, cy + dy);
+  };
+  const foil = spec.finish === "foil";
+  if (spec.finish === "deboss") {
+    ctx.fillStyle = light ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.18)";
+    drawText(0, 1.1);
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    drawText(0, -0.8);
+  } else {
+    ctx.fillStyle = light ? "rgba(255,255,255,0.4)" : "rgba(0,0,0,0.35)";
+    drawText(0, light ? 0.9 : 1.1);
+  }
+  ctx.fillStyle = foil ? foilFill(ctx, cy - px / 2, cy + px / 2) : spec.ink;
+  drawText(0, 0);
+
+  ctx.fillStyle = pattern(ctx, speckle(), 0.7);
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- caching

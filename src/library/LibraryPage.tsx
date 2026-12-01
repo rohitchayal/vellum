@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { importBook } from "./importBook";
 import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
-import { dressPile } from "../spine/palette";
-import { loadSpineFonts, paintInto, PAD, sprite, spriteSize, titleBoxes, type BookSpec } from "../spine/render";
+import { dressPile, knownType } from "../spine/palette";
+import { loadSpineFonts, paintInto, paintTightLoupe, PAD, sprite, spriteSize, titleBoxes, type BookSpec } from "../spine/render";
 import { loadBytes } from "../storage/files";
 import type { BookRecord, Settings } from "../storage/db";
 
@@ -108,16 +108,20 @@ export function LibraryPage({
       previous = new Set(dress.map((item) => item.swatch));
       pile.forEach((book, index) => {
         const g = bookGeometry(book.id, book.wordCount, index, geometry.pw);
+        const type = knownType(book.title);
+        const font = type?.font ?? g.font;
+        const finish = type?.finish ?? g.finish;
+        const deco = type?.deco ?? g.deco;
         const spec: BookSpec = {
-          key: `${book.id}:${dress[index].swatch}:${dress[index].material}:${g.font}:${g.finish}:${g.deco}`,
+          key: `${book.id}:${dress[index].swatch}:${dress[index].material}:${font}:${finish}:${deco}`,
           title: book.title,
           author: book.author,
           color: dress[index].color,
           ink: dress[index].ink,
           material: dress[index].material,
-          finish: g.finish,
-          deco: g.deco,
-          font: g.font,
+          finish,
+          deco,
+          font,
           w: g.w,
           h: g.h,
           ex: g.ex,
@@ -139,7 +143,7 @@ export function LibraryPage({
       const started = performance.now();
       while (queue.length && performance.now() - started < 6) {
         const spec = queue.shift()!.spec;
-        sprite(spec, loupeScale(magFor(spec, window.innerWidth < 600 ? PHONE_LENS : DESK_LENS)));
+        if (window.innerWidth >= 600) sprite(spec, loupeScale(magFor(spec, DESK_LENS, DESK_LENS_H, false)));
       }
       if (queue.length) handle = window.setTimeout(step, 16);
     };
@@ -163,19 +167,26 @@ export function LibraryPage({
     ctx.scale(loupe.mag, loupe.mag);
     ctx.translate(-loupe.cx, -loupe.cy);
     const scale = loupeScale(loupe.mag);
-    const nodes = [...document.querySelectorAll<HTMLElement>(`[data-pile="${loupe.pile}"] [data-testid=book]`)].reverse();
-    for (const node of nodes) {
-      const layout = specsRef.current.get(node.dataset.id || "");
-      const art = node.querySelector("canvas");
-      if (!layout || !art) continue;
-      const rect = art.getBoundingClientRect();
-      const { width, height } = spriteSize(layout.spec);
-      const tilt = node.classList.contains("out") ? 0 : layout.tilt;
-      ctx.save();
-      ctx.translate(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      ctx.rotate((tilt * Math.PI) / 180);
-      ctx.drawImage(sprite(layout.spec, scale), -width / 2, -height / 2, width, height);
-      ctx.restore();
+    const layout = specsRef.current.get(loupe.id);
+    const tight = loupe.tight && layout;
+    if (tight) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paintTightLoupe(ctx, layout.spec, size, layout.tilt);
+    } else {
+      const nodes = [...document.querySelectorAll<HTMLElement>(`[data-pile="${loupe.pile}"] [data-testid=book]`)].reverse();
+      for (const node of nodes) {
+        const item = specsRef.current.get(node.dataset.id || "");
+        const art = node.querySelector("canvas");
+        if (!item || !art) continue;
+        const rect = art.getBoundingClientRect();
+        const { width, height } = spriteSize(item.spec);
+        const tilt = node.classList.contains("out") ? 0 : item.tilt;
+        ctx.save();
+        ctx.translate(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        ctx.rotate((tilt * Math.PI) / 180);
+        ctx.drawImage(sprite(item.spec, scale), -width / 2, -height / 2, width, height);
+        ctx.restore();
+      }
     }
   }, [loupe]);
 
@@ -195,17 +206,18 @@ export function LibraryPage({
     // A round lens on the phone, as in the mockup; a wider capsule on desktop where spines are long.
     const size = phone ? PHONE_LENS : DESK_LENS;
     const height = phone ? PHONE_LENS : DESK_LENS_H;
-    const mag = magFor(layout.spec, size);
-    // Centre on the title so the whole name reads in the lens; follow the finger a little.
+    const tight = phone;
+    const mag = magFor(layout.spec, size, height, tight);
     const box = titleBoxes.get(layout.spec.key);
     const art = element.querySelector("canvas")?.getBoundingClientRect();
     const titleX = box && art ? art.left + box.cx : rect.left + rect.width / 2;
-    const titleWidth = box?.width || rect.width * 0.6;
+    const titleWidth = box?.width || layout.spec.w * 0.6;
     const visible = size / mag;
-    // A title that fits sits centred in the lens; a longer one pans under the finger like a real loupe.
-    const cx = titleWidth * 1.04 <= visible
-      ? titleX + Math.max(-1, Math.min(1, (fingerX - titleX) / (rect.width / 2))) * rect.width * 0.05
-      : Math.min(Math.max(fingerX, titleX - titleWidth / 2 + visible / 2 - 10), titleX + titleWidth / 2 - visible / 2 + 10);
+    const cx = tight
+      ? titleX
+      : titleWidth * 1.04 <= visible
+        ? titleX + Math.max(-1, Math.min(1, (fingerX - titleX) / (rect.width / 2))) * rect.width * 0.05
+        : Math.min(Math.max(fingerX, titleX - titleWidth / 2 + visible / 2 - 10), titleX + titleWidth / 2 - visible / 2 + 10);
     const cy = rect.top + rect.height / 2;
     const left = Math.min(Math.max(8, cx - size / 2), window.innerWidth - size - 8);
     // Above the whole pile, like the mockup, so the lens never hides another spine.
@@ -216,7 +228,7 @@ export function LibraryPage({
       navigator.vibrate?.(10);
     }
     setActive(id);
-    setLoupe({ id, pile: layout.pile, cx, cy, left, top, size, height, mag });
+    setLoupe({ id, pile: layout.pile, cx, cy, left, top, size, height, mag, tight });
   }
 
   function bookFromPoint(x: number, y: number): HTMLElement | null {
@@ -355,14 +367,23 @@ const DESK_LENS = 360;
 const DESK_LENS_H = 124;
 
 /** Enough magnification to make the spine plainly bigger, but the whole title still fits the lens. */
-function magFor(spec: BookSpec, size: number) {
-  const width = titleBoxes.get(spec.key)?.width || spec.w * 0.6;
+function magFor(spec: BookSpec, size: number, height = size, tight = false) {
+  const titleW = titleBoxes.get(spec.key)?.width || spec.w * 0.6;
+  if (tight) {
+    // The whole title must sit in the circle, like the mockup. The cloth-coloured
+    // fill keeps the lens looking like one spine even when mag is the fit, not the fill.
+    const fill = (height * 0.88) / Math.max(8, spec.h);
+    const fit = (size * 0.86) / Math.max(24, titleW);
+    return Math.max(1.35, Math.min(2.8, Math.round(Math.min(fill, fit) * 20) / 20));
+  }
   const floor = size > PHONE_LENS ? 1.3 : 1.2;
-  return Math.max(floor, Math.min(2.2, Math.round(((size * 0.8) / width) * 20) / 20));
+  return Math.max(floor, Math.min(2.2, Math.round(((size * 0.8) / titleW) * 20) / 20));
 }
 
 function loupeScale(mag: number) {
-  return Math.min(3, window.devicePixelRatio || 1) * Math.ceil(mag * 2) / 2;
+  // Cap at 4x so prewarm stays cheap; the lens is only 160 CSS pixels wide.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  return dpr * Math.min(2, Math.ceil(mag * 2) / 2);
 }
 
 type BookLayout = { spec: BookSpec; shift: number; tilt: number; pile: number; index: number };
@@ -377,6 +398,7 @@ type Loupe = {
   size: number;
   height: number;
   mag: number;
+  tight: boolean;
 };
 
 const BookArt = memo(function BookArt({ spec, scale, ready }: { spec: BookSpec; scale: number; ready: boolean }) {

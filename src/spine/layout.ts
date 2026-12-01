@@ -28,10 +28,10 @@ export type PileGeometry = { pw: number; gap: number; cols: number; phone: boole
 /** How wide each pile is for the space available. Phones get two piles side by side. */
 export function pileGeometry(stageWidth: number, piles: number): PileGeometry {
   const phone = stageWidth < 600;
-  // On a phone leave a comfortable side margin so the right pile never kisses the edge.
-  const gap = phone ? 16 : 72;
-  const maxPW = phone ? 168 : 380;
-  const minPW = phone ? 132 : 280;
+  // On a phone use as much width as we can while keeping a modest side margin.
+  const gap = phone ? 12 : 64;
+  const maxPW = phone ? 188 : 400;
+  const minPW = phone ? 140 : 280;
   const cols = Math.max(1, Math.min(piles, Math.floor((stageWidth + gap) / (minPW + gap))));
   const pw = Math.max(120, Math.min(maxPW, Math.floor((stageWidth - gap * (cols - 1)) / cols)));
   return { pw, gap, cols, phone };
@@ -44,19 +44,19 @@ export function bookGeometry(id: string, wordCount: number, index: number, pw: n
   const random = rng(hashString(id) ^ Math.imul(index + 1, 2654435761));
   // Lengths vary enough that pile edges look ragged, like the mockup.
   const ex0 = pw * 0.05;
-  const w = Math.round((pw - ex0) * (0.68 + random() * 0.30));
+  const w = Math.round((pw - ex0) * (0.82 + random() * 0.17));
   const bulk = Math.min(1, Math.sqrt(Math.max(wordCount, 1)) / 420);
   // Thickness is relative to the book's own length. Measured on the approved
   // mockup: typical spines are about 0.23–0.27 of their length, slimmer
   // paperbacks near 0.19, a few hardcovers up to about 0.32.
   const kind = random();
   let ratio: number;
-  if (kind < 0.22) ratio = 0.175 + random() * 0.030; // slim paperback
-  else if (kind < 0.78) ratio = 0.220 + random() * 0.040; // typical hardcover
-  else ratio = 0.275 + random() * 0.040 + bulk * 0.015; // a few thicker hardcovers
+  if (kind < 0.18) ratio = 0.205 + random() * 0.028; // slim paperback
+  else if (kind < 0.78) ratio = 0.255 + random() * 0.038; // typical hardcover
+  else ratio = 0.295 + random() * 0.032 + bulk * 0.01; // a few thicker hardcovers
   const h = Math.max(12, Math.round(w * ratio));
-  const ex = Math.round(pw * (0.050 + random() * 0.016));
-  const ey = Math.round(pw * (0.042 + random() * 0.018)); // visible top board, as if seen from a little above
+  const ex = Math.round(pw * (0.062 + random() * 0.018));
+  const ey = Math.round(pw * (0.078 + random() * 0.028)); // steeper view: a real top board, like the mockup
   const maxShift = Math.max(0, (pw - w - ex) / 2 - 2);
   const shift = Math.round((random() - 0.5) * 2 * maxShift);
   let tilt = (random() - 0.5) * 2.2;
