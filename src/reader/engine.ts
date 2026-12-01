@@ -1,0 +1,113 @@
+import { pageCount, pageForOffset } from "../../shared/pages";
+
+export const COLUMN_GAP = 28;
+
+export type ThemeName = "light" | "sepia" | "dark";
+
+const THEMES: Record<ThemeName, { bg: string; fg: string; muted: string }> = {
+  light: { bg: "#f7f5f0", fg: "#221f1b", muted: "#746c63" },
+  sepia: { bg: "#f3e4cc", fg: "#3e2d20", muted: "#8a7056" },
+  dark: { bg: "#141311", fg: "#e8e2d6", muted: "#9c9488" },
+};
+
+export function readerDocument(body: string, theme: ThemeName, fontPx: number): string {
+  const colors = THEMES[theme];
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    @font-face{font-family:Newsreader;src:url(/fonts/newsreader.woff2) format("woff2");font-weight:200 800;font-display:swap;}
+    html,body{margin:0;height:100%;background:${colors.bg};color:${colors.fg};}
+    #scroller{height:100%;overflow:hidden;}
+    #flow{height:100%;box-sizing:border-box;padding:8px 4px 12px;font-family:Newsreader,Georgia,serif;font-size:${fontPx}px;line-height:1.55;font-weight:450;}
+    p{margin:0 0 .9em;}
+    h1,h2,h3{font-weight:560;line-height:1.2;margin:.2em 0 .6em;}
+    img,svg{max-width:100%;height:auto;}
+    blockquote{margin:0 0 .9em;padding-left:1em;}
+    a{color:inherit;}
+    #flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}
+    ::highlight(vellum){background:rgba(214,168,52,.48);color:inherit;}
+  </style></head><body><div id="scroller"><div id="flow">${body}</div></div></body></html>`;
+}
+
+export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: number; gap: number } {
+  const doc = frame.contentDocument;
+  if (!doc) return { pages: 1, column: 1, gap: COLUMN_GAP };
+  const scroller = doc.getElementById("scroller");
+  const flow = doc.getElementById("flow");
+  if (!scroller || !flow) return { pages: 1, column: 1, gap: COLUMN_GAP };
+  const column = Math.max(1, scroller.clientWidth);
+  const height = Math.max(1, scroller.clientHeight);
+  flow.style.height = `${height}px`;
+  flow.style.columnWidth = `${column}px`;
+  flow.style.columnGap = `${COLUMN_GAP}px`;
+  flow.style.columnFill = "auto";
+  const pages = pageCount(flow.scrollWidth, column, COLUMN_GAP);
+  return { pages, column, gap: COLUMN_GAP };
+}
+
+export function showPage(frame: HTMLIFrameElement, page: number, column: number, gap: number): void {
+  const scroller = frame.contentDocument?.getElementById("scroller");
+  if (!scroller) return;
+  scroller.scrollLeft = Math.max(0, page) * (column + gap);
+}
+
+export function pageFromOffset(offset: number, chars: number, pages: number): number {
+  return pageForOffset(offset, chars, pages);
+}
+
+export function offsetFromPage(page: number, chars: number, pages: number): number {
+  if (pages <= 1 || chars <= 0) return 0;
+  return Math.min(chars, Math.round((page / pages) * chars));
+}
+
+export function offsetsOf(root: HTMLElement, range: Range): { start: number; end: number } {
+  const before = range.cloneRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  return { start, end: start + range.toString().length };
+}
+
+export function rangeFromOffsets(root: HTMLElement, start: number, end: number): Range | null {
+  const doc = root.ownerDocument;
+  if (!doc) return null;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+  let current = walker.nextNode();
+  while (current) {
+    const text = current as Text;
+    const next = seen + text.data.length;
+    if (!startNode && start <= next) {
+      startNode = text;
+      startOffset = Math.max(0, start - seen);
+    }
+    if (end <= next) {
+      endNode = text;
+      endOffset = Math.max(0, end - seen);
+      break;
+    }
+    seen = next;
+    current = walker.nextNode();
+  }
+  if (!startNode || !endNode) return null;
+  const range = doc.createRange();
+  range.setStart(startNode, Math.min(startOffset, startNode.data.length));
+  range.setEnd(endNode, Math.min(endOffset, endNode.data.length));
+  return range;
+}
+
+export function paintHighlights(frame: HTMLIFrameElement, ranges: Range[]): void {
+  const doc = frame.contentDocument;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void } } }) | null;
+  if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
+  view.CSS.highlights.set("vellum", new view.Highlight(...ranges));
+}
+
+export function surrounding(root: HTMLElement, start: number, end: number): string {
+  const text = root.innerText.replace(/\s+/g, " ").trim();
+  const from = Math.max(0, start - 280);
+  const to = Math.min(text.length, end + 280);
+  return text.slice(from, to);
+}

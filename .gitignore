@@ -1,0 +1,11 @@
+node_modules
+.DS_Store
+playwright-report
+test-results
+*.log
+dist
+dist-server
+e2e/fixtures
+e2e/perf.json
+shots
+coverage

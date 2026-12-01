@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-server
+mockup/screenshots
+e2e
+test-results
+.git

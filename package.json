@@ -1,0 +1,41 @@
+{
+  "name": "vellum",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server/dev.ts",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist-server/index.js",
+    "start": "NODE_ENV=production node dist-server/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "pnpm build && playwright test",
+    "mockup": "python3 -m http.server 4731 --directory mockup",
+    "screenshots": "node mockup/capture.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/newsreader": "^5.2.10",
+    "@fontsource-variable/outfit": "^5.2.8",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.8",
+    "jsdom": "^31.0.1",
+    "playwright": "^1.57.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.1"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.20",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

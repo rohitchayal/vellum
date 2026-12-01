@@ -1,0 +1,27 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "@fontsource-variable/newsreader/wght.css";
+import "@fontsource-variable/outfit/wght.css";
+import { App } from "./App";
+import "./app.css";
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+
+if ("PerformanceObserver" in window) {
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const duration = Math.round((entry as PerformanceEventTiming).duration || 0);
+        const previous = window.__vellumPerf?.inpMs || 0;
+        if (duration > previous) window.__vellumPerf = { ...(window.__vellumPerf || {}), inpMs: duration };
+      }
+    });
+    observer.observe({ type: "event", buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
+  } catch { /* event timing is not available in every engine */ }
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

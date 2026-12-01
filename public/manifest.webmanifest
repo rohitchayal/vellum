@@ -1,0 +1,9 @@
+{
+  "name": "Vellum",
+  "short_name": "Vellum",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#efeae3",
+  "theme_color": "#efeae3",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

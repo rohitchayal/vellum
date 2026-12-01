@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vellum — screen flow</title>
+    <style>
+      @font-face {
+        font-family: Newsreader;
+        src: url("fonts/newsreader-roman.woff2") format("woff2");
+        font-weight: 200 800;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: Newsreader;
+        src: url("fonts/newsreader-italic.woff2") format("woff2");
+        font-weight: 200 800;
+        font-style: italic;
+        font-display: block;
+      }
+      @font-face {
+        font-family: Outfit;
+        src: url("fonts/outfit.woff2") format("woff2");
+        font-weight: 100 900;
+        font-style: normal;
+        font-display: block;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; }
+      body {
+        width: 2260px;
+        background: #e4ddd3;
+        color: #221f1b;
+        font-family: Outfit, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        padding: 48px 44px 56px;
+      }
+      header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 28px; }
+      .brand {
+        font-family: Newsreader, serif;
+        font-weight: 560;
+        font-size: 28px;
+        letter-spacing: -0.035em;
+      }
+      h1 {
+        font-family: Newsreader, serif;
+        font-weight: 500;
+        font-size: 40px;
+        letter-spacing: -0.035em;
+        line-height: 1;
+        margin: 8px 0 0;
+      }
+      .deck {
+        max-width: 420px;
+        margin: 0;
+        text-align: right;
+        font-size: 15px;
+        line-height: 1.45;
+        color: #6f675e;
+      }
+      .row-label {
+        margin: 22px 0 10px;
+        font-size: 11px;
+        font-weight: 520;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #8a7f74;
+      }
+      .flow { display: flex; align-items: flex-start; }
+      .step { width: 372px; }
+      .step-h { display: flex; gap: 10px; min-height: 52px; margin-bottom: 8px; }
+      .num {
+        font-family: Newsreader, serif;
+        font-style: italic;
+        font-size: 15px;
+        color: #8a7f74;
+        padding-top: 1px;
+      }
+      .name {
+        font-family: Newsreader, serif;
+        font-size: 16px;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+      }
+      .note { margin-top: 2px; font-size: 12px; color: #6f675e; line-height: 1.35; }
+      .frame {
+        background: white;
+        border-radius: 8px;
+        overflow: hidden;
+        box-shadow: 0 16px 40px rgba(48, 36, 22, 0.12), 0 0 0 1px rgba(48, 36, 22, 0.06);
+      }
+      .frame img { display: block; width: 100%; height: auto; }
+      .cap {
+        margin: 14px 0 6px;
+        font-size: 10px;
+        font-weight: 540;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #8a7f74;
+      }
+      .phone { width: 158px; margin: 0 auto; }
+      .phone .frame { border-radius: 16px; }
+      .join { width: 28px; position: relative; align-self: flex-start; }
+      .join i {
+        position: absolute;
+        top: 168px;
+        left: 2px;
+        right: 2px;
+        height: 1px;
+        background: #8d8276;
+      }
+      .join i::after {
+        content: "";
+        position: absolute;
+        right: -1px;
+        top: -3.5px;
+        border-top: 4px solid transparent;
+        border-bottom: 4px solid transparent;
+        border-left: 6px solid #8d8276;
+      }
+      .continues {
+        margin: 8px 0 0;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8a7f74;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="brand">Vellum</div>
+        <h1>From an empty table to a line worth keeping.</h1>
+      </div>
+      <p class="deck">The same ten moments, on a desk and on a phone. Arrows follow the reading, not the chrome.</p>
+    </header>
+
+    <div class="row-label">01 — 05</div>
+    <div class="flow" id="row-a"></div>
+    <p class="continues">Continues</p>
+    <div class="row-label">06 — 10</div>
+    <div class="flow" id="row-b"></div>
+
+    <script>
+      const steps = [
+        ["01", "Empty library", "Drop an EPUB, or choose files.", "desktop_empty.png", "phone_empty.png"],
+        ["02", "Piles", "Books stacked flat, spines out.", "desktop_piles.png", "phone_piles.png"],
+        ["03", "Covers", "The same library, with progress.", "desktop_grid.png", "phone_grid.png"],
+        ["04", "Reader, light", "A page, the contents, the place.", "desktop_reader_light.png", "phone_reader_light.png"],
+        ["05", "Reader, sepia", "Type size and paper.", "desktop_reader_sepia.png", "phone_reader_sepia.png"],
+        ["06", "Reader, dark", "The same page at night.", "desktop_reader_dark.png", "phone_reader_dark.png"],
+        ["07", "One word", "Meaning, a sentence, synonyms.", "desktop_companion_word.png", "phone_companion_word.png"],
+        ["08", "A passage", "What the line is doing here.", "desktop_companion_passage.png", "phone_companion_passage.png"],
+        ["09", "Ask", "A question in your own words.", "desktop_companion_ask.png", "phone_companion_ask.png"],
+        ["10", "Highlights", "Passages kept from this book.", "desktop_highlights.png", "phone_highlights.png"],
+      ];
+
+      function step([num, name, note, desk, phone]) {
+        return `<section class="step">
+          <div class="step-h"><span class="num">${num}</span><div><div class="name">${name}</div><div class="note">${note}</div></div></div>
+          <div class="cap">Desktop</div>
+          <div class="frame"><img src="screenshots/${desk}" alt="${name}, desktop"></div>
+          <div class="phone"><div class="cap">iPhone</div><div class="frame"><img src="screenshots/${phone}" alt="${name}, iPhone"></div></div>
+        </section>`;
+      }
+      const join = `<div class="join" aria-hidden="true"><i></i></div>`;
+      const row = (slice) => slice.map(step).join(join);
+      document.getElementById("row-a").innerHTML = row(steps.slice(0, 5));
+      document.getElementById("row-b").innerHTML = row(steps.slice(5));
+    </script>
+  </body>
+</html>
