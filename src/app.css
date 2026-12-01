@@ -95,6 +95,7 @@ p, h1, h2 { margin: 0; }
 }
 .loupe.capsule { border-radius: 999px; }
 .loupe canvas { display: block; }
+.loupe-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .loupe-shine {
   position: absolute;
   inset: 0;

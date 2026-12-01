@@ -4,7 +4,9 @@ import { chipsFor, wordCount } from "../shared/chips";
 import { bookFraction, pageCount, pageForOffset } from "../shared/pages";
 import { clip, userPrompt } from "../shared/prompts";
 import { candidates, stem } from "../src/dict/lookup";
-import { chunkPiles, placement } from "../src/spine/layout";
+import { bookGeometry, chunkPiles, pileGeometry } from "../src/spine/layout";
+import { dressPile, SWATCHES } from "../src/spine/palette";
+import { spineTitle, surname } from "../src/spine/render";
 import { clothColor } from "../src/spine/color";
 import { displayAuthor, parseEpubBytes, toPlain } from "../src/formats/epub/parse";
 import { makeEpub } from "./fixture";
@@ -74,13 +76,44 @@ describe("dictionary and spines", () => {
     expect(candidates("neighbourhood")).toContain("neighborhood");
   });
 
-  it("places every book with a readable tilt", () => {
+  it("places every book in a casually messy pile that stays inside its column", () => {
     const piles = chunkPiles([1, 2, 3, 4, 5, 6, 7], 6);
     expect(piles).toHaveLength(2);
-    const place = placement("abc", 80000, 1);
-    expect(Math.abs(place.tilt)).toBeLessThanOrEqual(5.2);
-    expect(["ink", "deboss", "foil"]).toContain(place.finish);
-    expect(place.thick).toBeGreaterThan(40);
+    for (const pw of [180, 380]) {
+      for (let i = 0; i < 200; i++) {
+        const g = bookGeometry(`book-${i}`, 20000 + i * 900, i % 6, pw);
+        expect(Math.abs(g.tilt)).toBeLessThanOrEqual(2.1);
+        expect(g.w).toBeLessThanOrEqual(pw);
+        expect(g.w).toBeGreaterThan(pw * 0.7);
+        expect(g.h).toBeGreaterThan(pw * 0.17);
+        expect(g.w / 2 + Math.abs(g.shift) + g.ex).toBeLessThan(pw * 0.62);
+        expect(["ink", "deboss", "foil"]).toContain(g.finish);
+      }
+    }
+  });
+
+  it("puts two piles side by side on a phone", () => {
+    const phone = pileGeometry(370, 2);
+    expect(phone.cols).toBe(2);
+    expect(phone.pw * 2 + phone.gap).toBeLessThanOrEqual(370);
+    expect(pileGeometry(1368, 2).pw).toBe(380);
+  });
+
+  it("dresses every pile in clearly different colours", () => {
+    for (let n = 0; n < 60; n++) {
+      const books = Array.from({ length: 6 }, (_, i) => ({ id: `p${n}-${i}`, color: "#8a3030", coverMime: "image/png" }));
+      const dress = dressPile(books);
+      expect(new Set(dress.map((d) => d.swatch)).size).toBe(6);
+      for (const d of dress) expect(SWATCHES[d.swatch].materials).toContain(d.material);
+    }
+  });
+
+  it("sets the main title on the spine and the surname at the tail", () => {
+    expect(spineTitle("Frankenstein; Or, The Modern Prometheus")).toBe("Frankenstein");
+    expect(spineTitle("Moby Dick; Or, The Whale")).toBe("Moby Dick");
+    expect(spineTitle("Sapiens: A Brief History of Humankind")).toBe("Sapiens");
+    expect(spineTitle("Thinking, Fast and Slow")).toBe("Thinking, Fast and Slow");
+    expect(surname("Mary Wollstonecraft Shelley")).toBe("SHELLEY");
   });
 
   it("turns a cover sample into cloth", () => {

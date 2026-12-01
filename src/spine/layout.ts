@@ -17,22 +17,6 @@ export function rng(seed: number): () => number {
   };
 }
 
-export type Finish = "ink" | "deboss" | "foil";
-export type Placement = { tilt: number; shift: number; thick: number; width: number; finish: Finish };
-
-const FINISHES: Finish[] = ["ink", "deboss", "foil"];
-
-export function placement(id: string, wordCount: number, index: number): Placement {
-  const random = rng(hashString(id) ^ index);
-  const tilt = (random() - 0.5) * 8.4;
-  const shift = (random() - 0.5) * 28;
-  const width = 94 + random() * 6;
-  const bulk = Math.min(32, Math.sqrt(Math.max(wordCount, 1)) / 24);
-  const thick = Math.round(38 + bulk + random() * 30);
-  const finish = FINISHES[Math.floor(random() * FINISHES.length)];
-  return { tilt: Math.round(tilt * 10) / 10, shift: Math.round(shift), thick, width: Math.round(width), finish };
-}
-
 export function chunkPiles<T>(items: T[], size = 6): T[][] {
   const piles: T[][] = [];
   for (let i = 0; i < items.length; i += size) piles.push(items.slice(i, i + size));
@@ -44,8 +28,8 @@ export type PileGeometry = { pw: number; gap: number; cols: number; phone: boole
 /** How wide each pile is for the space available. Phones get two piles side by side. */
 export function pileGeometry(stageWidth: number, piles: number): PileGeometry {
   const phone = stageWidth < 600;
-  const gap = phone ? 8 : 72;
-  const maxPW = phone ? 210 : 380;
+  const gap = phone ? 14 : 72;
+  const maxPW = phone ? 200 : 380;
   const minPW = phone ? 150 : 280;
   const cols = Math.max(1, Math.min(piles, Math.floor((stageWidth + gap) / (minPW + gap))));
   const pw = Math.max(120, Math.min(maxPW, Math.floor((stageWidth - gap * (cols - 1)) / cols)));

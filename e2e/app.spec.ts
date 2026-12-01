@@ -94,14 +94,14 @@ test("loupe magnifies the spine under a drag", async ({ page }, info) => {
   await expect(loupe).toContainText("Pride and Prejudice");
   const grown = await page.evaluate(() => {
     const lens = document.querySelector<HTMLElement>("[data-testid=loupe]")!.getBoundingClientRect();
-    const face = document.querySelector<HTMLElement>(".book.out .face")!.getBoundingClientRect();
+    const face = document.querySelector<HTMLElement>(".book.out")!.getBoundingClientRect();
     const books = [...document.querySelectorAll<HTMLElement>("[data-testid=book]")].map((node) => node.getBoundingClientRect());
     const coversBook = books.some((rect) => lens.bottom > rect.top + 4 && lens.top < rect.bottom - 4 && lens.right > rect.left + 4 && lens.left < rect.right - 4);
-    return { lens: lens.height, face: face.height, coversBook, wider: lens.width > lens.height * 1.8 };
+    return { lens: lens.height, face: face.height, coversBook, round: Math.abs(lens.width - lens.height) < 2 };
   });
   expect(grown.lens).toBeGreaterThan(grown.face * 1.45);
   expect(grown.coversBook).toBe(false);
-  expect(grown.wider).toBe(true);
+  expect(grown.round).toBe(true); // the round lens of the approved mockup
   await page.mouse.move(x, Math.max(24, y - box.height - 28), { steps: 12 });
   await expect(loupe).toContainText(/Frankenstein|Middlemarch/);
   await expect(loupe).toBeVisible();
@@ -162,6 +162,42 @@ async function select(page: import("playwright").Page, phrase: string) {
     throw new Error(`missing phrase ${target}`);
   }, phrase);
 }
+
+test("piles are painted spines and the loupe magnifies the book under the finger", async ({ page }) => {
+  await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`, `${dir}/frank.epub`, `${dir}/long.epub`]);
+  await expect(page.getByTestId("book")).toHaveCount(3);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>("[data-testid=book] canvas")].every((c) => c.dataset.painted === "1" && c.width > 0))).toBe(true);
+  // every spine shows its own title: the painted pixels differ from book to book
+  const prints = await page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>("[data-testid=book] canvas")].map((c) => c.toDataURL().length));
+  expect(new Set(prints).size).toBe(3);
+
+  const book = page.getByRole("button", { name: "Frankenstein" });
+  const box = (await book.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const loupe = page.getByTestId("loupe");
+  await expect(loupe).toBeVisible();
+  const lens = (await loupe.boundingBox())!;
+  expect(lens.y + lens.height).toBeLessThanOrEqual(box.y + 2); // above the book, not over it
+  // the lens is drawn: it holds more than the plain background colour
+  const colours = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>("[data-testid=loupe] canvas")!;
+    const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set<number>();
+    for (let i = 0; i < data.length; i += 4 * 97) seen.add((data[i] >> 4) * 256 + (data[i + 1] >> 4) * 16 + (data[i + 2] >> 4));
+    return seen.size;
+  });
+  expect(colours).toBeGreaterThan(20);
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y - 200);
+  await page.mouse.up();
+  await expect(loupe).toBeHidden();
+  await expect(page.getByTestId("library")).toBeVisible();
+
+  await page.getByRole("switch", { name: "Show covers" }).click();
+  await expect(page.getByTestId("covers")).toBeVisible();
+  await page.getByRole("switch", { name: "Show covers" }).click();
+  await expect(page.getByTestId("pile")).toBeVisible();
+});
 
 test("companion answers from Gemini when a key is configured", async ({ page, request }) => {
   const health = await request.get("/api/health");

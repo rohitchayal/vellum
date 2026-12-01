@@ -341,6 +341,7 @@ export function LibraryPage({
         <div className={`loupe${loupe.height < loupe.size ? " capsule" : ""}`} data-testid="loupe" style={{ left: loupe.left, top: loupe.top, width: loupe.size, height: loupe.height }}>
           <canvas ref={loupeCanvas} style={{ width: loupe.size, height: loupe.height }} />
           <span className="loupe-shine" />
+          <span className="loupe-title">{books.find((book) => book.id === loupe.id)?.title}</span>
         </div>
       ) : null}
       {busy ? <p className="busy" style={{ padding: "0 36px 12px" }}>Adding…</p> : null}

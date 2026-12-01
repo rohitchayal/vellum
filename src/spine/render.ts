@@ -196,6 +196,19 @@ function cloth(ctx: CanvasRenderingContext2D, material: Material, color: string)
   return pattern(ctx, source, 0.75);
 }
 
+/** A soft, blurred rounded block: stretched under each book as its shadow. */
+function softShadow() {
+  return tile("shadow", 128, (ctx) => {
+    ctx.shadowColor = "rgba(24,15,6,1)";
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetX = 400;
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.rect(26 - 400, 40, 76, 48);
+    ctx.fill();
+  });
+}
+
 function speckle() {
   return tile("speckle", 128, (ctx, random) => {
     for (let i = 0; i < 1400; i++) {
@@ -288,20 +301,11 @@ export function drawBook(ctx: CanvasRenderingContext2D, s: BookSpec) {
   const board = Math.max(1.6, H * 0.075);
 
   // Soft contact shadow under the book (lands on the book below or the table).
-  // Drawn as gradients rather than a canvas shadow blur, which is slow without a GPU.
-  const drop = Math.max(5, H * 0.26);
-  const under = ctx.createLinearGradient(0, fy + H - 2, 0, fy + H + drop);
-  under.addColorStop(0, "rgba(24,15,6,0.5)");
-  under.addColorStop(0.35, "rgba(24,15,6,0.22)");
-  under.addColorStop(1, "rgba(24,15,6,0)");
-  ctx.fillStyle = under;
-  poly(ctx, [[fx - ex + 1, fy + H - ey - 2], [fx + 1, fy + H - 2], [fx + W - 1, fy + H - 2], [fx + W + drop * 0.25, fy + H + drop], [fx - drop * 0.2, fy + H + drop], [fx - ex - drop * 0.3, fy + H - ey + drop * 0.6]]);
-  ctx.fill();
-  const tip = ctx.createRadialGradient(fx + W, fy + H, 0, fx + W, fy + H, drop);
-  tip.addColorStop(0, "rgba(24,15,6,0.25)");
-  tip.addColorStop(1, "rgba(24,15,6,0)");
-  ctx.fillStyle = tip;
-  ctx.fillRect(fx + W - drop, fy + H - drop, drop * 2, drop * 2);
+  // A blurred tile baked once and stretched, rather than a per-book canvas blur.
+  const drop = Math.max(5, H * 0.3);
+  ctx.globalAlpha = 0.62;
+  ctx.drawImage(softShadow(), fx - ex - drop * 0.6, fy + H - ey * 0.5 - drop * 0.75, W + ex + drop * 1.2, ey * 0.5 + drop * 1.7);
+  ctx.globalAlpha = 1;
 
   // Left end: board edges with the head of the page block between them.
   const end: Pt[] = [[fx, fy], [fx, fy + H], [fx - ex, fy + H - ey], [fx - ex, fy - ey]];
