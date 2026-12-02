@@ -91,6 +91,7 @@ test("Save to Vault is a chip; it keeps the answer, its follow-ups and the reade
   await item.getByLabel("Comment").fill("Edited later #irony #opening");
   await item.getByRole("button", { name: "Save", exact: true }).click();
   await expect(item.getByTestId("item-comment")).toHaveText("Edited later #irony #opening");
+  await page.getByTestId("vault-filter").click();
   await page.getByRole("button", { name: "#opening" }).click();
   await expect(item).toHaveCount(1);
 });
@@ -112,6 +113,7 @@ test("Vault search: filters, keyboard and jump back", async ({ page }) => {
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
 
+  await page.getByTestId("vault-filter").click();
   await page.getByRole("button", { name: "Comments" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Comments" }).click();

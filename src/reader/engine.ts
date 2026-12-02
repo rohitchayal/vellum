@@ -232,6 +232,15 @@ export function paintFlash(frame: HTMLIFrameElement, range: Range | null): void 
   else view.CSS.highlights.delete("vellum-flash");
 }
 
+/** Temporary mark for a live selection after the native range is cleared (so iOS's edit menu goes away). */
+export function paintSelection(frame: HTMLIFrameElement, range: Range | null): void {
+  const doc = frame.contentDocument;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void } } }) | null;
+  if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
+  if (range) view.CSS.highlights.set("vellum-sel", new view.Highlight(range));
+  else view.CSS.highlights.delete("vellum-sel");
+}
+
 /** The column (page) that holds the start of a range. */
 export function pageOfRange(frame: HTMLIFrameElement, range: Range, column: number, gap: number, pages: number): number {
   const scroller = frame.contentDocument?.getElementById("scroller");

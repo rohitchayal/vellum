@@ -111,8 +111,14 @@ export async function select(page: Page, phrase: string) {
 export async function selectionRect(page: Page) {
   return page.evaluate(() => {
     const frame = document.querySelector("iframe")!;
-    const range = frame.contentDocument!.getSelection()!.getRangeAt(0).getBoundingClientRect();
-    const box = frame.getBoundingClientRect();
-    return { top: box.top + range.top, bottom: box.top + range.bottom, left: box.left + range.left, right: box.left + range.right };
+    const sel = frame.contentDocument!.getSelection();
+    if (sel?.rangeCount) {
+      const range = sel.getRangeAt(0).getBoundingClientRect();
+      const box = frame.getBoundingClientRect();
+      return { top: box.top + range.top, bottom: box.top + range.bottom, left: box.left + range.left, right: box.left + range.right };
+    }
+    const hook = (window as Window & { __vellumSelRect?: { top: number; bottom: number; left: number; right: number } }).__vellumSelRect;
+    if (hook) return hook;
+    throw new Error("no selection");
   });
 }

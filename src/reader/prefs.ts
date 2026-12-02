@@ -167,6 +167,7 @@ export function frameCss(prefs: ReadingPrefs): string {
     p,blockquote,figure{margin-bottom:${spacing.paragraph}em;}
     ::highlight(vellum){background:${theme.hl};color:inherit;}
     ::highlight(vellum-flash){background:${theme.flash};color:inherit;}
+    ::highlight(vellum-sel){background:color-mix(in srgb, ${theme.hl} 70%, transparent);color:inherit;}
     img{${theme.night ? "filter:brightness(.88);" : ""}}
   `;
 }

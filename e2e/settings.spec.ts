@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "playwright/test";
-import { mockAi, openBook } from "./helpers";
+import { mockAi, openBook, select } from "./helpers";
 import { draw, wordStrokes } from "./pen";
 import { THEMES, THEME_ORDER, type ThemeName } from "../src/reader/prefs";
 
@@ -302,7 +302,7 @@ test("brightness dims below the screen's minimum, over everything, without block
   await fresh(page);
   await openChapter(page);
   await openSettings(page);
-  const brightness = page.getByLabel("Brightness");
+  const brightness = page.getByRole("slider", { name: "Brightness" });
   await brightness.fill("10");
   await page.getByLabel("Warmth").fill("60");
   const dim = page.getByTestId("dimmer");
@@ -372,18 +372,15 @@ test("brightness dims below the screen's minimum, over everything, without block
     await expect(page.getByTestId("saved")).toBeVisible();
     await page.keyboard.press("Escape");
   } else {
-    // Touch: the selection arrives through selectionchange; then the Save chip takes a real tap.
-    await page.evaluate(() => {
+    // Touch: a programmatic selection plus mouseup, as a finger-up would; then the Save chip takes a real tap.
+    const phrase = await page.evaluate(() => {
       const doc = document.querySelector("iframe")!.contentDocument!;
       const width = doc.documentElement.clientWidth;
       const p = [...doc.querySelectorAll("#flow p")].find((el) => { const r = el.getClientRects()[0]; return r && r.left >= 0 && r.left < width && (el.textContent || "").length > 120; })!;
-      const range = doc.createRange();
-      range.setStart(p.firstChild!, 0);
-      range.setEnd(p.firstChild!, 30);
-      doc.getSelection()!.removeAllRanges();
-      doc.getSelection()!.addRange(range);
+      return (p.textContent || "").trim().slice(0, 40);
     });
-    await expect(page.getByTestId("chips")).toBeVisible();
+    await select(page, phrase);
+    await expect(page.getByTestId("chips")).toBeVisible({ timeout: 15_000 });
     const chip = (await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).boundingBox())!;
     await page.touchscreen.tap(chip.x + chip.width / 2, chip.y + chip.height / 2);
     await expect(page.getByTestId("saved")).toBeVisible();
@@ -437,18 +434,19 @@ test("brightness dims below the screen's minimum, over everything, without block
   expect(dimmed.turned).toBeGreaterThanOrEqual(10);
   expect(dimmed.p95).toBeLessThan(40);
 
-  // Per device: survives a reload and applies in the library too.
+  // Per device: survives a reload in the reader, and does not dim the library or Vault.
   await openSettings(page);
   await brightness.fill("35");
   await closeSettings(page);
   await page.waitForTimeout(300);
   await page.goto("/");
+  await expect(page.getByTestId("library")).toBeVisible();
+  await expect(page.getByTestId("dimmer")).toHaveCount(0);
+  if (pad(info.project.name)) await page.screenshot({ path: `${shots}/settings_ipad_mini_library_undimmed.png` });
+  await page.getByRole("button", { name: "Pride and Prejudice" }).first().click();
+  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
   await expect(page.getByTestId("dimmer")).toHaveCSS("opacity", String(Math.round(0.65 * 0.9 * 1000) / 1000));
-  if (pad(info.project.name)) {
-    await page.getByRole("button", { name: "Pride and Prejudice" }).first().click();
-    await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
-    await page.screenshot({ path: `${shots}/settings_ipad_mini_dimmed_35.png` });
-  }
+  if (pad(info.project.name)) await page.screenshot({ path: `${shots}/settings_ipad_mini_dimmed_35.png` });
 });
 
 test("reflow speed: a long chapter at a size change (iPad mini emulation)", async ({ page }, info) => {

@@ -47,9 +47,9 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   const popBox = (await pop.boundingBox())!;
   const gap = popBox.y >= rect.bottom ? popBox.y - rect.bottom : rect.top - (popBox.y + popBox.height);
   expect(gap).toBeGreaterThanOrEqual(0);
-  // Beside the selection; on a phone it docks at the screen edge instead, 60+ px clear of iOS's edit menu.
-  if (await pop.evaluate((e) => e.classList.contains("docked"))) expect(gap).toBeGreaterThanOrEqual(60);
-  else expect(gap).toBeLessThan(40);
+  // Beside the selection on every screen, close to the highlight (not docked to an edge).
+  expect(await pop.evaluate((e) => e.classList.contains("docked"))).toBe(false);
+  expect(gap).toBeLessThan(48);
   await expect(page.getByTestId("companion")).toHaveCount(0);
   await expect(page.getByTestId("sheet")).toHaveCount(0);
   await page.waitForTimeout(700);
@@ -380,6 +380,7 @@ test("the answer popover sits beside the selection: below on phones, never over 
     await expect(pop).toBeVisible();
     await pop.getByRole("button", { name: /Explain simply|Meaning/ }).first().click();
     await expect(page.getByTestId("answer")).toContainText("Austen opens");
+    await expect(page.getByTestId("close-answer")).toBeVisible();
     await page.waitForTimeout(250);
     const sel = await selectionRect(page);
     const box = (await pop.boundingBox())!;

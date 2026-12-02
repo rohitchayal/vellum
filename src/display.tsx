@@ -2,11 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { chromeVars, fontFaces, THEMES, type ThemeName } from "./reader/prefs";
 
 /**
- * In-app brightness, Kindle style. The web cannot change the screen's backlight, so this
- * only ever dims: a black layer over everything (reader, bars, popovers, panels), with
- * pointer-events off so taps, selection and Apple Pencil go straight through. 100% = no
- * layer; 0% = 90% black, well below the device's own minimum. An optional warm layer
- * (multiply) takes the blue out. Kept per device in localStorage.
+ * In-app brightness, Kindle style, only while the reader is open (not the library,
+ * Vault, or Highlights list). The web cannot change the screen's backlight, so this
+ * only ever dims: a black layer over the reader, with pointer-events off so taps,
+ * selection and Apple Pencil go straight through. 100% = no layer; 0% = 90% black,
+ * well below the device's own minimum. An optional warm layer (multiply) takes the
+ * blue out. Kept per device in localStorage.
  */
 export type Display = { brightness: number; warmth: number };
 const KEY = "vellum.display";

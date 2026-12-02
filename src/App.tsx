@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { applyChromeTheme, Dimmer, useSystemDark } from "./display";
+import { applyChromeTheme, useSystemDark } from "./display";
 import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
@@ -16,12 +16,9 @@ function pathOf() {
 
 export function App() {
   return (
-    <>
-      <Boundary name="app" fallback={<AppFallback />}>
-        <Screens />
-      </Boundary>
-      <Dimmer />
-    </>
+    <Boundary name="app" fallback={<AppFallback />}>
+      <Screens />
+    </Boundary>
   );
 }
 

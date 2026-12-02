@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "playwright/test";
-import { bringIntoView, goToChapter, mockAi, openBook, select } from "./helpers";
+import { bringIntoView, goToChapter, mockAi, openBook, select, selectionRect } from "./helpers";
 import { draw } from "./pen";
 
 /** Rohit's iPhone feedback, one test per item (all five profiles). Screenshots: shots/fix_*. */
@@ -428,23 +428,19 @@ test("8 · Tapping a kept passage: Delete (with Undo), Edit comment, Ask, Open i
   await expect(page.getByTestId("vault-item")).toHaveCount(1);
 });
 
-test("9 · Phones: the chips dock clear of iOS's edit menu; the kept colour is clean per theme", async ({ page }, info) => {
+test("9 · Phones: the chips float next to the highlight; the kept colour is clean per theme", async ({ page }, info) => {
   test.skip(!phone(info), "phone layout");
   await openPride(page);
   for (const phrase of [PHRASE, "Chapter 2, passage 1"]) {
     await bringIntoView(page, phrase);
     await select(page, phrase);
     const pop = (await page.getByTestId("chips").boundingBox())!;
-    const sel = await page.evaluate(() => {
-      const frame = document.querySelector("iframe")!;
-      const r = frame.contentDocument!.getSelection()!.getRangeAt(0).getBoundingClientRect();
-      const box = frame.getBoundingClientRect();
-      return { top: box.top + r.top, bottom: box.top + r.bottom };
-    });
-    // iOS's menu sits within ~60 px above or below the selection; the sheet stays out of that band.
-    const clear = pop.y >= sel.bottom + 60 || pop.y + pop.height <= sel.top - 60;
-    expect(clear, `${phrase}: pop ${pop.y}-${pop.y + pop.height} vs selection ${sel.top}-${sel.bottom}`).toBe(true);
-    await settle(page), await page.screenshot({ path: `${shots}/fix_chips_docked_${phrase === PHRASE ? "top" : "lower"}.png` });
+    const sel = await selectionRect(page);
+    const gap = pop.y >= sel.bottom ? pop.y - sel.bottom : sel.top - (pop.y + pop.height);
+    expect(gap, `${phrase}: pop ${pop.y}-${pop.y + pop.height} vs selection ${sel.top}-${sel.bottom}`).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(48);
+    expect(pop.y).toBeGreaterThan(40); // not glued to the very top or bottom edge as a dock
+    await settle(page), await page.screenshot({ path: `${shots}/fix_chips_near_${phrase === PHRASE ? "top" : "lower"}.png` });
     await page.keyboard.press("Escape");
   }
   await saveKept(page);

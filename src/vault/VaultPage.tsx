@@ -25,6 +25,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   const [sourceFilter, setSourceFilter] = useState("");
   const [kinds, setKinds] = useState<Kind[]>([]);
   const [order, setOrder] = useState<"source" | "recent">("source");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
@@ -273,24 +274,59 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
         <div className="vault-search">
           <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-          <div className="vault-filters" role="group" aria-label="Filters">
-            {allSources.length > 1 ? (
-              <select value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
-                <option value="">All sources</option>
-                {allSources.map((source) => <option key={source.id} value={source.id}>{source.title}</option>)}
-              </select>
-            ) : null}
-            {KINDS.map((kind) => (
-              <button key={kind.id} className={kinds.includes(kind.id) ? "filter on" : "filter"} aria-pressed={kinds.includes(kind.id)} onClick={() => setKinds((list) => (list.includes(kind.id) ? list.filter((value) => value !== kind.id) : [...list, kind.id]))}>{kind.label}</button>
-            ))}
-            {allTags.map(([tag]) => (
-              <button key={tag} className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} onClick={() => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}\\b`, "i"), "").trim() : `${value.trim()} #${tag}`.trim()))}>#{tag}</button>
-            ))}
+          <div className="vault-toolbar">
+            <button
+              type="button"
+              className={filtersOpen || kinds.length || sourceFilter ? "filter-toggle on" : "filter-toggle"}
+              aria-expanded={filtersOpen}
+              aria-controls="vault-filter-panel"
+              data-testid="vault-filter"
+              onClick={() => setFiltersOpen((value) => !value)}
+            >
+              Filter{kinds.length || sourceFilter ? ` · ${kinds.length + (sourceFilter ? 1 : 0)}` : ""}
+            </button>
             {!parsed.text ? (
-              <button className="filter order" onClick={() => setOrder((value) => (value === "source" ? "recent" : "source"))} aria-label={order === "source" ? "Show most recent first" : "Group by source"}>{order === "source" ? "By source" : "Recent first"}</button>
+              <label className="sort-label">
+                <span>Sort</span>
+                <select value={order} aria-label="Sort" onChange={(event) => setOrder(event.target.value as "source" | "recent")}>
+                  <option value="source">By source</option>
+                  <option value="recent">Most recent</option>
+                </select>
+              </label>
             ) : null}
             {filtering ? <span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span> : null}
           </div>
+          {filtersOpen ? (
+            <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">
+              <div className="filter-group">
+                <span className="filter-label" id="vault-type-label">Type</span>
+                <div className="filter-pills" role="group" aria-labelledby="vault-type-label">
+                  {KINDS.map((kind) => (
+                    <button key={kind.id} type="button" className={kinds.includes(kind.id) ? "filter on" : "filter"} aria-pressed={kinds.includes(kind.id)} onClick={() => setKinds((list) => (list.includes(kind.id) ? list.filter((value) => value !== kind.id) : [...list, kind.id]))}>{kind.label}</button>
+                  ))}
+                </div>
+              </div>
+              {allSources.length > 1 ? (
+                <div className="filter-group">
+                  <label className="filter-label" htmlFor="vault-source">Source</label>
+                  <select id="vault-source" value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
+                    <option value="">All sources</option>
+                    {allSources.map((source) => <option key={source.id} value={source.id}>{source.title}</option>)}
+                  </select>
+                </div>
+              ) : null}
+              {allTags.length ? (
+                <div className="filter-group">
+                  <span className="filter-label">Tags</span>
+                  <div className="filter-pills" role="group" aria-label="Tags">
+                    {allTags.map(([tag]) => (
+                      <button key={tag} type="button" className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} onClick={() => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}\\b`, "i"), "").trim() : `${value.trim()} #${tag}`.trim()))}>#{tag}</button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total ? (

@@ -143,8 +143,8 @@ test("iPad Split View and Slide Over widths: no sideways scroll, the popover sta
     expect(box.x, `width ${width}`).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width, `width ${width}`).toBeLessThanOrEqual(width + 0.5);
     expect(box.y + box.height, `width ${width}`).toBeLessThanOrEqual(height + 0.5);
-    // On touch the popover goes below, clear of the selection handles and the iOS menu above.
-    if (sel.bottom + 22 + box.height < height - 12) expect(box.y, `width ${width}`).toBeGreaterThanOrEqual(sel.bottom + 18);
+    // Beside the selection, close to the highlight (native iOS menu is cleared on touch).
+    if (sel.bottom + 16 + box.height < height - 12) expect(box.y, `width ${width}`).toBeGreaterThanOrEqual(sel.bottom + 6);
     if (width === 320 || width === 507) await page.screenshot({ path: `${shots}/${tag(info.project.name)}_split_${width}.png` });
     await page.keyboard.press("Escape");
     await expect(pop).toHaveCount(0);
