@@ -3,6 +3,7 @@
 #
 #   scripts/deploy-contabo.sh            build, upload, back up the data, install units, switch, restart, health-check
 #   scripts/deploy-contabo.sh --setup    first time only: user, Node, systemd unit, Caddy site, env file; then deploy
+#   scripts/deploy-contabo.sh --purge-book <id>   hard-delete one TEST book (smoke-test leftovers) after a backup; counts before/after
 #   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart
 #
 # Reads the Gemini key from VELLUM_GEMINI_API_KEY in the environment and the gate password from
@@ -170,6 +171,10 @@ deploy() {
 case "$mode" in
   --setup) setup; push_env; deploy ;;
   --env) push_env; "${SSH[@]}" 'systemctl restart vellum' ;;
+  --purge-book)
+    id="${2:?usage: $0 --purge-book <book id>}"
+    [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad id" >&2; exit 2; }
+    "${SSH[@]}" "set -e; cd /opt/vellum/current && runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning dist-server/admin.js purge-book $id" ;;
   deploy|"") deploy ;;
   *) echo "usage: $0 [--setup|--env]" >&2; exit 2 ;;
 esac
