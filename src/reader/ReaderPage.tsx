@@ -6,7 +6,7 @@ import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
-import { ARTICLE_FILE } from "../library/importArticle";
+import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
@@ -291,12 +291,17 @@ export function ReaderPage({
       if (cancel) return;
       highlightsRef.current = rows;
       setHighlights(rows);
+      const bytes = await ensureBookBytes(book);
+      if (cancel) return;
+      if (!bytes) {
+        setNotice(article && book.url
+          ? "This article could not be loaded from your cloud or its original link."
+          : article
+            ? "This article is not on this device or in your cloud."
+            : "This book's file is not on this device or in your cloud.");
+        return;
+      }
       if (!article) {
-        const bytes = await loadBytes(book.id, "book.epub");
-        if (!bytes || cancel) {
-          if (!bytes) setNotice("This book's file is missing from this device.");
-          return;
-        }
         await openBuffer(book.id, bytes);
         if (cancel) return;
       }
@@ -482,7 +487,8 @@ export function ReaderPage({
     if (!item) return "";
     if (article) {
       const bytes = await loadBytes(book.id, ARTICLE_FILE);
-      const html = bytes ? sanitize(new TextDecoder().decode(bytes)) : "<p>This article is missing from this device.</p>";
+      if (!bytes) return "";
+      const html = sanitize(new TextDecoder().decode(bytes));
       cache.current.set(index, html);
       return html;
     }
@@ -1515,6 +1521,7 @@ export function ReaderPage({
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
         <div className="frame-wrap">
           <iframe ref={frameRef} title={book.title} data-testid="page" />
+          {!ready ? <div className="opening-status" data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>

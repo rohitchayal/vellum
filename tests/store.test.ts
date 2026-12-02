@@ -69,6 +69,10 @@ describe("store", () => {
     expect(blobs).toHaveLength(1);
     expect(s.fileInfo("book-b", "book.epub")?.size).toBe(bytes.length);
     expect(() => s.putFile("../x", "book.epub", bytes)).toThrow();
+    const before = readdirSync(join(root, "books"), { recursive: true }).filter((f) => !String(f).includes(".tmp") && String(f).length > 40);
+    expect(() => s.putFile("book-c", "book.epub", bytes, "0".repeat(64))).toThrow(/Checksum mismatch/);
+    const after = readdirSync(join(root, "books"), { recursive: true }).filter((f) => !String(f).includes(".tmp") && String(f).length > 40);
+    expect(after).toEqual(before);
     s.close();
   });
   it("reopens existing data and keeps migrating forward safely", () => {

@@ -42,7 +42,7 @@ export async function saveBytes(id: string, name: string, data: ArrayBuffer): Pr
 export async function loadBytes(id: string, name: string): Promise<ArrayBuffer | null> {
   const local = await readLocal(id, name);
   if (local) return local;
-  if (!(await whenProbed())) return null;
+  if (!(await whenProbed(20_000))) return null;
   const remote = await downloadFile(id, name);
   if (remote) await writeLocal(id, name, remote);
   return remote;

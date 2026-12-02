@@ -24,9 +24,7 @@ export function mountSync(app: Hono, store: Store | null) {
     if (Number(c.req.header("content-length") || 0) > MAX_FILE_BYTES) return c.json({ message: "That file is too large." }, 413);
     try {
       const data = new Uint8Array(await c.req.arrayBuffer());
-      const expected = c.req.header("x-sha256");
-      const saved = store.putFile(bookId, name, data);
-      if (expected && expected !== saved.sha256) return c.json({ message: "Checksum mismatch." }, 422);
+      const saved = store.putFile(bookId, name, data, c.req.header("x-sha256") || undefined);
       return c.json(saved);
     } catch (error) {
       if (error instanceof StoreError) return c.json({ message: error.message }, error.status as 400);

@@ -1,6 +1,7 @@
-import { clearSent, applyRemote, enqueueEverything, getMeta, onLocalWrite, outboxCount, outboxItems, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
-import { loadLocalBytes } from "../storage/files";
-import { HttpError, request, setEnabled, uploadFile } from "./remote";
+import { clearSent, applyRemote, enqueueEverything, getMeta, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
+import { hasLocalBytes, loadLocalBytes } from "../storage/files";
+import { contentNames } from "../library/importArticle";
+import { HttpError, listRemoteFiles, request, setEnabled, uploadFile } from "./remote";
 import type { Change, SyncRecord } from "../../shared/sync";
 
 /**
@@ -66,17 +67,34 @@ async function post(body: unknown): Promise<{ serverTime: number; records?: Sync
 async function pushFiles(items: Extract<OutboxItem, { type: "file" }>[]) {
   for (const item of items) {
     const bytes = await loadLocalBytes(item.bookId, item.name);
-    if (bytes) {
-      try {
-        await uploadFile(item.bookId, item.name, bytes);
-      } catch (error) {
-        // A file the server will never accept (too large, bad name) must not hold back everything else.
-        if (!(error instanceof HttpError) || ![400, 413, 422].includes(error.status)) throw error;
-        await setMeta("skipped", [...((await getMeta<string[]>("skipped")) || []), `${item.bookId}/${item.name}: ${error.message}`].slice(-20));
-      }
+    if (!bytes) {
+      // The file is not readable on this device right now. Leave it queued so a later pass can upload it.
+      continue;
+    }
+    try {
+      await uploadFile(item.bookId, item.name, bytes);
+    } catch (error) {
+      // A file the server will never accept (too large, bad name) must not hold back everything else.
+      // Still leave it in the outbox: dropping it was how an article could sync its metadata without its HTML.
+      if (!(error instanceof HttpError) || ![400, 413, 422].includes(error.status)) throw error;
+      await setMeta("skipped", [...((await getMeta<string[]>("skipped")) || []), `${item.bookId}/${item.name}: ${error.message}`].slice(-20));
+      continue;
     }
     await clearSent([item]);
     await refresh();
+  }
+}
+
+/** If this device still has a book or article the server does not, queue it for upload. */
+async function backfillMissingFiles() {
+  const remote = await listRemoteFiles();
+  const have = new Set(remote.map((file) => `${file.book_id}/${file.name}`));
+  for (const book of await listBooks()) {
+    if ((book as { deleted?: boolean }).deleted) continue;
+    for (const name of contentNames(book)) {
+      if (have.has(`${book.id}/${name}`)) continue;
+      if (await hasLocalBytes(book.id, name)) await queueFile(book.id, name);
+    }
   }
 }
 
@@ -152,6 +170,7 @@ async function cycle() {
     }
     do {
       again = false;
+      await backfillMissingFiles();
       const items = await outboxItems();
       await pushFiles(items.filter((item): item is Extract<OutboxItem, { type: "file" }> => item.type === "file"));
       await pushRecords(items.filter((item): item is Extract<OutboxItem, { type: "record" }> => item.type === "record"));

@@ -12,7 +12,8 @@ export function setEnabled(enabled: boolean) {
 }
 export const remoteEnabled = () => gate.enabled;
 /** Resolves once we know whether a server copy exists (or after `ms`). */
-export function whenProbed(ms = 2500): Promise<boolean> {
+export function whenProbed(ms = 20_000): Promise<boolean> {
+  if (gate.probed) return Promise.resolve(gate.enabled);
   return Promise.race([probed.then(() => gate.enabled), new Promise<boolean>((resolve) => setTimeout(() => resolve(gate.enabled), ms))]);
 }
 
@@ -47,4 +48,18 @@ export async function uploadFile(bookId: string, name: string, data: ArrayBuffer
   const sha = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const response = await request(fileUrl(bookId, name), { method: "PUT", body: data, headers: { "content-type": "application/octet-stream", "x-sha256": sha }, timeout: 5 * 60_000 });
   if (!response.ok) throw new HttpError(response.status, `upload failed (${response.status})`);
+}
+
+export type RemoteFile = { book_id: string; name: string; sha256: string; size: number };
+
+export async function listRemoteFiles(): Promise<RemoteFile[]> {
+  if (!(await whenProbed())) return [];
+  try {
+    const response = await request("/api/files", { timeout: 15_000 });
+    if (!response.ok) return [];
+    const body = (await response.json()) as { files?: RemoteFile[] };
+    return Array.isArray(body.files) ? body.files : [];
+  } catch {
+    return [];
+  }
 }

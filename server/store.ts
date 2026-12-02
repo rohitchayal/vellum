@@ -131,10 +131,11 @@ export class Store {
   }
 
   /** Store a file under (book, name). The bytes are kept once per SHA-256 however many books use them. */
-  putFile(bookId: string, name: string, data: Uint8Array): { sha256: string; size: number; deduped: boolean } {
+  putFile(bookId: string, name: string, data: Uint8Array, expectedSha?: string): { sha256: string; size: number; deduped: boolean } {
     if (!ID_NAME.test(bookId) || !FILE_NAME.test(name)) throw new StoreError("Bad file name.", 400);
     if (data.byteLength > MAX_FILE_BYTES) throw new StoreError("That file is too large.", 413);
     const sha256 = createHash("sha256").update(data).digest("hex");
+    if (expectedSha && expectedSha !== sha256) throw new StoreError("Checksum mismatch.", 422);
     const path = this.blobPath(sha256);
     let deduped = true;
     if (!existsSync(path) || statSync(path).size !== data.byteLength) {

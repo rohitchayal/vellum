@@ -368,3 +368,124 @@ test("initial sync of 2,000 entries (15% handwritten) on a new device", async ({
   await expect(page.getByTestId("vault-item").first()).toBeVisible();
   await context.close();
 });
+
+const ARTICLE = "http://127.0.0.1:4799/article.html";
+const ARTICLE_PHRASE = "rarest and purest form of generosity";
+
+async function wipeDevice(page: Page) {
+  await page.evaluate(async () => {
+    const names = ((await indexedDB.databases?.()) || []).map((db) => db.name).filter((name): name is string => Boolean(name));
+    await Promise.all(names.map((name) => new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase(name);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => resolve();
+    })));
+    try {
+      const root = await navigator.storage.getDirectory();
+      const entries = (root as FileSystemDirectoryHandle & { entries?: () => AsyncIterable<[string, FileSystemHandle]> }).entries;
+      if (entries) {
+        for await (const [name] of entries.call(root)) await root.removeEntry(name, { recursive: true });
+      }
+    } catch { /* some browsers have no OPFS in this context */ }
+  });
+  await page.reload();
+}
+
+test("cleared IndexedDB still opens an article from the server copy (iPhone WebKit included)", async ({ browser }, info) => {
+  test.skip(!["webkit", "webkit-iphone"].includes(info.project.name), "runs on desktop and iPhone WebKit");
+  test.setTimeout(120_000);
+  const phone = await device(browser, info.project.name === "webkit-iphone" ? "iphone" : "desktop");
+  await reset(phone.page);
+  await phone.page.goto("/");
+  await expect(phone.page.getByText("No books yet")).toBeVisible();
+  await phone.page.getByRole("button", { name: "Add link" }).click();
+  await phone.page.getByLabel("Article link").fill(ARTICLE);
+  await phone.page.getByTestId("link-form").getByRole("button", { name: "Open" }).click();
+  await expect(phone.page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  const phrase = "The margin is where understanding happens in place";
+  await bringIntoView(phone.page, phrase);
+  await select(phone.page, phrase);
+  await phone.page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
+  await expect(phone.page.getByTestId("saved")).toBeVisible();
+  await phone.page.getByRole("button", { name: "Library", exact: true }).click();
+  await synced(phone.page);
+  const remote = await serverRecords(phone.page);
+  expect(remote.files.some((file) => file.name === "article.html")).toBe(true);
+  const title = "The Quiet Art of Attention";
+
+  // Simulate a new home-screen shortcut: empty IndexedDB and OPFS, metadata still on the server.
+  await wipeDevice(phone.page);
+  await expect(phone.page.getByRole("button", { name: title }).first()).toBeVisible({ timeout: 20_000 });
+  await synced(phone.page);
+  await phone.page.getByRole("button", { name: title }).first().click();
+  await expect(phone.page.getByTestId("reader")).toBeVisible();
+  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.getByTestId("page-label")).toHaveText(/\d+%/);
+  await expect(phone.page.getByText("missing from this device")).toHaveCount(0);
+  await phone.page.getByRole("button", { name: "Library", exact: true }).click();
+  await phone.page.getByRole("button", { name: "Vault" }).click();
+  await expect(phone.page.getByTestId("vault-item")).toContainText(phrase);
+  await phone.page.getByTestId("vault-item").locator(".quote").click();
+  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(phrase, { timeout: 20_000 });
+  await phone.context.close();
+});
+
+test("an article with a source URL but no server file is re-fetched under the same id", async ({ browser }, info) => {
+  test.skip(!["webkit", "webkit-iphone"].includes(info.project.name), "runs on desktop and iPhone WebKit");
+  test.setTimeout(120_000);
+  const phone = await device(browser, info.project.name === "webkit-iphone" ? "iphone" : "desktop");
+  await reset(phone.page);
+  const now = Date.now();
+  const bookId = "a-refetch-same-id-000001";
+  const highlightId = "11111111-2222-4333-8444-555555555555";
+  const changes = [
+    { kind: "book", id: bookId, f: {
+      title: ["The Quiet Art of Attention", now],
+      author: ["Field Notes", now],
+      addedAt: [now, now],
+      wordCount: [400, now],
+      color: ["#334455", now],
+      ink: ["#fff", now],
+      progress: [0, now],
+      spine: [[{ href: "article.html", title: "The Quiet Art of Attention", chars: 1000 }], now],
+      toc: [[{ title: "The Quiet Art of Attention", href: "article.html", spineIndex: 0 }], now],
+      kind: ["article", now],
+      url: [ARTICLE, now],
+      siteName: ["Field Notes", now],
+    } },
+    { kind: "highlight", id: highlightId, f: {
+      bookId: [bookId, now],
+      spineIndex: [0, now],
+      start: [0, now],
+      end: [20, now],
+      text: [ARTICLE_PHRASE, now],
+      chapterTitle: ["The Quiet Art of Attention", now],
+      createdAt: [now, now],
+      href: ["article.html", now],
+      sourceTitle: ["The Quiet Art of Attention", now],
+      sourceKind: ["article", now],
+      url: [ARTICLE, now],
+    } },
+  ];
+  expect((await phone.page.request.post(`${SERVER}/api/sync`, { data: { changes, pull: false } })).ok()).toBe(true);
+  expect((await serverRecords(phone.page)).files).toEqual([]);
+
+  await phone.page.goto("/");
+  await expect(phone.page.getByRole("button", { name: "The Quiet Art of Attention" }).first()).toBeVisible({ timeout: 20_000 });
+  await phone.page.getByRole("button", { name: "The Quiet Art of Attention" }).first().click();
+  await expect(phone.page.getByTestId("reader")).toBeVisible();
+  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.getByText("missing from this device")).toHaveCount(0);
+  await synced(phone.page);
+  const after = await serverRecords(phone.page);
+  expect(after.files.some((file) => file.book_id === bookId && file.name === "article.html")).toBe(true);
+  expect(after.records.filter((row) => row.kind === "highlight" && row.id === highlightId)).toHaveLength(1);
+  await phone.page.getByRole("button", { name: "Library", exact: true }).click();
+  await phone.page.getByRole("button", { name: "Vault" }).click();
+  await expect(phone.page.getByTestId("vault-item")).toContainText(ARTICLE_PHRASE);
+  await phone.page.getByTestId("vault-item").locator(".quote").click();
+  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await phone.context.close();
+});
