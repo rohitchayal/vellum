@@ -2,6 +2,7 @@ import "./env";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { gate } from "./auth";
 import { ArticleError, fetchArticle } from "./article";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, summaryResponse, warm } from "./gemini";
 
@@ -12,6 +13,24 @@ const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || (prod ? 4731 : 4732);
 const app = new Hono();
 const hits = new Map<string, number[]>();
+
+/** Hosted gate (VELLUM_PASSWORD) and a daily cap on calls that reach Gemini (VELLUM_DAILY_CAP, 0 = no cap). */
+app.use("*", gate);
+const DAILY_CAP = Number(process.env.VELLUM_DAILY_CAP) || 0;
+let capDay = "";
+let capUsed = 0;
+function underDailyCap(): boolean {
+  if (!DAILY_CAP) return true;
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== capDay) {
+    capDay = day;
+    capUsed = 0;
+  }
+  if (capUsed >= DAILY_CAP) return false;
+  capUsed += 1;
+  return true;
+}
+const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris time.";
 
 app.get("/api/health", (c) =>
   c.json({
@@ -32,6 +51,7 @@ app.post("/api/warm", async (c) => {
 app.post("/api/companion", async (c) => {
   const ip = c.req.header("x-forwarded-for") || "local";
   if (!allow(ip)) return c.json({ message: "Too many questions. Give it a moment." }, 429);
+  if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
   let body: unknown;
   try {
     body = await c.req.json();
@@ -44,6 +64,7 @@ app.post("/api/companion", async (c) => {
 app.post("/api/ocr", async (c) => {
   const ip = c.req.header("x-forwarded-for") || "local";
   if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
   const body = await c.req.json().catch(() => null);
   return ocrResponse(body);
 });
@@ -51,6 +72,7 @@ app.post("/api/ocr", async (c) => {
 app.post("/api/summary", async (c) => {
   const ip = c.req.header("x-forwarded-for") || "local";
   if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
   const body = await c.req.json().catch(() => null);
   return summaryResponse(body);
 });
@@ -73,7 +95,7 @@ if (prod) {
   app.get("*", serveStatic({ root: "./dist", path: "index.html" }));
 }
 
-serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
+serve({ fetch: app.fetch, port, hostname: process.env.HOST || "0.0.0.0" }, () => {
   console.log(`Vellum listening on ${port} · AI model ${MODEL} (meaning/explain/example ${routeFor("meaning").model}, author/learn ${routeFor("learn").model}) · key from ${keySource()}`);
 });
 

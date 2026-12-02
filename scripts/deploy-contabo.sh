@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Deploy Vellum to the Contabo VPS in one command. No secrets live in this file.
+#
+#   scripts/deploy-contabo.sh            build, upload, switch, restart, health-check
+#   scripts/deploy-contabo.sh --setup    first time only: user, Node, systemd unit, Caddy site, env file; then deploy
+#   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart
+#
+# Reads the Gemini key from VELLUM_GEMINI_API_KEY in the environment and the gate password from
+# $PASSWORD_FILE (created with a random password on first use). Both go to the server over ssh stdin
+# into /etc/vellum/vellum.env (root, 0600), never on a command line.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+HOST="${VELLUM_DEPLOY_HOST:-YOUR_SERVER_IP}"
+SSH_KEY="${VELLUM_DEPLOY_KEY:-$HOME/.ssh/vellum_deploy_key}"
+DOMAIN="${VELLUM_DEPLOY_DOMAIN:-vellum.example.com}"
+PORT_REMOTE="${VELLUM_DEPLOY_PORT:-4741}"
+DAILY_CAP="${VELLUM_DAILY_CAP:-400}"
+PASSWORD_FILE="${VELLUM_PASSWORD_FILE:-/workspace/ereaders/deploy/vellum-password.txt}"
+NODE_VERSION="${VELLUM_NODE_VERSION:-v22.23.5}"
+SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "root@$HOST")
+
+mode="${1:-deploy}"
+
+push_env() {
+  if [ ! -s "$PASSWORD_FILE" ]; then
+    mkdir -p "$(dirname "$PASSWORD_FILE")"
+    (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 24 > "$PASSWORD_FILE")
+  fi
+  chmod 600 "$PASSWORD_FILE"
+  : "${VELLUM_GEMINI_API_KEY:?VELLUM_GEMINI_API_KEY is not set in the environment}"
+  {
+    printf 'NODE_ENV=production\nHOST=127.0.0.1\nPORT=%s\n' "$PORT_REMOTE"
+    printf 'VELLUM_RATE_LIMIT=30\nVELLUM_DAILY_CAP=%s\n' "$DAILY_CAP"
+    printf 'VELLUM_GEMINI_API_KEY=%s\n' "$VELLUM_GEMINI_API_KEY"
+    printf 'VELLUM_PASSWORD=%s\n' "$(cat "$PASSWORD_FILE")"
+  } | "${SSH[@]}" 'umask 077; mkdir -p /etc/vellum && cat > /etc/vellum/vellum.env.new && chmod 600 /etc/vellum/vellum.env.new && mv /etc/vellum/vellum.env.new /etc/vellum/vellum.env'
+  # the password also lives on the server, root-only, for reference
+  "${SSH[@]}" 'umask 077; grep ^VELLUM_PASSWORD= /etc/vellum/vellum.env | cut -d= -f2- > /etc/vellum/password.txt'
+  echo "env file written (key and password not shown)"
+}
+
+setup() {
+  "${SSH[@]}" bash -s -- "$NODE_VERSION" "$DOMAIN" "$PORT_REMOTE" <<'REMOTE'
+set -euo pipefail
+NODE_VERSION="$1"; DOMAIN="$2"; PORT="$3"
+id vellum >/dev/null 2>&1 || useradd --system --home-dir /opt/vellum --shell /usr/sbin/nologin vellum
+mkdir -p /opt/vellum/releases /etc/vellum
+if [ ! -x /opt/vellum/node/bin/node ] || [ "$(/opt/vellum/node/bin/node -v)" != "$NODE_VERSION" ]; then
+  tmp=$(mktemp -d); cd "$tmp"
+  curl -fsSLO "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz"
+  curl -fsSLO "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt"
+  grep " node-$NODE_VERSION-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum -c -
+  rm -rf /opt/vellum/node && mkdir /opt/vellum/node
+  tar -xJf "node-$NODE_VERSION-linux-x64.tar.xz" --strip-components=1 -C /opt/vellum/node
+  cd /; rm -rf "$tmp"
+fi
+cat > /etc/systemd/system/vellum.service <<UNIT
+[Unit]
+Description=Vellum reader and AI companion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vellum
+Group=vellum
+WorkingDirectory=/opt/vellum/current
+EnvironmentFile=/etc/vellum/vellum.env
+ExecStart=/opt/vellum/node/bin/node dist-server/index.js
+Restart=on-failure
+RestartSec=3
+MemoryMax=1G
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable vellum >/dev/null 2>&1
+# Caddy: add a separate site only; every existing site stays as it is.
+if ! grep -q "BEGIN vellum" /etc/caddy/Caddyfile; then
+  cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.pre-vellum.$(date +%Y%m%d%H%M%S)"
+  cat >> /etc/caddy/Caddyfile <<CADDY
+
+# BEGIN vellum
+# Vellum reader, gated by its own login page. The API streams (SSE), so it is not compressed or buffered.
+$DOMAIN {
+	@static not path /api/*
+	encode @static zstd gzip
+	reverse_proxy 127.0.0.1:$PORT {
+		flush_interval -1
+	}
+}
+# END vellum
+CADDY
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || { echo "Caddyfile invalid; restoring"; cp -a "$(ls -t /etc/caddy/Caddyfile.pre-vellum.* | head -1)" /etc/caddy/Caddyfile; exit 1; }
+  systemctl reload caddy
+fi
+echo "server setup done"
+REMOTE
+}
+
+deploy() {
+  if [ "${SKIP_BUILD:-0}" != 1 ]; then pnpm build >/dev/null; fi
+  rel="$(date +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
+  tar -czf - dist dist-server | "${SSH[@]}" "set -e; mkdir -p /opt/vellum/releases/$rel && tar -xzf - -C /opt/vellum/releases/$rel && chown -R vellum:vellum /opt/vellum/releases/$rel && ln -sfn /opt/vellum/releases/$rel /opt/vellum/current.new && mv -T /opt/vellum/current.new /opt/vellum/current && systemctl restart vellum && ls -1dt /opt/vellum/releases/* | tail -n +4 | xargs -r rm -rf"
+  for i in 1 2 3 4 5 6 7 8; do
+    code=$("${SSH[@]}" "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT_REMOTE/login" || true)
+    [ "$code" = 200 ] && { echo "deployed $rel; https://$DOMAIN/ is up"; return 0; }
+    sleep 1
+  done
+  echo "service did not come up; see: ssh root@$HOST journalctl -u vellum -n 50" >&2
+  return 1
+}
+
+case "$mode" in
+  --setup) setup; push_env; deploy ;;
+  --env) push_env; "${SSH[@]}" 'systemctl restart vellum' ;;
+  deploy|"") deploy ;;
+  *) echo "usage: $0 [--setup|--env]" >&2; exit 2 ;;
+esac
