@@ -38,10 +38,10 @@ export async function backfillSummaries(book: BookRecord, spineIndex: number, ch
         body: JSON.stringify({ bookTitle: book.title, bookAuthor: book.author, chapterTitle: book.spine[index]?.title || "", chapterText: text, previous }),
       });
       if (!response.ok) break;
-      const body = await response.json() as { summary?: string; inputTokens?: number };
+      const body = await response.json() as { summary?: string; inputTokens?: number; outputTokens?: number; thoughtTokens?: number; totalMs?: number };
       if (!body.summary) break;
       await putSummary({ key, bookId: book.id, spineIndex: index, summary: body.summary, createdAt: Date.now() });
-      window.__vellumTokens = [...(window.__vellumTokens || []), { kind: "summary", tokens: body.inputTokens || 0 }];
+      window.__vellumTokens = [...(window.__vellumTokens || []), { kind: `summary:${index}`, tokens: body.inputTokens || 0, outputTokens: body.outputTokens, thoughtTokens: body.thoughtTokens, totalMs: body.totalMs }];
     } catch {
       break;
     } finally {
@@ -52,7 +52,7 @@ export async function backfillSummaries(book: BookRecord, spineIndex: number, ch
 
 declare global {
   interface Window {
-    __vellumTokens?: { kind: string; tokens: number }[];
+    __vellumTokens?: { kind: string; tokens: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean }[];
     __vellumFlash?: { id: string; text: string; page: number; inView: boolean; at: number };
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
-import { contextWindow } from "../../shared/prompts";
+import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
@@ -534,7 +534,7 @@ export function ReaderPage({
         if (live()) setAsk((prev) => (prev ? { ...prev, answer: prev.answer + delta } : prev));
       }, (done) => {
         const tokens = done.inputTokens || done.estimatedTokens || 0;
-        window.__vellumTokens = [...(window.__vellumTokens || []), { kind: `tap:${kind}`, tokens }];
+        window.__vellumTokens = [...(window.__vellumTokens || []), { kind: `tap:${kind}`, tokens, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, cached: done.cached }];
       });
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false } : prev));
     } catch (error) {
@@ -550,7 +550,7 @@ export function ReaderPage({
     if (!sel) return;
     const parts = await chapterParts(spineIndex).catch(() => null);
     const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
-    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && ask.answer ? { intent: ask.intent, label: ask.label, text: ask.answer } : undefined;
+    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && ask.answer ? { intent: ask.intent, label: ask.label, text: plainAnswer(ask.answer) } : undefined;
     const highlight: Highlight = {
       id: crypto.randomUUID(),
       bookId: book.id,
@@ -611,7 +611,7 @@ export function ReaderPage({
       {chipAsk ? (
         <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
           {chipAsk.error ? <p className="pop-error" data-testid="answer">{chipAsk.error}</p> : (
-            <p data-testid="answer">{chipAsk.answer}{chipAsk.streaming ? <span className="caret" /> : null}</p>
+            <p data-testid="answer">{plainAnswer(chipAsk.answer)}{chipAsk.streaming ? <span className="caret" /> : null}</p>
           )}
         </div>
       ) : null}
@@ -619,7 +619,7 @@ export function ReaderPage({
         {saved ? (
           <>
             <span className="pop-saved" data-testid="saved">Saved to Vault</span>
-            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: chipAsk!.answer } })}>Keep answer</button> : null}
+            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: plainAnswer(chipAsk!.answer) } })}>Keep answer</button> : null}
             {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
           </>
         ) : (
@@ -639,7 +639,7 @@ export function ReaderPage({
       <div className="kicker">Companion</div>
       <h2>{book.title}</h2>
       <p className="where">{book.author} · {chapterTitle}</p>
-      <div className="answer" data-testid="panel-answer">{panelAsk?.error || panelAsk?.answer || (aiReady === false ? "AI not configured." : "Ask anything about this page.")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+      <div className="answer" data-testid="panel-answer">{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "Ask anything about this page.")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
       {notice ? <p className="note">{notice}</p> : null}
       <form className="composer" onSubmit={(event) => { event.preventDefault(); if (!question.trim()) return; void runAsk("panel", "freeform", "Question", selection?.text || "", question); setQuestion(""); }}>
         <textarea value={question} placeholder="Ask about this page" aria-label="Ask about this page" onChange={(event) => setQuestion(event.target.value)} />
@@ -718,7 +718,7 @@ export function ReaderPage({
   );
 }
 
-async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number }) => void) {
+async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean }) => void) {
   const response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as { message?: string };
@@ -736,7 +736,7 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
     for (const part of parts) {
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number };
+      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean };
       if (data.error) throw new Error(data.error);
       if (data.delta) onDelta(data.delta);
       if (data.done) onDone?.(data);

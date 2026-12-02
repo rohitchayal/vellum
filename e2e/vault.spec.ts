@@ -171,7 +171,7 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   expect(calls).toHaveLength(1);
 
   // The chapter summary was fetched in the background after the first tap, so the next tap carries it.
-  await expect.poll(() => page.evaluate(() => (window.__vellumTokens || []).some((entry) => entry.kind === "summary"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window.__vellumTokens || []).some((entry) => entry.kind.startsWith("summary")))).toBe(true);
   await select(page, "must be in want of a wife");
   await pop.getByRole("button", { name: "Example" }).click();
   await expect(page.getByTestId("inline-answer")).toContainText("Austen opens");

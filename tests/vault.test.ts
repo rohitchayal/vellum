@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contextWindow, estimateTokens, userPrompt } from "../shared/prompts";
+import { contextWindow, estimateTokens, plainAnswer, userPrompt } from "../shared/prompts";
 import { cfiFor, fileName, groupBySource, locateQuote, quoteContext, sourceMarkdown, vaultMarkdownFiles, type VaultItem } from "../shared/vault";
 import { extractArticle, isPrivate } from "../server/article";
 
@@ -84,7 +84,7 @@ describe("companion context", () => {
     expect(window.length).toBeLessThan(9_000);
     const prompt = userPrompt({ intent: "example", bookTitle: "B", bookAuthor: "A", chapterTitle: "C", selectedText: "TARGET", surroundingText: window, storySoFar: "Chapter 1: things happened." });
     expect(prompt).toContain("Story so far");
-    expect(prompt).toContain("concrete, everyday example");
+    expect(prompt).toContain("concrete, everyday modern example");
     expect(estimateTokens(prompt)).toBeLessThan(2_600);
   });
 });
@@ -125,5 +125,12 @@ describe("gemini config", () => {
     expect(DEFAULT_MODEL).toBe("gemini-3.8-flash");
     if (saved.v !== undefined) process.env.VELLUM_GEMINI_API_KEY = saved.v;
     if (saved.g !== undefined) process.env.GEMINI_API_KEY = saved.g;
+  });
+});
+
+describe("plainAnswer", () => {
+  it("strips markdown and openers", () => {
+    expect(plainAnswer("Here, the author says *Profession* is **key**.")).toBe("The author says Profession is key.");
+    expect(plainAnswer("Mr. Bennet's 2*3 rule")).toBe("Mr. Bennet's 2*3 rule");
   });
 });

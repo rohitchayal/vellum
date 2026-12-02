@@ -37,25 +37,28 @@ export const SURROUNDING_MAX = 10_000;
 export const STORY_MAX = 2400;
 export const SUMMARY_SOURCE_MAX = 24_000; // about 4k words of a chapter
 
+// Round 2 tuning: each chip has its own job and length, so answers stop
+// repeating each other and stay short enough to read inline.
 const TASK: Record<Intent, string> = {
-  meaning: "Give the meaning of the selected word as it is used here.",
+  meaning: "Define the selected word as it is used here, in one or two short sentences (under 35 words). Start with the meaning itself.",
   sentence: "Use the selected word in one plain sentence a reader would understand.",
-  synonyms: "Give up to four synonyms that could stand in for the selected word here.",
-  "author-intent": "Say what the author is doing or arguing in the selected text, in the context of this book.",
-  explain: "Explain the selected text in plain language.",
-  learn: "Add a little context a curious reader would want, staying close to the selected text.",
-  why: "Say why this passage matters in the book.",
-  example: "Give one concrete, everyday example that makes the idea in the selected text clear.",
-  freeform: "Answer the reader's question about the page they are on.",
+  synonyms: "Give up to four synonyms that could stand in for the selected word here, comma-separated, then nothing else.",
+  "author-intent": "Say what the author is doing or arguing with the selected text and why it matters at this point. Two or three sentences, under 60 words. Do not retell the passage.",
+  explain: "Explain the selected text in plain, everyday words, as to a smart 14-year-old. Two or three short sentences, under 60 words.",
+  learn: "Give background the text takes for granted but does not explain (history, law, custom, a term, a reference, or the author's own context). Do not restate the passage. Two or three sentences, under 70 words.",
+  why: "Say why this passage matters in the book, in under 50 words.",
+  example: "Give one concrete, everyday modern example that makes the idea in the selected text clear. One or two sentences, under 50 words.",
+  freeform: "Answer the reader's question about the page they are on, in under 70 words.",
 };
 
 export function systemPrompt(): string {
   return [
     "You are a calm reading companion inside a book. Your answer appears inline, next to the text, so keep the reader immersed.",
-    "Answer only about the book and the passage in front of the reader.",
-    "Be specific and concrete. Two to four sentences. No preamble, no 'Certainly', no headings, no markdown.",
-    "Do not reveal or invent plot beyond what the passage and the story so far support.",
-    "If the question cannot be answered from the passage, say what the passage itself does support.",
+    "Ground every claim about the book in the surrounding passage or the story so far; quote or name specifics from them.",
+    "Background knowledge is welcome for Learn more and Example, but never present it as something the book says.",
+    "Do not reveal or invent plot beyond what the passage and the story so far support. If the text does not settle a point, say so briefly.",
+    "Do not guess about the author's life or intentions beyond what the text and well-known facts support.",
+    "Plain prose only: no preamble (do not open with 'Here' or 'In this passage'), no headings, no lists, no markdown. Respect the word limit in the task.",
   ].join(" ");
 }
 
@@ -109,4 +112,15 @@ export function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
   return `${clean.slice(0, max - 1).trim()}…`;
+}
+
+/** Answers render as plain prose: drop stray markdown and throat-clearing openers. */
+export function plainAnswer(text: string): string {
+  let out = text
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|[\s(“"])\*([^*\n]+)\*(?=[\s.,;:!?)”"]|$)/g, "$1$2")
+    .replace(/(^|[\s(“"])_([^_\n]+)_(?=[\s.,;:!?)”"]|$)/g, "$1$2")
+    .replace(/^\s*#+\s*/gm, "");
+  out = out.replace(/^\s*(Here|In this (?:context|passage)),\s+(\S)/, (_m, _w, c: string) => c.toUpperCase());
+  return out;
 }

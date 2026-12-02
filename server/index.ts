@@ -5,6 +5,9 @@ import { Hono } from "hono";
 import { ArticleError, fetchArticle } from "./article";
 import { companionResponse, keySource, MODEL, summaryResponse } from "./gemini";
 
+/** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
+const RATE_LIMIT = Number(process.env.VELLUM_RATE_LIMIT) || 30;
+
 const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || (prod ? 4731 : 4732);
 const app = new Hono();
@@ -62,7 +65,7 @@ serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
 function allow(ip: string): boolean {
   const now = Date.now();
   const recent = (hits.get(ip) || []).filter((time) => now - time < 60_000);
-  if (recent.length >= 30) {
+  if (recent.length >= RATE_LIMIT) {
     hits.set(ip, recent);
     return false;
   }
