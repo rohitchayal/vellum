@@ -126,10 +126,10 @@ export function paintFlash(frame: HTMLIFrameElement, range: Range | null): void 
 /** The column (page) that holds the start of a range. */
 export function pageOfRange(frame: HTMLIFrameElement, range: Range, column: number, gap: number, pages: number): number {
   const scroller = frame.contentDocument?.getElementById("scroller");
-  const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
-  const rect = rects[0] || range.getBoundingClientRect();
+  const rect = firstRect(range);
   if (!scroller || !rect) return 0;
-  const x = rect.left + scroller.scrollLeft + 1;
+  // The middle of the first line box: WebKit can report a fragment's left edge a few pixels into the previous column.
+  const x = rect.left + rect.width / 2 + scroller.scrollLeft;
   return Math.min(Math.max(0, pages - 1), Math.max(0, Math.floor(x / (column + gap))));
 }
 
@@ -137,4 +137,9 @@ export function pageOfRange(frame: HTMLIFrameElement, range: Range, column: numb
 export function textOfHtml(html: string): string {
   const doc = new DOMParser().parseFromString(`<!doctype html><html><body><div id="flow">${html}</div></body></html>`, "text/html");
   return doc.getElementById("flow")?.textContent || "";
+}
+
+export function firstRect(range: Range): DOMRect | null {
+  const rects = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 0);
+  return rects[0] || range.getBoundingClientRect() || null;
 }

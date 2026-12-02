@@ -63,14 +63,17 @@ test("library, reader, and companion chips", async ({ page }, info) => {
   await select(page, "acknowledged");
   await expect(page.getByTestId("chips").getByRole("button", { name: "Meaning" })).toBeVisible();
   await expect(page.getByTestId("chips").getByRole("button", { name: "Synonyms" })).toBeVisible();
+  await expect(page.getByTestId("inline-answer")).toHaveCount(0); // nothing is answered before a tap
+  await page.getByTestId("chips").getByRole("button", { name: "Meaning" }).click();
   await expect(page.getByTestId("answer").first()).toContainText(/accepted|admit|receipt/i);
 
   await select(page, "truth universally acknowledged");
-  await expect(page.getByTestId("chips").getByRole("button", { name: "What is the author trying to say?" })).toBeVisible();
+  await expect(page.getByTestId("chips").getByRole("button", { name: "What is the author saying?" })).toBeVisible();
   await expect(page.getByTestId("chips").getByRole("button", { name: "Explain simply" })).toBeVisible();
   await page.getByTestId("chips").getByRole("button", { name: "Explain simply" }).click();
   await expect(page.getByTestId("answer").first()).toContainText("AI not configured");
-  await page.getByTestId("chips").getByRole("button", { name: "Save highlight" }).click();
+  await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
   await page.getByRole("button", { name: "Highlights" }).click();
   await expect(page.getByTestId("highlights")).toContainText("truth universally acknowledged");
   const perf = await page.evaluate(() => window.__vellumPerf);
@@ -207,7 +210,7 @@ test("companion answers from Gemini when a key is configured", async ({ page, re
   await page.getByRole("button", { name: "Pride and Prejudice" }).click();
   await expect(page.getByTestId("page-label")).toHaveText(/Page 1/, { timeout: 15_000 });
   await select(page, "truth universally acknowledged");
-  await page.getByTestId("chips").getByRole("button", { name: "What is the author trying to say?" }).click();
+  await page.getByTestId("chips").getByRole("button", { name: "What is the author saying?" }).click();
   await expect(page.getByTestId("answer").first()).not.toHaveText("", { timeout: 30_000 });
   const answer = await page.getByTestId("answer").first().innerText();
   expect(answer.length).toBeGreaterThan(40);

@@ -22,6 +22,7 @@ import {
   readerDocument,
   showPage,
   textOfHtml,
+  firstRect,
   COLUMN_GAP,
 } from "./engine";
 
@@ -80,6 +81,7 @@ export function ReaderPage({
   const [notice, setNotice] = useState("");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [flashId, setFlashId] = useState("");
+  const [popSize, setPopSize] = useState(0);
   const narrow = useNarrow();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
@@ -190,7 +192,16 @@ export function ReaderPage({
       ? Math.round(Math.min(selection.bottom + 12, vh - height - 12))
       : Math.round(Math.max(12, selection.top - height - 12));
     setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below ? prev : { left, top: Math.max(8, top), width, below }));
-  }, [selection, ask, saved, narrow]);
+  }, [selection, ask, saved, narrow, popSize]);
+
+  // Answers stream in and fonts settle: keep the popover clear of the selection as it grows.
+  useEffect(() => {
+    const pop = popRef.current;
+    if (!pop || !selection) return;
+    const observer = new ResizeObserver(() => setPopSize(pop.offsetHeight));
+    observer.observe(pop);
+    return () => observer.disconnect();
+  }, [selection]);
 
   async function chapterHtml(index: number): Promise<string> {
     const cached = cache.current.get(index);
@@ -244,6 +255,7 @@ export function ReaderPage({
   async function showChapter(index: number, offset: number, started = performance.now(), prefs = settings, textTarget?: number) {
     const frame = frameRef.current;
     if (!frame) return;
+    if (selectionRef.current) closeSelection();
     const html = await chapterHtml(index);
     const parts = await chapterParts(index);
     const plain = chapterPlain(html);
@@ -309,11 +321,12 @@ export function ReaderPage({
       const text = sel?.toString().replace(/\s+/g, " ").trim() || "";
       if (!text || !sel || sel.rangeCount === 0) return;
       const range = sel.getRangeAt(0);
-      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
-      const rect = range.getBoundingClientRect();
-      const first = rects[0] || rect;
-      const lastRect = rects[rects.length - 1] || rect;
       const box = frame.getBoundingClientRect();
+      const viewWidth = doc.documentElement.clientWidth;
+      // Only the line boxes on the visible page.
+      const all = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 0);
+      const shown = all.filter((rect) => rect.left + rect.width / 2 >= 0 && rect.left + rect.width / 2 <= viewWidth);
+      const rects = shown.length ? shown : all.length ? all : [range.getBoundingClientRect()];
       const local = offsetsOf(root, range);
       const base = chunk.current.textStart;
       const key = `${local.start}:${local.end}`;
@@ -321,10 +334,10 @@ export function ReaderPage({
         text,
         start: local.start + base,
         end: local.end + base,
-        left: box.left + Math.max(0, Math.min(first.left, rect.left)),
-        right: box.left + Math.min(box.width, Math.max(lastRect.right, rect.right)),
-        top: box.top + rect.top,
-        bottom: box.top + rect.bottom,
+        left: box.left + Math.max(0, Math.min(...rects.map((rect) => rect.left))),
+        right: box.left + Math.min(viewWidth, Math.max(...rects.map((rect) => rect.right))),
+        top: box.top + Math.min(...rects.map((rect) => rect.top)),
+        bottom: box.top + Math.max(...rects.map((rect) => rect.bottom)),
       };
       if (key === last && selectionRef.current) {
         setSelection((prev) => (prev ? { ...prev, ...next } : next));
@@ -428,9 +441,10 @@ export function ReaderPage({
 
   function flash(frame: HTMLIFrameElement, range: Range, id: string, target: number) {
     flashTimers.current.forEach((timer) => window.clearTimeout(timer));
-    const rect = range.getBoundingClientRect();
+    const rect = firstRect(range);
     const width = frame.contentDocument?.documentElement.clientWidth || frame.clientWidth;
-    window.__vellumFlash = { id, text: range.toString(), page: target, inView: rect.left >= -2 && rect.left < width, at: Date.now() };
+    const middle = rect ? rect.left + rect.width / 2 : -1;
+    window.__vellumFlash = { id, text: range.toString(), page: target, inView: middle >= 0 && middle <= width, at: Date.now() };
     setFlashId(id);
     const steps = [true, false, true, false, true];
     flashTimers.current = steps.map((on, i) => window.setTimeout(() => paintFlash(frame, on ? range : null), i * 320));
@@ -618,8 +632,8 @@ export function ReaderPage({
         <button onClick={onBack}>‹ Library</button>
         <div className="chapter">{chapterTitle}</div>
         <div className="reader-actions">
-          {!article ? <button onClick={() => { setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button> : null}
-          <button className={settingsOpen ? "on" : ""} onClick={() => { setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
+          {!article ? <button onClick={() => { closeSelection(); setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button> : null}
+          <button className={settingsOpen ? "on" : ""} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
           <button className={panel ? "on" : ""} onClick={() => setPanel((value) => !value)}>Companion</button>
           <button onClick={() => setHighlightsOpen(true)}>Highlights</button>
         </div>
