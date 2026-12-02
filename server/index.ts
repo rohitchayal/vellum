@@ -4,6 +4,8 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { gate } from "./auth";
 import { ArticleError, fetchArticle } from "./article";
+import { mountSync } from "./sync";
+import { Store } from "./store";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, summaryResponse, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
@@ -13,6 +15,8 @@ const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || (prod ? 4731 : 4732);
 const app = new Hono();
 const hits = new Map<string, number[]>();
+// The durable store is on when VELLUM_DATA_DIR is set (the hosted deploy sets it); dev and the plain test servers stay local-only.
+const store = process.env.VELLUM_DATA_DIR ? new Store(process.env.VELLUM_DATA_DIR) : null;
 
 /** Hosted gate (VELLUM_PASSWORD) and a daily cap on calls that reach Gemini (VELLUM_DAILY_CAP, 0 = no cap). */
 app.use("*", gate);
@@ -32,12 +36,15 @@ function underDailyCap(): boolean {
 }
 const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris time.";
 
+mountSync(app, store);
+
 app.get("/api/health", (c) =>
   c.json({
     ok: true,
     model: MODEL,
     models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "followup", "freeform", "summary", "ocr"].map((intent) => [intent, routeFor(intent).model])),
     companion: keySource() !== "none",
+    sync: Boolean(store),
   }),
 );
 
@@ -96,6 +103,7 @@ if (prod) {
 }
 
 serve({ fetch: app.fetch, port, hostname: process.env.HOST || "0.0.0.0" }, () => {
+  if (store) console.log(`Store: ${process.env.VELLUM_DATA_DIR} (${JSON.stringify(store.counts())})`);
   console.log(`Vellum listening on ${port} · AI model ${MODEL} (meaning/explain/example ${routeFor("meaning").model}, author/learn ${routeFor("learn").model}) · key from ${keySource()}`);
 });
 

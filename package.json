@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server/dev.ts",
-    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --banner:js=\"import { createRequire as __vellumRequire } from 'node:module'; const require = __vellumRequire(import.meta.url);\" --outfile=dist-server/index.js",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --banner:js=\"import { createRequire as __vellumRequire } from 'node:module'; const require = __vellumRequire(import.meta.url);\" --outfile=dist-server/index.js && esbuild server/admin.ts --bundle --platform=node --target=node22 --format=esm --banner:js=\"import { createRequire as __vellumRequire } from 'node:module'; const require = __vellumRequire(import.meta.url);\" --outfile=dist-server/admin.js",
     "start": "NODE_ENV=production node dist-server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
