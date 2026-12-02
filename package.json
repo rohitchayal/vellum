@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server/dev.ts",
-    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist-server/index.js",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --banner:js=\"import { createRequire as __vellumRequire } from 'node:module'; const require = __vellumRequire(import.meta.url);\" --outfile=dist-server/index.js",
     "start": "NODE_ENV=production node dist-server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -41,6 +41,7 @@
     "linkedom": "^0.18.15",
     "minisearch": "^7.2.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "undici": "^7.30.3"
   }
 }

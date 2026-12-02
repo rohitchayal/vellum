@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { contextWindow, estimateTokens, plainAnswer, userPrompt } from "../shared/prompts";
 import { cfiFor, fileName, groupBySource, locateQuote, quoteContext, sourceMarkdown, vaultMarkdownFiles, type VaultItem } from "../shared/vault";
 import { extractArticle, isPrivate } from "../server/article";
+import { DEFAULT_ROUTES, parseRoutes } from "../server/gemini";
 
 const TEXT = "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. Later, another truth universally acknowledged appears.";
 
@@ -132,5 +133,15 @@ describe("plainAnswer", () => {
   it("strips markdown and openers", () => {
     expect(plainAnswer("Here, the author says *Profession* is **key**.")).toBe("The author says Profession is key.");
     expect(plainAnswer("Mr. Bennet's 2*3 rule")).toBe("Mr. Bennet's 2*3 rule");
+  });
+});
+
+describe("per-chip model routing", () => {
+  it("routes listed chips and falls back for the rest", () => {
+    const route = parseRoutes(DEFAULT_ROUTES, { model: "gemini-3.8-flash", thinking: "LOW" });
+    expect(route("meaning")).toEqual({ model: "gemini-3.5-flash-lite", thinking: "MINIMAL" });
+    expect(route("learn").model).toBe("gemini-3.6-flash");
+    expect(route("summary")).toEqual({ model: "gemini-3.8-flash", thinking: "LOW" });
+    expect(parseRoutes("example=m-x", { model: "m", thinking: "LOW" })("example")).toEqual({ model: "m-x", thinking: "LOW" });
   });
 });

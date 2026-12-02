@@ -26,7 +26,8 @@ import {
 
 /** A live selection. start/end are offsets in the whole chapter's text. */
 type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
-type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string };
+type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string };
+type Prepared = { key: string; context: Promise<{ surroundingText: string; story: string }> };
 type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
 
 function useNarrow() {
@@ -69,7 +70,7 @@ export function ReaderPage({
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
-  const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean } | null>(null);
+  const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean; maxHeight: number } | null>(null);
   const [panel, setPanel] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -87,6 +88,8 @@ export function ReaderPage({
   const chunk = useRef({ spineIndex: 0, textStart: 0, textLength: 1, index: 0, count: 1, fullLength: 1, plainLength: 1 });
   const highlightsRef = useRef<Highlight[]>([]);
   const selectionRef = useRef<Selection | null>(null);
+  const prepared = useRef<Prepared | null>(null);
+  const warmedAt = useRef(0);
   const askToken = useRef(0);
   const flashTimers = useRef<number[]>([]);
   const pageRef = useRef(page);
@@ -169,37 +172,85 @@ export function ReaderPage({
   });
 
   // Place the popover next to the selection once its size is known.
+  // Phones: below the selection (clear of iOS's handles; its edit menu sits above), above only when
+  // there is no room below, and never over the reader bar. The side is fixed per selection so a
+  // streaming answer grows in place (scrolling inside) instead of flipping or covering the text.
+  const popSide = useRef<{ key: string; below: boolean } | null>(null);
   useLayoutEffect(() => {
     if (!selection) {
       setPopPos(null);
+      popSide.current = null;
       return;
     }
     const pop = popRef.current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const width = Math.min(narrow ? 380 : 360, vw - 24);
-    const height = pop?.offsetHeight || 120;
+    const height = pop?.scrollHeight || 120;
     const centre = (selection.left + selection.right) / 2;
     const left = Math.round(Math.min(Math.max(12, centre - width / 2), vw - width - 12));
-    // On touch screens iOS draws its own menu above the selection, so go below first.
-    const roomBelow = vh - selection.bottom - 16;
-    const roomAbove = selection.top - 16;
-    const preferBelow = narrow || roomAbove < height + 12;
-    const below = preferBelow ? roomBelow >= Math.min(height, 160) || roomBelow > roomAbove : !(roomAbove >= height + 12);
-    const top = below
-      ? Math.round(Math.min(selection.bottom + 12, vh - height - 12))
-      : Math.round(Math.max(12, selection.top - height - 12));
-    setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below ? prev : { left, top: Math.max(8, top), width, below }));
+    const barBottom = Math.max(0, document.querySelector(".reader-bar")?.getBoundingClientRect().bottom ?? 0);
+    const gapBelow = narrow ? 22 : 12;
+    const gapAbove = 12;
+    const roomBelow = vh - selection.bottom - gapBelow - 12;
+    const roomAbove = selection.top - gapAbove - barBottom - 8;
+    // An answer usually needs about 260px; chips alone about 110px.
+    const want = Math.max(height, narrow ? 260 : 200);
+    const key = `${selection.start}:${selection.end}`;
+    let below: boolean;
+    if (popSide.current?.key === key) below = popSide.current.below;
+    else {
+      below = narrow
+        ? roomBelow >= Math.min(want, 200) || roomBelow >= roomAbove
+        : !(roomAbove >= want) && (roomBelow >= Math.min(want, 160) || roomBelow > roomAbove);
+      popSide.current = { key, below };
+    }
+    const room = Math.max(96, below ? roomBelow : roomAbove);
+    const maxHeight = Math.round(Math.min(room, vh * 0.6, 460));
+    const shown = Math.min(height, maxHeight);
+    const top = below ? Math.round(selection.bottom + gapBelow) : Math.round(Math.max(barBottom + 8, selection.top - gapAbove - shown));
+    setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below && prev.maxHeight === maxHeight ? prev : { left, top: Math.max(8, top), width, below, maxHeight }));
   }, [selection, ask, saved, narrow, popSize]);
 
   // Answers stream in and fonts settle: keep the popover clear of the selection as it grows.
   useEffect(() => {
     const pop = popRef.current;
     if (!pop || !selection) return;
-    const observer = new ResizeObserver(() => setPopSize(pop.offsetHeight));
+    const observer = new ResizeObserver(() => setPopSize(pop.scrollHeight));
+    for (const child of pop.children) observer.observe(child);
     observer.observe(pop);
     return () => observer.disconnect();
-  }, [selection]);
+  }, [selection, ask?.origin, ask?.intent, Boolean(ask?.answer)]);
+
+  // On selection, before any tap: open the server's connection to Gemini (nothing is sent to it)
+  // and build the context window, so a tap only has to send.
+  const selectionKey = selection ? `${spineIndex}:${selection.start}:${selection.end}` : "";
+  useEffect(() => {
+    if (!selectionKey) return;
+    if (aiReady !== false && Date.now() - warmedAt.current > 25_000) {
+      warmedAt.current = Date.now();
+      void fetch("/api/warm", { method: "POST" }).catch(() => undefined);
+    }
+    const sel = selectionRef.current;
+    if (sel) prepared.current = { key: selectionKey, context: buildContext(sel) };
+    // A single word: load its dictionary page now so Meaning shows instantly.
+    if (sel && chipsFor(sel.text).some((chip) => chip.id === "meaning")) void answerLocal("meaning", sel.text).catch(() => null);
+  }, [selectionKey]);
+
+  async function buildContext(sel: Selection | null): Promise<{ surroundingText: string; story: string }> {
+    let surroundingText = "";
+    try {
+      const parts = await chapterParts(spineIndex);
+      if (sel) surroundingText = contextWindow(parts.fullText, sel.start, sel.end);
+      else {
+        const length = parts.chunks.find((entry) => entry.textStart === chunk.current.textStart)?.textLength || 0;
+        const at = chunk.current.textStart + Math.round((page / Math.max(1, pages)) * length);
+        surroundingText = contextWindow(parts.fullText, at, at);
+      }
+    } catch { /* fall back to no window */ }
+    const story = await storySoFar(book, spineIndex).catch(() => "");
+    return { surroundingText, story };
+  }
 
   async function chapterHtml(index: number): Promise<string> {
     const cached = cache.current.get(index);
@@ -484,7 +535,8 @@ export function ReaderPage({
     }
     if (kind === "meaning") {
       const entry = await lookup(word);
-      return entry ? entry.d : null;
+      // The offline dictionary has one sense per word; the part of speech helps when it is not this one.
+      return entry ? `${entry.p ? `${entry.p} · ` : ""}${entry.d}` : null;
     }
     return null;
   }
@@ -492,14 +544,24 @@ export function ReaderPage({
   async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string) {
     const token = ++askToken.current;
     const live = () => token === askToken.current;
+    const tapped = performance.now();
+    let visibleMs: number | undefined;
+    let firstAiMs: number | undefined;
     setAsk({ origin, intent: kind, label, answer: "", streaming: true, error: "" });
     setNotice("");
+    let dictionary: string | undefined;
     if (kind === "meaning" || kind === "synonyms") {
       const local = await answerLocal(kind, text);
       if (!live()) return;
-      if (local) {
+      // Synonyms stay offline. Meaning shows the dictionary at once, then streams the nuance in this passage.
+      if (local && (kind === "synonyms" || aiReady === false)) {
         setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "" });
         return;
+      }
+      if (local) {
+        dictionary = local;
+        visibleMs = Math.round(performance.now() - tapped);
+        setAsk({ origin, intent: kind, label, answer: "", local, streaming: true, error: "" });
       }
     }
     if (aiReady === false) {
@@ -507,17 +569,10 @@ export function ReaderPage({
       return;
     }
     const sel = selectionRef.current;
-    let surroundingText = "";
-    try {
-      const parts = await chapterParts(spineIndex);
-      if (sel) surroundingText = contextWindow(parts.fullText, sel.start, sel.end);
-      else {
-        const length = parts.chunks.find((entry) => entry.textStart === chunk.current.textStart)?.textLength || 0;
-        const at = chunk.current.textStart + Math.round((page / Math.max(1, pages)) * length);
-        surroundingText = contextWindow(parts.fullText, at, at);
-      }
-    } catch { /* fall back to no window */ }
-    const story = await storySoFar(book, spineIndex).catch(() => "");
+    const key = sel ? `${spineIndex}:${sel.start}:${sel.end}` : "";
+    const ready = origin === "chip" && sel && prepared.current?.key === key ? prepared.current.context : buildContext(origin === "chip" ? sel : null);
+    const { surroundingText, story } = await ready;
+    if (!live()) return;
     try {
       await streamAnswer({
         intent: kind,
@@ -530,16 +585,23 @@ export function ReaderPage({
         question: freeform,
         bookId: book.id,
         contextMode: "window",
+        dictionary,
       }, (delta) => {
+        if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);
+        if (visibleMs === undefined) visibleMs = firstAiMs;
         if (live()) setAsk((prev) => (prev ? { ...prev, answer: prev.answer + delta } : prev));
       }, (done) => {
         const tokens = done.inputTokens || done.estimatedTokens || 0;
-        window.__vellumTokens = [...(window.__vellumTokens || []), { kind: `tap:${kind}`, tokens, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, cached: done.cached }];
+        window.__vellumTokens = [...(window.__vellumTokens || []), {
+          kind: `tap:${kind}`, tokens, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, cached: done.cached,
+          model: done.model, uiVisibleMs: visibleMs, uiFirstAiMs: firstAiMs, uiTotalMs: Math.round(performance.now() - tapped),
+        }];
       });
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
-      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, error: message } : prev));
+      // The dictionary line still stands if the nuance fails.
+      if (live()) setAsk((prev) => (prev ? (prev.local ? { ...prev, streaming: false } : { ...prev, streaming: false, error: message }) : prev));
     }
     // Make the next tap richer without making this one wait.
     void backfillSummaries(book, spineIndex, async (index) => (await chapterParts(index)).fullText);
@@ -550,7 +612,7 @@ export function ReaderPage({
     if (!sel) return;
     const parts = await chapterParts(spineIndex).catch(() => null);
     const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
-    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && ask.answer ? { intent: ask.intent, label: ask.label, text: plainAnswer(ask.answer) } : undefined;
+    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && (ask.answer || ask.local) ? { intent: ask.intent, label: ask.label, text: answerText(ask) } : undefined;
     const highlight: Highlight = {
       id: crypto.randomUUID(),
       bookId: book.id,
@@ -591,13 +653,13 @@ export function ReaderPage({
   const chips: Chip[] = selection ? chipsFor(selection.text) : [];
   const chipAsk = ask?.origin === "chip" ? ask : null;
   const panelAsk = ask?.origin === "panel" ? ask : null;
-  const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && chipAsk.answer;
+  const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && (chipAsk.answer || chipAsk.local);
 
   const popover = selection && chips.length ? (
     <div
       ref={popRef}
       className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}`}
-      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: popPos?.width }}
+      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: popPos?.width, maxHeight: popPos?.maxHeight }}
       data-testid="chips"
       role="dialog"
       aria-label="Ask about the selection"
@@ -611,7 +673,14 @@ export function ReaderPage({
       {chipAsk ? (
         <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
           {chipAsk.error ? <p className="pop-error" data-testid="answer">{chipAsk.error}</p> : (
-            <p data-testid="answer">{plainAnswer(chipAsk.answer)}{chipAsk.streaming ? <span className="caret" /> : null}</p>
+            <>
+              {chipAsk.local ? <p className="pop-dict" data-testid="dictionary">{chipAsk.local}</p> : null}
+              {chipAsk.streaming && !chipAsk.answer ? (
+                <p className="typing" data-testid="typing" aria-label="Reading the passage"><i /><i /><i /></p>
+              ) : chipAsk.answer || !chipAsk.local ? (
+                <p data-testid="answer" className={chipAsk.local ? "pop-nuance" : undefined}>{labelled(plainAnswer(chipAsk.answer))}{chipAsk.streaming ? <span className="caret" /> : null}</p>
+              ) : null}
+            </>
           )}
         </div>
       ) : null}
@@ -619,7 +688,7 @@ export function ReaderPage({
         {saved ? (
           <>
             <span className="pop-saved" data-testid="saved">Saved to Vault</span>
-            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: plainAnswer(chipAsk!.answer) } })}>Keep answer</button> : null}
+            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: answerText(chipAsk!) } })}>Keep answer</button> : null}
             {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
           </>
         ) : (
@@ -718,7 +787,21 @@ export function ReaderPage({
   );
 }
 
-async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean }) => void) {
+/** What gets saved: the dictionary line, then the model's nuance. */
+function answerText(ask: Ask): string {
+  return [ask.local, plainAnswer(ask.answer)].filter((part) => part?.trim()).join(" ");
+}
+
+/** "Background:" and "In the text:" read as quiet labels, so outside knowledge is never mistaken for the book. */
+function labelled(text: string) {
+  const parts = text.split(/(Background:|In the text:)/);
+  if (parts.length === 1) return text;
+  return parts.map((part, index) => (part === "Background:" || part === "In the text:"
+    ? <span key={index} className="pop-label">{index > 1 ? <br /> : null}{part.slice(0, -1)}</span>
+    : <span key={index}>{part}</span>));
+}
+
+async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string }) => void) {
   const response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as { message?: string };
@@ -736,7 +819,7 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
     for (const part of parts) {
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean };
+      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string };
       if (data.error) throw new Error(data.error);
       if (data.delta) onDelta(data.delta);
       if (data.done) onDone?.(data);

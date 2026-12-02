@@ -1,3 +1,4 @@
+import { Agent, fetch as undiciFetch } from "undici";
 import { INTENTS, type Intent } from "../shared/chips";
 import {
   estimateTokens,
@@ -15,14 +16,61 @@ import {
 /** Current regular Flash model (Gemini API model list, December 2026). Override with VELLUM_GEMINI_MODEL. */
 export const DEFAULT_MODEL = "gemini-3.8-flash";
 export const MODEL = (process.env.VELLUM_GEMINI_MODEL || DEFAULT_MODEL).trim();
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}`;
+const ORIGIN = "https://generativelanguage.googleapis.com";
 /**
  * Thinking: a level name (gemini-3.8-flash supports LOW, not MINIMAL), a number
  * for a token budget (0 = no thinking), or "off" to omit the setting.
  */
 const THINKING = (process.env.VELLUM_GEMINI_THINKING || "LOW").trim();
 
-function generationConfig(temperature: number, maxOutputTokens: number, thinking = THINKING) {
+export type Route = { model: string; thinking: string };
+
+/**
+ * Per-chip routing, e.g. VELLUM_GEMINI_MODELS="meaning=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite".
+ * Chips not listed use MODEL with THINKING.
+ */
+export function parseRoutes(spec: string | undefined, fallback: Route = { model: MODEL, thinking: THINKING }): (intent: string) => Route {
+  const table = new Map<string, Route>();
+  for (const entry of (spec || "").split(",")) {
+    const [intent, target] = entry.split("=").map((part) => part?.trim());
+    if (!intent || !target) continue;
+    const [model, thinking] = target.split(":").map((part) => part.trim());
+    if (model) table.set(intent, { model, thinking: thinking || fallback.thinking });
+  }
+  return (intent) => table.get(intent) || fallback;
+}
+/**
+ * Defaults from the December 2026 benchmark (14 recorded taps, two passes; median time to first token):
+ * gemini-3.5-flash-lite 0.5 s, gemini-3.6-flash 0.9 s, gemini-3.8-flash 2.4 s. Lite is as good for
+ * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
+ * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
+ */
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL";
+const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
+export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
+
+/**
+ * One keep-alive pool (HTTP/2 when Google offers it) so a connection opened by
+ * warm() on selection is still there when the chip is tapped.
+ */
+const dispatcher = new Agent({ allowH2: true, keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000, connect: { timeout: 10_000 } });
+let warmedAt = 0;
+
+/** Open the TLS connection to Gemini ahead of a tap. No key and no prompt are sent. */
+export async function warm(): Promise<boolean> {
+  if (Date.now() - warmedAt < 30_000) return false;
+  warmedAt = Date.now();
+  try {
+    const response = await undiciFetch(`${ORIGIN}/`, { method: "HEAD", dispatcher });
+    await response.arrayBuffer().catch(() => undefined);
+    return true;
+  } catch {
+    warmedAt = 0;
+    return false;
+  }
+}
+
+function generationConfig(temperature: number, maxOutputTokens: number, thinking: string) {
   if (!thinking || thinking.toLowerCase() === "off") return { temperature, maxOutputTokens };
   const budget = Number(thinking);
   return Number.isFinite(budget)
@@ -30,21 +78,27 @@ function generationConfig(temperature: number, maxOutputTokens: number, thinking
     : { temperature, maxOutputTokens, thinkingConfig: { thinkingLevel: thinking.toUpperCase() } };
 }
 
+/** Models that rejected their thinking setting once; later calls skip it instead of paying a 400 again. */
+const noThinking = new Set<string>();
+
 /** POST to Gemini; if the model rejects the thinking setting, retry once without it. */
-async function callGemini(path: string, key: string, body: Record<string, unknown>, temperature: number, maxOutputTokens: number): Promise<Response> {
-  const send = (thinking?: string) => fetch(`${ENDPOINT}:${path}`, {
+async function callGemini(route: Route, path: string, key: string, body: Record<string, unknown>, temperature: number, maxOutputTokens: number): Promise<Response> {
+  const send = async (thinking: string) => (await undiciFetch(`${ORIGIN}/v1beta/models/${encodeURIComponent(route.model)}:${path}`, {
     method: "POST",
+    dispatcher,
     headers: { "content-type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({ ...body, generationConfig: generationConfig(temperature, maxOutputTokens, thinking) }),
-  });
-  const first = await send();
+  })) as unknown as Response;
+  warmedAt = Date.now();
+  const first = await send(noThinking.has(route.model) ? "off" : route.thinking);
   if (first.status !== 400) return first;
   const text = await first.text();
-  if (/thinking/i.test(text)) {
-    console.warn(`[ai] ${MODEL} rejected thinking setting "${THINKING}", retrying without it`);
+  if (/thinking/i.test(text) && !noThinking.has(route.model)) {
+    console.warn(`[ai] ${route.model} rejected thinking setting "${route.thinking}", retrying without it`);
+    noThinking.add(route.model);
     return send("off");
   }
-  console.warn(`[ai] ${MODEL} HTTP 400: ${errorMessage(text)}`);
+  console.warn(`[ai] ${route.model} HTTP 400: ${errorMessage(text)}`);
   return new Response(text, { status: 400 });
 }
 
@@ -78,9 +132,9 @@ function usageOf(meta: GeminiChunk["usageMetadata"]): Omit<Usage, "totalMs" | "f
   return { inputTokens: meta?.promptTokenCount || 0, outputTokens: meta?.candidatesTokenCount || 0, thoughtTokens: meta?.thoughtsTokenCount || 0 };
 }
 
-function log(kind: string, estimated: number, usage?: Usage) {
+function log(kind: string, model: string, estimated: number, usage?: Usage) {
   if (!logTokens) return;
-  const parts = [`[ai] ${kind} model=${MODEL} est_in=${estimated}`];
+  const parts = [`[ai] ${kind} model=${model} est_in=${estimated}`];
   if (usage) parts.push(`in=${usage.inputTokens} out=${usage.outputTokens} thoughts=${usage.thoughtTokens}${usage.firstTokenMs !== undefined ? ` first=${usage.firstTokenMs}ms` : ""} total=${usage.totalMs}ms`);
   console.log(parts.join(" "));
 }
@@ -91,10 +145,13 @@ export function companionResponse(raw: unknown): Response {
   const system = systemPrompt();
   const prompt = userPrompt(input);
   const estimated = estimateTokens(system, prompt);
-  const cacheKey = `${system}\n${prompt}`;
+  const route = routeFor(input.intent);
+  const cacheKey = `${route.model}\n${system}\n${prompt}`;
   const stream = new ReadableStream({
     async start(controller) {
       const send = (data: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+      // Flush headers at once so the client knows the answer is on its way.
+      controller.enqueue(encoder.encode(": open\n\n"));
       try {
         const cached = cache.get(cacheKey);
         if (cached) {
@@ -109,7 +166,7 @@ export function companionResponse(raw: unknown): Response {
         }
         const t0 = Date.now();
         let firstTokenMs: number | undefined;
-        const response = await callGemini("streamGenerateContent?alt=sse", key, {
+        const response = await callGemini(route, "streamGenerateContent?alt=sse", key, {
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: "user", parts: [{ text: prompt }] }],
         }, 0.4, 1024);
@@ -143,8 +200,8 @@ export function companionResponse(raw: unknown): Response {
           if (cache.size > 200) cache.delete(cache.keys().next().value!);
         }
         const usage: Usage = { ...usageOf(meta), firstTokenMs, totalMs: Date.now() - t0 };
-        log(`companion:${input.intent}`, estimated, usage);
-        send({ done: true, ...usage, inputTokens: usage.inputTokens || estimated, estimatedTokens: estimated, model: MODEL });
+        log(`companion:${input.intent}`, route.model, estimated, usage);
+        send({ done: true, ...usage, inputTokens: usage.inputTokens || estimated, estimatedTokens: estimated, model: route.model });
       } catch {
         send({ error: "The companion could not be reached." });
       } finally {
@@ -153,7 +210,7 @@ export function companionResponse(raw: unknown): Response {
     },
   });
   return new Response(stream, {
-    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" },
   });
 }
 
@@ -171,7 +228,7 @@ export async function summaryResponse(raw: unknown): Promise<Response> {
   if (!key) return json({ message: "AI not configured." }, 503);
   try {
     const t0 = Date.now();
-    const response = await callGemini("generateContent", key, {
+    const response = await callGemini(routeFor("summary"), "generateContent", key, {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
     }, 0.2, 600);
@@ -180,11 +237,11 @@ export async function summaryResponse(raw: unknown): Promise<Response> {
     const body = await response.json() as GeminiChunk;
     const summary = textOf(body).trim();
     const usage: Usage = { ...usageOf(body.usageMetadata), totalMs: Date.now() - t0 };
-    log("summary", estimated, usage);
+    log("summary", routeFor("summary").model, estimated, usage);
     if (!summary) return json({ message: "The summary came back empty." }, 502);
     if (useCache) summaries.set(cacheKey, summary);
     if (summaries.size > 500) summaries.delete(summaries.keys().next().value!);
-    return json({ summary, ...usage, inputTokens: usage.inputTokens || estimated, estimatedTokens: estimated, model: MODEL }, 200);
+    return json({ summary, ...usage, inputTokens: usage.inputTokens || estimated, estimatedTokens: estimated, model: routeFor("summary").model }, 200);
   } catch {
     return json({ message: "The summary service could not be reached." }, 502);
   }
@@ -225,6 +282,7 @@ function normalize(raw: unknown): CompanionRequest | null {
     surroundingText: String(body.surroundingText || "").slice(0, SURROUNDING_MAX + 200),
     storySoFar: body.storySoFar ? String(body.storySoFar).slice(0, STORY_MAX + 200) : undefined,
     question: body.question ? String(body.question).slice(0, 500) : undefined,
+    dictionary: body.dictionary ? String(body.dictionary).slice(0, 400) : undefined,
   };
 }
 

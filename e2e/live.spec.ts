@@ -13,7 +13,7 @@ mkdirSync(OUT, { recursive: true });
 mkdirSync(SHOTS, { recursive: true });
 const ARTICLE_URL = process.env.VELLUM_LIVE_ARTICLE || "https://paulgraham.com/read.html";
 
-type Tap = { source: string; chip: string; selection: string; answer: string; inputTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; uiFirstMs: number; uiTotalMs: number; local: boolean; storySoFar: boolean };
+type Tap = { source: string; chip: string; selection: string; answer: string; inputTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; uiFirstMs: number; uiTotalMs: number; local: boolean; storySoFar: boolean; model?: string; appVisibleMs?: number; appFirstAiMs?: number; appTotalMs?: number; request?: unknown };
 
 /** Find a phrase in the reader across text nodes and whitespace, as a Range, from the page side. */
 const FIND = `
@@ -85,17 +85,19 @@ async function tap(page: Page, source: string, chip: string, selection: string, 
   await expect(answer).toBeVisible();
   await expect(answer).not.toHaveText(/^\s*$/, { timeout: 45_000 });
   const uiFirstMs = Date.now() - started;
+  await expect(answer.getByTestId("typing")).toHaveCount(0, { timeout: 60_000 });
   await expect(answer.locator(".caret")).toHaveCount(0, { timeout: 60_000 });
   const uiTotalMs = Date.now() - started;
   const text = (await answer.innerText()).replace(/\s+/g, " ").trim();
   const entries = await page.evaluate(() => window.__vellumTokens || []);
   const metric = entries.slice(before).find((entry) => entry.kind.startsWith("tap:"));
   const request = (page as unknown as { __lastStory?: boolean }).__lastStory ?? false;
+  const body = (page as unknown as { __lastBody?: unknown }).__lastBody;
   if (shot && info.project.name === "webkit-iphone") await page.screenshot({ path: `${SHOTS}/live_phone_${shot}.png` });
   return {
     source, chip, selection, answer: text, local: !metric, storySoFar: request,
     inputTokens: metric?.tokens, outputTokens: metric?.outputTokens, thoughtTokens: metric?.thoughtTokens,
-    firstTokenMs: metric?.firstTokenMs, totalMs: metric?.totalMs, cached: metric?.cached, uiFirstMs, uiTotalMs,
+    firstTokenMs: metric?.firstTokenMs, totalMs: metric?.totalMs, cached: metric?.cached, uiFirstMs, uiTotalMs, model: metric?.model, appVisibleMs: metric?.uiVisibleMs, appFirstAiMs: metric?.uiFirstAiMs, appTotalMs: metric?.uiTotalMs, request: body,
   };
 }
 
@@ -104,6 +106,7 @@ async function watchRequests(page: Page) {
     if (!request.url().endsWith("/api/companion")) return;
     const body = request.postDataJSON() as { storySoFar?: string };
     (page as unknown as { __lastStory?: boolean }).__lastStory = Boolean(body?.storySoFar);
+    (page as unknown as { __lastBody?: unknown }).__lastBody = body;
   });
 }
 
@@ -114,14 +117,14 @@ async function fresh(page: Page) {
   await expect(page.getByText("No books yet")).toBeVisible();
 }
 
-async function notInDictionary(page: Page, candidates: string[]): Promise<string> {
+async function notInDictionary(page: Page, candidates: string[], wantKnown = false): Promise<string> {
   for (const word of candidates) {
     if ((await visible(page, `\\b${word}\\b`)) === "missing") continue;
     const known = await page.evaluate(async (w) => {
       const table = await (await fetch(`/dict/${w[0]}.json`)).json();
       return Boolean(table[w] || table[w.replace(/(ed|d|s)$/, "")]);
     }, word);
-    if (!known) return word;
+    if (known === wantKnown) return word;
   }
   return candidates[0];
 }
@@ -166,6 +169,12 @@ test("live: Pride and Prejudice, every chip", async ({ page }, info) => {
   sel = await select(page, `\\b${word}\\b`);
   taps.push(await tap(page, "Pride and Prejudice", "Meaning", sel, "pp_meaning", info));
 
+  // A word the offline dictionary knows: the definition shows at once, then the nuance streams.
+  const known = await notInDictionary(page, ["scheme", "horses", "weather", "breakfast", "idle"], true);
+  await bringIntoView(page, `\\b${known}\\b`);
+  sel = await select(page, `\\b${known}\\b`);
+  taps.push(await tap(page, "Pride and Prejudice", "Meaning", sel, "pp_meaning_dict", info));
+
   const summaries = await page.evaluate(() => (window.__vellumTokens || []).filter((t) => t.kind.startsWith("summary")));
   writeFileSync(`${OUT}/${ROUND}-${info.project.name}-pride.json`, JSON.stringify({ model: health.model, taps, summaries }, null, 2));
   for (const t of taps) expect(t.answer.length, `${t.chip} answered`).toBeGreaterThan(15);
@@ -206,6 +215,11 @@ test("live: an imported web article, every chip", async ({ page }, info) => {
   await bringIntoView(page, `\\b${word}\\b`);
   sel = await select(page, `\\b${word}\\b`);
   taps.push(await tap(page, title, "Meaning", sel, "article_meaning", info));
+
+  const known = await notInDictionary(page, ["convey", "ideas", "mysterious", "thinking", "reading", "writing"], true);
+  await bringIntoView(page, `\\b${known}\\b`);
+  sel = await select(page, `\\b${known}\\b`);
+  taps.push(await tap(page, title, "Meaning", sel, "article_meaning_dict", info));
 
   writeFileSync(`${OUT}/${ROUND}-${info.project.name}-article.json`, JSON.stringify({ model: health.model, url: ARTICLE_URL, taps }, null, 2));
   for (const t of taps) expect(t.answer.length, `${t.chip} answered`).toBeGreaterThan(15);

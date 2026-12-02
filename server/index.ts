@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { ArticleError, fetchArticle } from "./article";
-import { companionResponse, keySource, MODEL, summaryResponse } from "./gemini";
+import { companionResponse, keySource, MODEL, routeFor, summaryResponse, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
 const RATE_LIMIT = Number(process.env.VELLUM_RATE_LIMIT) || 30;
@@ -17,9 +17,17 @@ app.get("/api/health", (c) =>
   c.json({
     ok: true,
     model: MODEL,
+    models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "freeform", "summary"].map((intent) => [intent, routeFor(intent).model])),
     companion: keySource() !== "none",
   }),
 );
+
+// Called when the reader selects text: opens the connection to Gemini, sends nothing to it.
+app.post("/api/warm", async (c) => {
+  if (keySource() === "none") return c.body(null, 204);
+  void warm();
+  return c.body(null, 204);
+});
 
 app.post("/api/companion", async (c) => {
   const ip = c.req.header("x-forwarded-for") || "local";
@@ -59,7 +67,7 @@ if (prod) {
 }
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
-  console.log(`Vellum listening on ${port} · AI model ${MODEL} · key from ${keySource()}`);
+  console.log(`Vellum listening on ${port} · AI model ${MODEL} (meaning/explain/example ${routeFor("meaning").model}, author/learn ${routeFor("learn").model}) · key from ${keySource()}`);
 });
 
 function allow(ip: string): boolean {

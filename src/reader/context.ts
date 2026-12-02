@@ -52,7 +52,7 @@ export async function backfillSummaries(book: BookRecord, spineIndex: number, ch
 
 declare global {
   interface Window {
-    __vellumTokens?: { kind: string; tokens: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean }[];
+    __vellumTokens?: { kind: string; tokens: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string; uiVisibleMs?: number; uiFirstAiMs?: number; uiTotalMs?: number }[];
     __vellumFlash?: { id: string; text: string; page: number; inView: boolean; at: number };
   }
 }

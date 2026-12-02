@@ -27,10 +27,11 @@ test.beforeEach(async ({ page }) => {
 
 /** Pretend a key is configured and answer every chip from a fixed stream. Counts calls. */
 async function mockAi(page: Page) {
-  const calls: { intent: string; selectedText: string; surroundingText: string; storySoFar?: string }[] = [];
+  const calls: { intent: string; selectedText: string; surroundingText: string; storySoFar?: string; dictionary?: string }[] = [];
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true, model: "mock", companion: true } }));
   await page.route("**/api/companion", async (route) => {
     calls.push(route.request().postDataJSON());
+    await new Promise((resolve) => setTimeout(resolve, 350)); // a little model latency
     const parts = ANSWER.match(/.{1,24}/g)!;
     const body = parts.map((delta) => `data: ${JSON.stringify({ delta })}\n\n`).join("") + `data: ${JSON.stringify({ done: true, inputTokens: 1400 })}\n\n`;
     await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
@@ -120,6 +121,8 @@ async function selectionRect(page: Page) {
 
 test("selecting shows a few questions; the AI answers only after a tap, inline", async ({ page }, info) => {
   const calls = await mockAi(page);
+  const warms: (string | null)[] = [];
+  page.on("request", (request) => { if (request.url().endsWith("/api/warm")) warms.push(request.postData()); });
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
   await openBook(page, "Pride and Prejudice");
   await goToChapter(page, "Chapter 2");
@@ -143,11 +146,15 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   await expect(page.getByTestId("sheet")).toHaveCount(0);
   await page.waitForTimeout(700);
   expect(calls).toHaveLength(0); // nothing asked yet
+  expect(warms.length).toBeGreaterThan(0); // only the connection was warmed, with no body
+  expect(warms.every((body) => !body)).toBe(true);
   if (info.project.name === "webkit-iphone") await page.screenshot({ path: `${shots}/vault_phone_selection_chips.png` });
   if (info.project.name === "chromium") await page.screenshot({ path: `${shots}/vault_desktop_selection_chips.png` });
 
   await pop.getByRole("button", { name: "Explain simply" }).click();
+  await expect(page.getByTestId("typing")).toBeVisible(); // a calm cue at once, before the first word
   await expect(page.getByTestId("inline-answer")).toContainText("Austen opens with irony");
+  await expect(page.getByTestId("typing")).toHaveCount(0);
   expect(calls).toHaveLength(1);
   expect(calls[0].intent).toBe("explain");
   expect(calls[0].selectedText).toBe(phrase);
@@ -163,20 +170,23 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   await page.getByLabel("Note").fill("Irony from the first line");
   await page.getByLabel("Note").press("Enter");
 
-  // A single word asks nothing of the AI when the dictionary knows it.
+  // Meaning: the offline dictionary shows at once, then the AI adds the nuance in this passage.
   await select(page, "acknowledged");
   await expect(pop.getByRole("button", { name: "Meaning" })).toBeVisible();
   await pop.getByRole("button", { name: "Meaning" }).click();
-  await expect(page.getByTestId("inline-answer")).toContainText(/accepted|admit|receipt/i);
-  expect(calls).toHaveLength(1);
+  await expect(page.getByTestId("dictionary")).toContainText(/accepted|admit|receipt/i, { timeout: 1000 });
+  await expect(page.getByTestId("answer")).toContainText("Austen opens");
+  expect(calls).toHaveLength(2);
+  expect(calls[1].intent).toBe("meaning");
+  expect(calls[1].dictionary).toMatch(/accepted|admit|receipt/i);
 
   // The chapter summary was fetched in the background after the first tap, so the next tap carries it.
   await expect.poll(() => page.evaluate(() => (window.__vellumTokens || []).some((entry) => entry.kind.startsWith("summary")))).toBe(true);
   await select(page, "must be in want of a wife");
   await pop.getByRole("button", { name: "Example" }).click();
   await expect(page.getByTestId("inline-answer")).toContainText("Austen opens");
-  expect(calls).toHaveLength(2);
-  expect(calls[1].storySoFar).toContain("Chapter 1: Mrs Bennet");
+  expect(calls).toHaveLength(3);
+  expect(calls[2].storySoFar).toContain("Chapter 1: Mrs Bennet");
 
   // Tapping the page closes it.
   await page.keyboard.press("Escape");
@@ -413,4 +423,66 @@ test("jump-back lands inside a long chapter's later window, and pages turn acros
   await openBook(page, "Emma");
   await expect(page.frameLocator("iframe").locator("#flow")).toContainText("passage 118.");
   console.log(`LONG ${info.project.name} page=${keptPage}`);
+});
+
+/** Select a few words on the first or last full line of the page. */
+async function selectLine(page: Page, where: "top" | "bottom") {
+  return page.evaluate((where) => {
+    const doc = document.querySelector("iframe")!.contentDocument!;
+    const width = doc.documentElement.clientWidth;
+    const lines: { top: number; bottom: number; node: Text; at: number }[] = [];
+    const walker = doc.createTreeWalker(doc.getElementById("flow")!, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      for (let at = 0; at + 24 < node.data.length; at += 12) {
+        if (!/\s/.test(node.data[at - 1] || " ")) continue;
+        const range = doc.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + 20);
+        const rects = [...range.getClientRects()];
+        if (rects.length !== 1) continue;
+        const rect = rects[0];
+        if (rect.left < 4 || rect.right > width - 4 || rect.height < 4) continue;
+        lines.push({ top: rect.top, bottom: rect.bottom, node, at });
+      }
+    }
+    lines.sort((a, b) => a.top - b.top);
+    const pick = where === "top" ? lines[0] : lines[lines.length - 1];
+    const range = doc.createRange();
+    range.setStart(pick.node, pick.at);
+    range.setEnd(pick.node, pick.at + 20);
+    const selection = doc.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return range.toString();
+  }, where);
+}
+
+test("the answer popover sits beside the selection: below on phones, never over the text or the reader bar", async ({ page }, info) => {
+  await mockAi(page);
+  await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
+  await openBook(page, "Pride and Prejudice");
+  await goToChapter(page, "Chapter 2");
+  await page.keyboard.press("ArrowRight");
+  const phone = info.project.name === "webkit-iphone";
+  for (const where of ["top", "bottom"] as const) {
+    const text = await selectLine(page, where);
+    const pop = page.getByTestId("chips");
+    await expect(pop).toBeVisible();
+    await pop.getByRole("button", { name: /Explain simply|Meaning/ }).first().click();
+    await expect(page.getByTestId("answer")).toContainText("Austen opens");
+    await page.waitForTimeout(250);
+    const sel = await selectionRect(page);
+    const box = (await pop.boundingBox())!;
+    const bar = (await page.locator(".reader-bar").boundingBox())!;
+    const below = box.y >= sel.bottom - 1;
+    const above = box.y + box.height <= sel.top + 1;
+    expect(below || above, `popover overlaps "${text}"`).toBe(true);
+    expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+    expect(box.y + box.height).toBeLessThanOrEqual((page.viewportSize()?.height || 9999) + 1);
+    if (phone && where === "top") expect(below).toBe(true);
+    if (phone) await page.screenshot({ path: `${shots}/vault_phone_popover_${where}.png` });
+    await page.keyboard.press("Escape");
+    await expect(pop).toHaveCount(0);
+  }
 });

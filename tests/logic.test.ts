@@ -74,6 +74,8 @@ describe("dictionary and spines", () => {
   it("stems inflections", () => {
     expect(candidates("acknowledged")).toContain("acknowledge");
     expect(candidates("neighbourhood")).toContain("neighborhood");
+    expect(candidates("horses")).toContain("horse");
+    expect(candidates("walking")).toContain("walk");
   });
 
   it("places every book in a casually messy pile that stays inside its column", () => {

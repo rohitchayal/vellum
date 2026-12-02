@@ -36,6 +36,9 @@ export function synonymsFor(word: string): string[] {
 export function candidates(word: string): string[] {
   const list = [word, stem(word)];
   if (word.endsWith("ed") && word.length > 4) list.push(word.slice(0, -1));
+  // horses → horse, changes → change, making → make/mak, walking → walk
+  if (word.endsWith("s") && word.length > 3) list.push(word.slice(0, -1));
+  if (word.endsWith("ing") && word.length > 5) list.push(word.slice(0, -3), `${word.slice(0, -3)}e`);
   if (word.includes("our")) list.push(word.replaceAll("our", "or"));
   return [...new Set(list.filter(Boolean))];
 }
