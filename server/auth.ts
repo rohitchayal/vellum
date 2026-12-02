@@ -11,6 +11,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 const PASSWORD = (process.env.VELLUM_PASSWORD || "").trim();
 const COOKIE = "vellum_session";
 const MAX_AGE = 60 * 60 * 24 * 90;
+/** Renew the cookie when fewer than this many seconds are left (it is checked on every request, including sync). */
+const RENEW_BELOW = 60 * 60 * 24 * 60;
 /** Files the browser fetches without cookies (install manifest, icons) or before any login. */
 const OPEN = new Set(["/login", "/manifest.webmanifest", "/icon.svg", "/favicon.svg"]);
 
@@ -84,7 +86,12 @@ export const gate: MiddlewareHandler = async (c, next) => {
     deleteCookie(c, COOKIE, { path: "/" });
     return c.redirect("/login", 303);
   }
-  if (valid(getCookie(c, COOKIE))) return next();
+  const token = getCookie(c, COOKIE);
+  if (valid(token)) {
+    // Sliding session: a device that is used keeps its login; one left alone for 90 days has to sign in again (the data is unaffected).
+    if (Number(token!.split(".")[0]) - Date.now() < RENEW_BELOW * 1000) issue(c);
+    return next();
+  }
   if (path === "/login") return c.html(page(), 200);
   if (OPEN.has(path)) return next();
   const wantsPage = c.req.method === "GET" && (c.req.header("accept") || "").includes("text/html");

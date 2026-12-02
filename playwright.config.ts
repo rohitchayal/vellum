@@ -11,7 +11,7 @@ const IPAD = {
 
 export default defineConfig({
   testDir: "e2e",
-  testIgnore: /deployed\.spec\.ts/, // runs against the hosted app with playwright.deployed.config.ts
+  testIgnore: /deployed(-sync)?\.spec\.ts/, // runs against the hosted app with playwright.deployed.config.ts
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

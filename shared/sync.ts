@@ -4,7 +4,7 @@
  * Every synced thing (a book's metadata and reading position, a Vault entry, the reading settings) is a
  * record: { kind, id, f } where f maps a field name to [value, t]. t is the time of the write in ms
  * (the writing device's clock, corrected by the server's). Merging two copies keeps, per field, the value
- * with the larger t; a tie goes to the larger JSON text so every replica picks the same winner.
+ * with the larger t; on an exact tie the stored value stays.
  * `null` is "this field is gone". A deleted entry is the field `deleted: true` (a tombstone), never a removed row.
  */
 
@@ -20,10 +20,10 @@ export function isKind(value: unknown): value is Kind {
   return typeof value === "string" && (KINDS as string[]).includes(value);
 }
 
+/** A newer write wins. On an exact tie the value already stored stays (the server is the one place writes are ordered, so replicas converge on what it holds). */
 function wins(incoming: FieldWrite, current: FieldWrite | undefined): boolean {
   if (!current) return true;
-  if (incoming[1] !== current[1]) return incoming[1] > current[1];
-  return JSON.stringify(incoming[0] ?? null) > JSON.stringify(current[0] ?? null);
+  return incoming[1] > current[1];
 }
 
 /** Merge incoming field writes into what is stored. Returns the merged fields and whether anything changed. */

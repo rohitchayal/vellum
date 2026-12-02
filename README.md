@@ -41,6 +41,50 @@ The key stays on the server. Set `VELLUM_GEMINI_API_KEY` (or `GEMINI_API_KEY` as
 - **Apple Pencil.** On or just beside a kept passage, the Pencil (`pointerType: "pen"`) opens a writing surface; fingers never draw (palm rejection) and still scroll, select and turn pages. Strokes are stored as compact vectors (≈0.5 KB per word) anchored to the passage, drawn back in the margin and in the Vault, and read once with Gemini flash-lite (`POST /api/ocr`, a cropped PNG) so the words are searchable; the recognised text can be corrected in the Vault.
 - **Vault search** (MiniSearch, MIT): prefix and typo-tolerant full text over passage, comment, answer, follow-ups, handwriting text, tags, title, author and chapter; `#tag` filters, source and type filters, highlighted matches, recent-first order, keyboard (`/` or ⌘K, ↑↓, Enter, Esc).
 
+## Your data: server copy, sync, backups, export
+
+On the hosted deploy the Vault is **not** only in the browser. The server keeps the source of truth; each browser keeps a fast offline copy.
+
+- **Server store** (`server/store.ts`): SQLite in WAL mode with `synchronous=FULL`, in `/var/lib/vellum` (owned by the `vellum` user, outside the release folders, so a redeploy never touches it). Records: books (metadata and reading position), Vault entries (quote, location and jump link, answer and follow-ups, comment and tags, handwriting strokes and OCR text) and reading settings. Book files (EPUB, cover, saved article) live in `/var/lib/vellum/books/ab/<sha256>`, stored once per content hash. It is on when `VELLUM_DATA_DIR` is set (the systemd unit sets it); dev and the plain test servers stay local-only. Same login as the rest of the app. Schema changes are forward-only migrations run inside a transaction at start-up.
+- **Sync.** Every local write goes into an IndexedDB *outbox* in the same transaction as the write, then is sent when online (retry with backoff 2 s → 5 min; also on reconnect, focus and every 25 s while open). The server merges **per field, last write wins** (write times use the server's clock, corrected per device); a delete is a `deleted` flag (a tombstone), so a deletion reaches the other devices and a stale device can't bring an entry back. New devices and cleared browsers pull everything. Books uploaded on one device show in the library of another (*In your cloud*), and the file downloads when opened. If the server's data is ever restored from a backup, the server's *epoch* changes and each device pushes everything it holds again.
+- **Status.** A small dot beside the library and Vault counts and in the reader bar: green *Synced*, amber *Saving…*, grey *Offline · saved on this device*, red *Sign in again to sync* / *Sync paused*. Tap to sync now. *Aa → Your data* (and Vault → Backup) shows the server copy, and whether the browser has granted persistent storage (`navigator.storage.persist()`, requested at start-up and on the first tap).
+- **Login.** The session cookie lasts 90 days and renews itself while the app is used. If a device sits unused for 90 days it asks for the password again; that affects nothing stored, on the server or in the browser.
+- **Export / import.** *Aa → Your data → Export Vault* downloads `vellum-vault-<date>.zip`: `pages/<Book>.md` (Logseq/Obsidian blocks: the quote, location, a link back to the exact place, your comment, `#tags`, the saved answer and follow-ups, handwriting text and the PNG), `assets/*.png` and `vellum-vault.json` (everything). *Import* takes that JSON or zip: entries that are missing or were deleted come back (and sync to the other devices), existing ones are replaced only if the file's copy is newer. `GET /api/export` (logged in) is the server's own full dump.
+
+### Backups
+
+`vellum-backup.timer` runs `dist-server/admin.js backup` every night at 03:30 (server time, plus up to 10 minutes) as the `vellum` user. It takes a consistent snapshot of the database (`VACUUM INTO`, safe while the app is writing), checks it (`integrity_check`), and writes `/var/lib/vellum/backups/vellum-YYYYMMDD-HHMMSS.tar.gz` (database, manifest with counts and checksum, all book files). It keeps the newest backup of each of the last **14 days** and of the **8 weeks** before. Every deploy takes a backup first.
+
+```bash
+# on the server (ssh root@…): 
+systemctl list-timers vellum-backup.timer          # when it runs next
+systemctl start vellum-backup.service              # back up now
+journalctl -u vellum-backup -n 20
+runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node dist-server/admin.js verify /var/lib/vellum/backups/<file>.tar.gz
+
+# on this box, whenever you want an off-server copy (not scheduled; run it by hand or from a routine):
+scripts/pull-backups.sh            # copies new tarballs to /workspace/ereaders/backups, verifies the newest, keeps 30
+scripts/pull-backups.sh --now      # take a fresh backup on the server first
+scripts/pull-backups.sh --live     # plus a live JSON export of the store
+```
+
+**Restore** (tested in `tests/store.test.ts`, and on the real server into a scratch directory):
+
+```bash
+ADMIN="runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning /opt/vellum/current/dist-server/admin.js"
+cp /var/lib/vellum/backups/vellum-YYYYMMDD-HHMMSS.tar.gz /tmp/restore.tar.gz && chmod 644 /tmp/restore.tar.gz
+$ADMIN verify /tmp/restore.tar.gz                  # unpacks to a scratch dir, checks database + every book file
+systemctl stop vellum
+mv /var/lib/vellum /var/lib/vellum.broken-$(date +%s)          # keep what was there
+install -d -o vellum -g vellum -m 0750 /var/lib/vellum
+$ADMIN restore /tmp/restore.tar.gz /var/lib/vellum             # needs an empty directory
+mv /var/lib/vellum.broken-*/backups /var/lib/vellum/ 2>/dev/null || true   # keep the backup history
+$ADMIN new-epoch                                   # every device re-pushes whatever it still holds
+systemctl start vellum
+```
+
+After `new-epoch`, a device that holds newer data than the backup sends it back on its next sync (per field, newest wins), so a restore never discards what a phone still has. To restore on another machine, `node dist-server/admin.js restore <tarball> <empty-dir>` and start the server with `VELLUM_DATA_DIR=<empty-dir>`.
+
 ## Reading settings (Aa)
 
 The **Aa** button opens *Text and display*: a card at the top right on iPad and desktop, a bottom sheet on phones (drag the handle or header down, tap outside, or press Esc to close). Every change applies at once and is saved: reading settings in IndexedDB, brightness and warmth per device in `localStorage`.

@@ -166,7 +166,7 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
     let changed = !local;
     for (const [name, [value, t]] of Object.entries(record.f)) {
       const mine = pending?.f[name];
-      if (mine && mine[1] >= t) continue;
+      if (mine && mine[1] > t) continue;
       if (value === null || value === undefined) {
         if (name in row) { delete row[name]; changed = true; }
       } else if (JSON.stringify(row[name]) !== JSON.stringify(value)) {

@@ -9,6 +9,12 @@ mkdirSync(SHOTS, { recursive: true });
 mkdirSync("e2e/fixtures", { recursive: true });
 writeFileSync("e2e/fixtures/pride.epub", makeEpub({ title: "Pride and Prejudice", author: "Jane Austen", chapters: 4 }));
 
+// These smoke tests change settings and add books; keep them on the device. The sync check (deployed-sync.spec.ts) is the only one that talks to the store.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/sync", (route) => route.abort());
+  await page.route("**/api/files/**", (route) => route.abort());
+});
+
 test("the gate: no session means no app and no API", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();

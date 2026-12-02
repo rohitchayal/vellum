@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy Vellum to the Contabo VPS in one command. No secrets live in this file.
 #
-#   scripts/deploy-contabo.sh            build, upload, switch, restart, health-check
+#   scripts/deploy-contabo.sh            build, upload, back up the data, install units, switch, restart, health-check
 #   scripts/deploy-contabo.sh --setup    first time only: user, Node, systemd unit, Caddy site, env file; then deploy
 #   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart
 #
@@ -40,6 +40,78 @@ push_env() {
   echo "env file written (key and password not shown)"
 }
 
+# The service, the nightly backup and its timer. Idempotent: run on every deploy so unit changes ship with the code.
+install_units() {
+  "${SSH[@]}" bash -s <<'REMOTE'
+set -euo pipefail
+NODE="/opt/vellum/node/bin/node --disable-warning=ExperimentalWarning"
+cat > /etc/systemd/system/vellum.service <<UNIT
+[Unit]
+Description=Vellum reader and AI companion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vellum
+Group=vellum
+WorkingDirectory=/opt/vellum/current
+EnvironmentFile=/etc/vellum/vellum.env
+# The durable store (SQLite + book files) lives in /var/lib/vellum, owned by vellum, outside any release.
+Environment=VELLUM_DATA_DIR=/var/lib/vellum
+StateDirectory=vellum
+StateDirectoryMode=0750
+ExecStart=$NODE dist-server/index.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+MemoryMax=1G
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/vellum-backup.service <<UNIT
+[Unit]
+Description=Vellum backup (SQLite snapshot + books into /var/lib/vellum/backups)
+
+[Service]
+Type=oneshot
+User=vellum
+Group=vellum
+WorkingDirectory=/opt/vellum/current
+Environment=VELLUM_DATA_DIR=/var/lib/vellum
+StateDirectory=vellum
+StateDirectoryMode=0750
+ExecStart=$NODE dist-server/admin.js backup
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UNIT
+cat > /etc/systemd/system/vellum-backup.timer <<UNIT
+[Unit]
+Description=Nightly Vellum backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable vellum >/dev/null 2>&1
+systemctl enable --now vellum-backup.timer >/dev/null 2>&1
+echo "units installed; backup timer: $(systemctl is-enabled vellum-backup.timer), next: $(systemctl list-timers vellum-backup.timer --no-legend | awk '{print $1, $2}')"
+REMOTE
+}
+
 setup() {
   "${SSH[@]}" bash -s -- "$NODE_VERSION" "$DOMAIN" "$PORT_REMOTE" <<'REMOTE'
 set -euo pipefail
@@ -55,32 +127,6 @@ if [ ! -x /opt/vellum/node/bin/node ] || [ "$(/opt/vellum/node/bin/node -v)" != 
   tar -xJf "node-$NODE_VERSION-linux-x64.tar.xz" --strip-components=1 -C /opt/vellum/node
   cd /; rm -rf "$tmp"
 fi
-cat > /etc/systemd/system/vellum.service <<UNIT
-[Unit]
-Description=Vellum reader and AI companion
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=vellum
-Group=vellum
-WorkingDirectory=/opt/vellum/current
-EnvironmentFile=/etc/vellum/vellum.env
-ExecStart=/opt/vellum/node/bin/node dist-server/index.js
-Restart=on-failure
-RestartSec=3
-MemoryMax=1G
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-PrivateDevices=true
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-systemctl daemon-reload
-systemctl enable vellum >/dev/null 2>&1
 # Caddy: add a separate site only; every existing site stays as it is.
 if ! grep -q "BEGIN vellum" /etc/caddy/Caddyfile; then
   cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.pre-vellum.$(date +%Y%m%d%H%M%S)"
@@ -107,7 +153,11 @@ REMOTE
 deploy() {
   if [ "${SKIP_BUILD:-0}" != 1 ]; then pnpm build >/dev/null; fi
   rel="$(date +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
-  tar -czf - dist dist-server | "${SSH[@]}" "set -e; mkdir -p /opt/vellum/releases/$rel && tar -xzf - -C /opt/vellum/releases/$rel && chown -R vellum:vellum /opt/vellum/releases/$rel && ln -sfn /opt/vellum/releases/$rel /opt/vellum/current.new && mv -T /opt/vellum/current.new /opt/vellum/current && systemctl restart vellum && ls -1dt /opt/vellum/releases/* | tail -n +4 | xargs -r rm -rf"
+  tar -czf - dist dist-server | "${SSH[@]}" "set -e; mkdir -p /opt/vellum/releases/$rel && tar -xzf - -C /opt/vellum/releases/$rel && chown -R vellum:vellum /opt/vellum/releases/$rel"
+  # Before anything changes: if there is data, take a backup with the new release's tool (and refuse to go on if that fails).
+  "${SSH[@]}" "set -e; if [ -f /var/lib/vellum/vellum.db ]; then runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning /opt/vellum/releases/$rel/dist-server/admin.js backup; else echo 'no data yet, nothing to back up'; fi"
+  install_units
+  "${SSH[@]}" "set -e; ln -sfn /opt/vellum/releases/$rel /opt/vellum/current.new && mv -T /opt/vellum/current.new /opt/vellum/current && systemctl restart vellum && ls -1dt /opt/vellum/releases/* | tail -n +4 | xargs -r rm -rf"
   for i in 1 2 3 4 5 6 7 8; do
     code=$("${SSH[@]}" "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT_REMOTE/login" || true)
     [ "$code" = 200 ] && { echo "deployed $rel; https://$DOMAIN/ is up"; return 0; }

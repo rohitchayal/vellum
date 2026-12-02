@@ -43,7 +43,9 @@ async function synced(page: Page, timeout = 20_000) {
 async function local(page: Page) {
   return page.evaluate(
     () =>
-      new Promise<{ books: { id: string; title: string; locator?: { spineIndex: number; charOffset: number } }[]; highlights: Record<string, unknown>[]; outbox: number }>((resolve, reject) => {
+      new Promise<{ books: { id: string; title: string; locator?: { spineIndex: number; charOffset: number } }[]; highlights: Record<string, unknown>[]; outbox: number }>(async (resolve, reject) => {
+        // Never create the database ourselves (opening a missing one at version 1 would break the app's upgrade).
+        if (!(await indexedDB.databases()).some((db) => db.name === "vellum")) return resolve({ books: [], highlights: [], outbox: 0 });
         const open = indexedDB.open("vellum");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
@@ -352,7 +354,9 @@ test("initial sync of 2,000 entries (15% handwritten) on a new device", async ({
   const { context, page } = await device(browser, info.project.name === "ipad-mini" ? "ipad" : "desktop");
   const started = Date.now();
   await page.goto("/");
-  await expect.poll(async () => (await local(page)).highlights.length, { timeout: 90_000, intervals: [100] }).toBe(2000);
+  let seen = 0;
+  const trail: string[] = [];
+  await expect.poll(async () => { seen = (await local(page)).highlights.length; trail.push(`${Date.now() - started}:${seen}`); return seen; }, { timeout: 90_000, intervals: [100] }).toBe(2000).catch((error) => { console.log(`SYNCTRAIL ${trail.slice(-12).join(" ")}`); throw error; });
   const ms = Date.now() - started;
   await synced(page, 60_000);
   const total = Date.now() - started;

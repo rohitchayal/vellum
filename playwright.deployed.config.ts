@@ -14,7 +14,7 @@ const IPAD = {
 
 export default defineConfig({
   testDir: "e2e",
-  testMatch: /deployed\.spec\.ts/,
+  testMatch: /deployed(-sync)?\.spec\.ts/,
   globalSetup: "./e2e/deployed-setup.ts",
   timeout: 90_000,
   expect: { timeout: 15_000 },

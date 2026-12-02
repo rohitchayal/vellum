@@ -21,10 +21,9 @@ describe("field merge", () => {
     const x = mergeFields(mergeFields({}, { note: ["one", 10] }).merged, { note: ["two", 20] }).merged;
     const y = mergeFields(mergeFields({}, { note: ["two", 20] }).merged, { note: ["one", 10] }).merged;
     expect(x).toEqual(y);
-    // equal times resolve the same way everywhere
+    // an exact tie keeps what is stored (the server orders writes; devices then take its value)
     const p = mergeFields(mergeFields({}, { note: ["a", 5] }).merged, { note: ["b", 5] }).merged;
-    const q = mergeFields(mergeFields({}, { note: ["b", 5] }).merged, { note: ["a", 5] }).merged;
-    expect(p).toEqual(q);
+    expect(p.note[0]).toBe("a");
   });
   it("a tombstone is a field and loses to a later write only on other fields", () => {
     const m = mergeFields(mergeFields({}, { text: ["quote", 1] }).merged, { deleted: [true, 9], note: ["late edit", 12] }).merged;

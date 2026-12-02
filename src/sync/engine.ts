@@ -66,7 +66,15 @@ async function post(body: unknown): Promise<{ serverTime: number; records?: Sync
 async function pushFiles(items: Extract<OutboxItem, { type: "file" }>[]) {
   for (const item of items) {
     const bytes = await loadLocalBytes(item.bookId, item.name);
-    if (bytes) await uploadFile(item.bookId, item.name, bytes);
+    if (bytes) {
+      try {
+        await uploadFile(item.bookId, item.name, bytes);
+      } catch (error) {
+        // A file the server will never accept (too large, bad name) must not hold back everything else.
+        if (!(error instanceof HttpError) || ![400, 413, 422].includes(error.status)) throw error;
+        await setMeta("skipped", [...((await getMeta<string[]>("skipped")) || []), `${item.bookId}/${item.name}: ${error.message}`].slice(-20));
+      }
+    }
     await clearSent([item]);
     await refresh();
   }
@@ -75,11 +83,25 @@ async function pushFiles(items: Extract<OutboxItem, { type: "file" }>[]) {
 async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
   let batch: Extract<OutboxItem, { type: "record" }>[] = [];
   let size = 0;
+  const send = async (rows: typeof batch) => {
+    const changes: Change[] = rows.map((item) => ({ kind: item.kind, id: item.id, f: item.f }));
+    try {
+      await post({ changes, pull: false });
+    } catch (error) {
+      // Too big in one go: halve it. A single record that is still refused stays queued and shows as a sync problem.
+      if (error instanceof HttpError && error.status === 413 && rows.length > 1) {
+        const half = Math.ceil(rows.length / 2);
+        await send(rows.slice(0, half));
+        await send(rows.slice(half));
+        return;
+      }
+      throw error;
+    }
+    await clearSent(rows);
+  };
   const flush = async () => {
     if (!batch.length) return;
-    const changes: Change[] = batch.map((item) => ({ kind: item.kind, id: item.id, f: item.f }));
-    await post({ changes, pull: false });
-    await clearSent(batch);
+    await send(batch);
     batch = [];
     size = 0;
     await refresh();
