@@ -109,3 +109,21 @@ describe("articles", () => {
     expect(isPrivate("93.184.216.34")).toBe(false);
   });
 });
+
+describe("gemini config", () => {
+  it("prefers VELLUM_GEMINI_API_KEY, then GEMINI_API_KEY", async () => {
+    const saved = { v: process.env.VELLUM_GEMINI_API_KEY, g: process.env.GEMINI_API_KEY };
+    const { apiKey, keySource, DEFAULT_MODEL } = await import("../server/gemini");
+    process.env.VELLUM_GEMINI_API_KEY = "v-key";
+    process.env.GEMINI_API_KEY = "g-key";
+    expect(apiKey()).toBe("v-key");
+    expect(keySource()).toBe("VELLUM_GEMINI_API_KEY");
+    delete process.env.VELLUM_GEMINI_API_KEY;
+    expect(apiKey()).toBe("g-key");
+    delete process.env.GEMINI_API_KEY;
+    expect(keySource()).toBe("none");
+    expect(DEFAULT_MODEL).toBe("gemini-3.8-flash");
+    if (saved.v !== undefined) process.env.VELLUM_GEMINI_API_KEY = saved.v;
+    if (saved.g !== undefined) process.env.GEMINI_API_KEY = saved.g;
+  });
+});

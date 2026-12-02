@@ -205,7 +205,7 @@ test("piles are painted spines and the loupe magnifies the book under the finger
 test("companion answers from Gemini when a key is configured", async ({ page, request }) => {
   const health = await request.get("/api/health");
   const body = await health.json();
-  test.skip(!body.companion, "GEMINI_API_KEY and GEMINI_KEY_LIVE_NEW are not set");
+  test.skip(!body.companion, "VELLUM_GEMINI_API_KEY and GEMINI_API_KEY are not set");
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
   await page.getByRole("button", { name: "Pride and Prejudice" }).click();
   await expect(page.getByTestId("page-label")).toHaveText(/Page 1/, { timeout: 15_000 });

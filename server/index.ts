@@ -1,8 +1,9 @@
+import "./env";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { ArticleError, fetchArticle } from "./article";
-import { companionResponse, summaryResponse } from "./gemini";
+import { companionResponse, keySource, MODEL, summaryResponse } from "./gemini";
 
 const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || (prod ? 4731 : 4732);
@@ -12,8 +13,8 @@ const hits = new Map<string, number[]>();
 app.get("/api/health", (c) =>
   c.json({
     ok: true,
-    model: "gemini-3.5-flash-lite",
-    companion: Boolean(process.env.GEMINI_API_KEY || process.env.GEMINI_KEY_LIVE_NEW),
+    model: MODEL,
+    companion: keySource() !== "none",
   }),
 );
 
@@ -55,7 +56,7 @@ if (prod) {
 }
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
-  console.log(`Vellum listening on ${port}`);
+  console.log(`Vellum listening on ${port} · AI model ${MODEL} · key from ${keySource()}`);
 });
 
 function allow(ip: string): boolean {

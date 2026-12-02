@@ -26,12 +26,12 @@ pnpm start
 
 ```bash
 docker build -t vellum .
-docker run -p 4731:4731 -e GEMINI_API_KEY=... vellum
+docker run -p 4731:4731 -e VELLUM_GEMINI_API_KEY=... vellum
 ```
 
 ## Companion
 
-The key stays on the server. Set `GEMINI_API_KEY`, or `GEMINI_KEY_LIVE_NEW` if the first is absent. The model is `gemini-3.5-flash-lite`. Single-word meanings, example sentences, and a short synonym list come from an offline dictionary and do not call the model. A missing key is reported in the panel; the book still opens.
+The key stays on the server. Set `VELLUM_GEMINI_API_KEY` (or `GEMINI_API_KEY` as a fallback), in the environment or a gitignored `.env` (see `.env.example`). The model defaults to `gemini-3.8-flash` and can be changed with `VELLUM_GEMINI_MODEL`; `VELLUM_GEMINI_THINKING` sets the thinking level (`MINIMAL` by default, `off` to omit it). `node scripts/check-gemini.mjs` checks the key and model without printing the key. Single-word meanings, example sentences, and a short synonym list come from an offline dictionary and do not call the model. A missing key is reported in the panel; the book still opens.
 
 ## Tests
 

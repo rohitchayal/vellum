@@ -12,15 +12,30 @@ import {
   type SummaryRequest,
 } from "../shared/prompts";
 
-const MODEL = "gemini-3.5-flash-lite";
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}`;
+/** Current regular Flash model (Gemini API model list, December 2026). Override with VELLUM_GEMINI_MODEL. */
+export const DEFAULT_MODEL = "gemini-3.8-flash";
+export const MODEL = (process.env.VELLUM_GEMINI_MODEL || DEFAULT_MODEL).trim();
+const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}`;
+/** MINIMAL by default; VELLUM_GEMINI_THINKING=off omits thinkingConfig for models that reject it. */
+const THINKING = (process.env.VELLUM_GEMINI_THINKING || "MINIMAL").trim();
+
+function generationConfig(temperature: number, maxOutputTokens: number) {
+  return THINKING.toLowerCase() === "off"
+    ? { temperature, maxOutputTokens }
+    : { temperature, maxOutputTokens, thinkingConfig: { thinkingLevel: THINKING.toUpperCase() } };
+}
 const cache = new Map<string, string>();
 const summaries = new Map<string, string>();
 const encoder = new TextEncoder();
 const logTokens = process.env.NODE_ENV !== "production" || process.env.VELLUM_LOG_TOKENS === "1";
 
-function apiKey(): string | undefined {
-  return process.env.GEMINI_API_KEY || process.env.GEMINI_KEY_LIVE_NEW;
+/** Vellum's own key first; GEMINI_API_KEY is the conventional fallback for deploys. */
+export function apiKey(): string | undefined {
+  return process.env.VELLUM_GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || undefined;
+}
+
+export function keySource(): string {
+  return process.env.VELLUM_GEMINI_API_KEY?.trim() ? "VELLUM_GEMINI_API_KEY" : process.env.GEMINI_API_KEY?.trim() ? "GEMINI_API_KEY" : "none";
 }
 
 function log(kind: string, estimated: number, actual?: number) {
@@ -55,11 +70,11 @@ export function companionResponse(raw: unknown): Response {
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: system }] },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.4, maxOutputTokens: 400, thinkingConfig: { thinkingLevel: "MINIMAL" } },
+            generationConfig: generationConfig(0.4, 400),
           }),
         });
         if (!response.ok || !response.body) {
-          send({ error: response.status === 429 ? "The companion is busy. Try again in a moment." : response.status === 401 || response.status === 403 ? "The AI key was rejected. Check GEMINI_API_KEY." : "The companion could not answer just now." });
+          send({ error: response.status === 429 ? "The companion is busy. Try again in a moment." : response.status === 401 || response.status === 403 ? "The AI key was rejected. Check VELLUM_GEMINI_API_KEY." : "The companion could not answer just now." });
           return;
         }
         const reader = response.body.getReader();
@@ -118,7 +133,7 @@ export async function summaryResponse(raw: unknown): Promise<Response> {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 200, thinkingConfig: { thinkingLevel: "MINIMAL" } },
+        generationConfig: generationConfig(0.2, 200),
       }),
     });
     if (!response.ok) return json({ message: response.status === 401 || response.status === 403 ? "The AI key was rejected." : "The summary could not be made just now." }, 502);

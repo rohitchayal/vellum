@@ -9,3 +9,6 @@ e2e/fixtures
 e2e/perf.json
 shots
 coverage
+.env
+.env.*
+!.env.example
