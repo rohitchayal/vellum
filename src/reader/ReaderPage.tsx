@@ -343,6 +343,7 @@ export function ReaderPage({
   useLayoutEffect(() => {
     if (!selection) {
       setPopPos(null);
+      setPopSize(0); // a stale size equal to the next one would never re-place the popover
       popSide.current = null;
       return;
     }
@@ -389,7 +390,8 @@ export function ReaderPage({
     const room = Math.max(96, below ? roomBelow : roomAbove);
     const maxHeight = Math.round(Math.min(room, vh * 0.6, 460));
     const shown = Math.min(height, maxHeight);
-    const top = below ? Math.round(selection.bottom + gapBelow) : Math.round(Math.max(barBottom + 8, selection.top - gapAbove - shown));
+    // Always on screen, even when a tall selection leaves no room on either side.
+    const top = Math.min(vh - 8 - shown, below ? Math.round(selection.bottom + gapBelow) : Math.round(Math.max(barBottom + 8, selection.top - gapAbove - shown)));
     setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below && prev.maxHeight === maxHeight ? prev : { left, top: Math.max(8, top), width, below, maxHeight }));
   }, [selection, ask, saved, narrow, coarse, popSize, phone, keyboard, keptMode]);
 

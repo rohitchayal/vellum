@@ -41,21 +41,22 @@ export async function goToChapter(page: Page, name: string) {
 
 /** Turn pages until the phrase is on screen, like a reader would. */
 export async function bringIntoView(page: Page, phrase: string) {
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 400; i++) {
     const visible = await page.evaluate((target) => {
       const frame = document.querySelector("iframe")!.contentDocument!;
       const range = findRange(frame, target);
-      if (!range) return false;
+      if (!range) return 1;
       const rect = [...range.getClientRects()].find((r) => r.width > 1)!;
       const scroller = frame.getElementById("scroller")!;
       if (frame.getElementById("flow")!.dataset.scroll === "1") {
         // Articles scroll: bring the line a little below the top, like a reader scrolling to it.
-        if (rect.top >= 0 && rect.bottom <= scroller.clientHeight - 24) return true;
+        if (rect.top >= 0 && rect.bottom <= scroller.clientHeight - 24) return 0;
         scroller.scrollTop += rect.top - 80;
-        return false;
+        return 1;
       }
       const middle = rect.left + rect.width / 2;
-      return middle >= 0 && middle <= frame.documentElement.clientWidth;
+      // 0 = in view; -1 = on an earlier page; 1 = later (or not in this chunk yet).
+      return middle < 0 ? -1 : middle > frame.documentElement.clientWidth ? 1 : 0;
       function findRange(doc: Document, text: string) {
         const walker = doc.createTreeWalker(doc.getElementById("flow")!, NodeFilter.SHOW_TEXT);
         let node = walker.nextNode() as Text | null;
@@ -72,12 +73,12 @@ export async function bringIntoView(page: Page, phrase: string) {
         return null;
       }
     }, phrase);
-    if (visible) return;
+    if (visible === 0) return;
     if (await page.getByTestId("reader").getAttribute("data-kind") === "article") {
       await page.waitForTimeout(350); // let the scroll settle (position and popover follow it)
       continue;
     }
-    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press(visible < 0 ? "ArrowLeft" : "ArrowRight");
     await page.waitForTimeout(60);
   }
   throw new Error(`could not bring "${phrase}" into view`);

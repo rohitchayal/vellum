@@ -116,8 +116,7 @@ test("a highlight, a book and a reading position made on the iPad reach the iPho
   await iphone.page.goto("/");
   await expect(iphone.page.getByRole("button", { name: "Pride and Prejudice" }).first()).toBeVisible({ timeout: 20_000 });
   await synced(iphone.page);
-  // Not downloaded yet: covers view says so.
-  await iphone.page.getByRole("switch", { name: "Show covers" }).click();
+  // Not downloaded yet: the cover says so.
   await expect(iphone.page.getByTestId("cloud-badge")).toBeVisible();
   await iphone.page.screenshot({ path: `${shots}/sync_iphone_cloud_book.png` });
   await iphone.page.getByRole("button", { name: "Vault" }).click();

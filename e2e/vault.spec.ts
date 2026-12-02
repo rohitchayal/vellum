@@ -47,7 +47,9 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   const popBox = (await pop.boundingBox())!;
   const gap = popBox.y >= rect.bottom ? popBox.y - rect.bottom : rect.top - (popBox.y + popBox.height);
   expect(gap).toBeGreaterThanOrEqual(0);
-  expect(gap).toBeLessThan(40);
+  // Beside the selection; on a phone it docks at the screen edge instead, 60+ px clear of iOS's edit menu.
+  if (await pop.evaluate((e) => e.classList.contains("docked"))) expect(gap).toBeGreaterThanOrEqual(60);
+  else expect(gap).toBeLessThan(40);
   await expect(page.getByTestId("companion")).toHaveCount(0);
   await expect(page.getByTestId("sheet")).toHaveCount(0);
   await page.waitForTimeout(700);

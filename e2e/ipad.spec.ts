@@ -137,6 +137,7 @@ test("iPad Split View and Slide Over widths: no sideways scroll, the popover sta
     await select(page, "entailed, in default of heirs male");
     const pop = page.getByTestId("chips");
     await expect(pop).toBeVisible();
+    await page.waitForTimeout(350); // let the slide-in finish
     const box = (await pop.boundingBox())!;
     const sel = await selectionRect(page);
     expect(box.x, `width ${width}`).toBeGreaterThanOrEqual(0);

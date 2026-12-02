@@ -161,8 +161,8 @@ test("Apple Pencil: write on a kept passage; palm and finger do not draw; handwr
   }, phrase);
   expect(line).not.toBeNull();
 
-  // A finger near the passage does nothing special: no writing surface.
-  await draw(page, [[[line!.left + 20, line!.bottom + 12, 0.5], [line!.left + 60, line!.bottom + 14, 0.5]]], { type: "touch", firstInFrame: true });
+  // A finger near the passage does nothing special: no writing surface (a long sideways drag would turn the page).
+  await draw(page, [[[line!.left + 20, line!.bottom + 12, 0.5], [line!.left + 25, line!.bottom + 15, 0.5]]], { type: "touch", firstInFrame: true });
   await expect(page.getByTestId("ink-session")).toHaveCount(0);
 
   // Pencil just under the kept line starts a note there; the word continues on the writing surface.
