@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { VaultItem } from "../../shared/vault";
+import type { ReadingSettings } from "../reader/prefs";
 
 export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string };
 
@@ -26,7 +27,7 @@ export type Highlight = VaultItem;
 
 export type ChapterSummary = { key: string; bookId: string; spineIndex: number; summary: string; createdAt: number };
 
-export type Settings = { theme: "light" | "sepia" | "dark"; fontSize: number; view: "piles" | "covers" };
+export type Settings = ReadingSettings;
 
 interface Schema extends DBSchema {
   books: { key: string; value: BookRecord };

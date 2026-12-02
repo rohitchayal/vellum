@@ -7,6 +7,9 @@ import "@fontsource-variable/playfair-display/wght.css";
 import "@fontsource/unifrakturmaguntia/latin-400.css";
 import { App } from "./App";
 import "./app.css";
+import { bootChrome } from "./display";
+
+bootChrome();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
 

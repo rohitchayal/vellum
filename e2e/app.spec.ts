@@ -48,11 +48,13 @@ test("library, reader, and companion chips", async ({ page }, info) => {
   await expect(page.getByText("Chapter 2").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Aa" }).click();
-  await page.getByRole("button", { name: "dark" }).click();
+  await page.getByRole("radio", { name: "Dark" }).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "sepia" }).click();
+  await page.getByRole("radio", { name: "Paper" }).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-theme", "sepia");
-  await page.getByTestId("settings").getByRole("button", { name: "light", exact: true }).click();
+  await page.getByTestId("settings").getByRole("radio", { name: "Light", exact: true }).click();
+  await page.getByTestId("settings").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByTestId("settings")).toHaveCount(0);
 
   await expect(page.locator(".chapter")).toHaveText("Chapter 2");
   await expect(page.getByTestId("page-label")).toHaveText(/Page/);

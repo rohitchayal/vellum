@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { applyChromeTheme, Dimmer, useSystemDark } from "./display";
+import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
 import { VaultPage } from "./vault/VaultPage";
@@ -9,6 +11,15 @@ function pathOf() {
 }
 
 export function App() {
+  return (
+    <>
+      <Screens />
+      <Dimmer />
+    </>
+  );
+}
+
+function Screens() {
   const [path, setPath] = useState(pathOf);
   const [books, setBooks] = useState<BookRecord[] | null>(null);
   const [settings, setSettings] = useState<Settings>({ theme: "light", fontSize: 20, view: "piles" });
@@ -32,10 +43,16 @@ export function App() {
     setPath(next);
   };
 
+  // Settings apply at once; the write to IndexedDB is coalesced (a slider sends many changes).
+  const saveTimer = useRef(0);
   const updateSettings = (next: Settings) => {
     setSettings(next);
-    void putSettings(next);
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => void putSettings(next), 250);
   };
+  const systemDark = useSystemDark();
+  const prefs = useMemo(() => readingPrefs(settings, systemDark), [settings, systemDark]);
+  useEffect(() => applyChromeTheme(prefs.theme), [prefs.theme]);
 
   const [pathname, search = ""] = path.split("?");
   const readMatch = pathname.match(/^\/read\/([^/]+)/);
@@ -54,6 +71,7 @@ export function App() {
         jump={jump}
         onVault={() => go("/vault")}
         settings={settings}
+        prefs={prefs}
         onSettings={updateSettings}
         onBack={() => go("/")}
         onBook={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)}
@@ -85,6 +103,6 @@ export async function refreshBook(id: string, setBooks: (value: BookRecord[] | (
 declare global {
   interface Window {
     __vellumDeltas?: number[];
-    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number; indexMs?: number; results?: number; readerOpenMs?: number };
+    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number; indexMs?: number; results?: number; readerOpenMs?: number; reflowMs?: number; reflowPages?: number };
   }
 }

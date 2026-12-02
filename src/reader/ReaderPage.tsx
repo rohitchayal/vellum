@@ -14,6 +14,8 @@ import { useReveal } from "./reveal";
 import { InkSession, InkSvg, recognise, type InkFeed } from "../ink/Ink";
 import type { Ink } from "../../shared/ink";
 import { MAX_TURNS } from "../../shared/prompts";
+import { reflows, type ReadingPrefs } from "./prefs";
+import { SettingsPanel } from "./SettingsPanel";
 import {
   layoutFrame,
   offsetsOf,
@@ -22,6 +24,9 @@ import {
   paintHighlights,
   rangeFromOffsets,
   readerDocument,
+  applyPrefs,
+  fontsSettled,
+  firstOffsetOnPage,
   showPage,
   textOfHtml,
   firstRect,
@@ -58,6 +63,7 @@ function useNarrow() {
 export function ReaderPage({
   book,
   settings,
+  prefs,
   onSettings,
   onBack,
   onBook,
@@ -66,6 +72,8 @@ export function ReaderPage({
 }: {
   book: BookRecord;
   settings: Settings;
+  /** Resolved appearance (theme after Auto, defaults filled). */
+  prefs: ReadingPrefs;
   onSettings: (settings: Settings) => void;
   onBack: () => void;
   onBook: (book: BookRecord) => void;
@@ -98,6 +106,15 @@ export function ReaderPage({
   const [inkTarget, setInkTarget] = useState<InkTarget | null>(null);
   const [inkMarks, setInkMarks] = useState<InkMark[]>([]);
   const [inkNotice, setInkNotice] = useState("");
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  // The frame's listeners are attached once per chapter load; they call through this ref so
+  // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
+  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void }>(null!);
+  // The appearance the frame shows now, and the passage to keep on screen across reflows.
+  const prefsRef = useRef(prefs);
+  const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
+  const reflowing = useRef<Promise<void> | null>(null);
+  const reflowAgain = useRef(false);
   const inkFeed = useRef<InkFeed>(null);
   const narrow = useNarrow();
   const coarse = useCoarse();
@@ -114,6 +131,8 @@ export function ReaderPage({
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
   const spineIndexRef = useRef(spineIndex);
   spineIndexRef.current = spineIndex;
   highlightsRef.current = highlights;
@@ -123,19 +142,90 @@ export function ReaderPage({
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !ready) return;
+    // Rotation, Split View, window resize: re-measure and keep the same passage on screen.
     const observer = new ResizeObserver(() => {
       if (!frame.contentDocument?.getElementById("flow")) return;
-      const measured = layoutFrame(frame);
-      if (Math.abs(measured.column - layout.current.column) < 2) return;
-      layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
-      const next = Math.min(pageRef.current, Math.max(0, measured.pages - 1));
-      showPage(frame, next, measured.column, measured.gap);
-      setPages(measured.pages);
-      setPage(next);
+      void reflowKeepingPlace(true);
     });
     observer.observe(frame);
     return () => observer.disconnect();
   }, [ready]);
+
+  /** Remember the first character on screen, so a reflow can bring the same passage back. */
+  function captureAnchor() {
+    const frame = frameRef.current;
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root || reflowing.current) return;
+    const c = chunk.current;
+    const known = anchorRef.current;
+    if (known && known.spine === c.spineIndex && known.chunk === c.index && known.page === pageRef.current) return;
+    const offset = firstOffsetOnPage(frame, root, pageRef.current, layout.current.column, layout.current.gap);
+    anchorRef.current = offset === null ? null : { spine: c.spineIndex, chunk: c.index, offset, page: pageRef.current };
+  }
+
+  // After each page settles, note what is on it (cheap: a binary search over line boxes).
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(captureAnchor, 120);
+    return () => window.clearTimeout(timer);
+  }, [ready, page, spineIndex]);
+
+  /**
+   * Re-measure the pages and turn to the one holding the remembered passage. Runs one at a
+   * time; changes that arrive meanwhile (a slider being dragged) collapse into one more pass.
+   */
+  async function reflowKeepingPlace(onlyIfResized = false): Promise<void> {
+    if (reflowing.current) {
+      reflowAgain.current = true;
+      return reflowing.current;
+    }
+    const run = async () => {
+      do {
+        reflowAgain.current = false;
+        const frame = frameRef.current;
+        const root = frame?.contentDocument?.getElementById("flow");
+        if (!frame || !root) return;
+        const started = performance.now();
+        await fontsSettled(frame, prefsRef.current);
+        const measured = layoutFrame(frame);
+        if (onlyIfResized && !reflowAgain.current && Math.abs(measured.column - layout.current.column) < 2 && measured.pages === pagesRef.current) return;
+        layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
+        const anchor = anchorRef.current;
+        const c = chunk.current;
+        let target = Math.min(pageRef.current, measured.pages - 1);
+        if (anchor && anchor.spine === c.spineIndex && anchor.chunk === c.index) {
+          const range = rangeFromOffsets(root, anchor.offset, anchor.offset + 1);
+          if (range) target = pageOfRange(frame, range, measured.column, measured.gap, measured.pages);
+        }
+        showPage(frame, target, measured.column, measured.gap);
+        pageRef.current = target;
+        pagesRef.current = measured.pages;
+        if (anchor) anchorRef.current = { ...anchor, page: target };
+        setPages(measured.pages);
+        setPage(target);
+        setLayoutVersion((value) => value + 1);
+        window.__vellumPerf = { ...(window.__vellumPerf || {}), reflowMs: Math.round(performance.now() - started), reflowPages: measured.pages };
+        void remember(c.spineIndex, offsetAt(target, measured.pages), chapterTitle, layout.current.chars);
+        onlyIfResized = false;
+      } while (reflowAgain.current);
+    };
+    reflowing.current = run().finally(() => { reflowing.current = null; });
+    return reflowing.current;
+  }
+
+  // A setting changed: swap the frame's stylesheet in place; if line breaks change, reflow and keep the passage.
+  useEffect(() => {
+    const before = prefsRef.current;
+    if (before === prefs) return;
+    const frame = frameRef.current;
+    const changesLayout = reflows(before, prefs);
+    if (ready && frame && changesLayout) captureAnchor();
+    prefsRef.current = prefs;
+    if (!ready || !frame) return;
+    if (changesLayout && selectionRef.current) closeSelection();
+    applyPrefs(frame, prefs);
+    if (changesLayout) void reflowKeepingPlace();
+  }, [prefs, ready]);
 
   useEffect(() => {
     fetch("/api/health").then((response) => response.json()).then((body: { companion?: boolean }) => setAiReady(Boolean(body.companion))).catch(() => setAiReady(false));
@@ -289,7 +379,7 @@ export function ReaderPage({
     const timer = window.setTimeout(place, 30);
     window.addEventListener("resize", place);
     return () => { window.clearTimeout(timer); window.removeEventListener("resize", place); };
-  }, [ready, page, pages, spineIndex, highlights, inkTarget, settings.fontSize]);
+  }, [ready, page, pages, spineIndex, highlights, inkTarget, layoutVersion]);
 
   // The seeded pen stroke (started on the page) continues in the session.
   useEffect(() => {
@@ -367,7 +457,8 @@ export function ReaderPage({
     const title = book.spine[index]?.title || `Chapter ${index + 1}`;
     setChapterTitle(title);
     setSpineIndex(index);
-    frame.srcdoc = readerDocument(part.html, prefs.theme, prefs.fontSize, !article);
+    anchorRef.current = null;
+    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en");
     setReady(false);
     await new Promise<void>((resolve) => {
       let tries = 0;
@@ -395,7 +486,9 @@ export function ReaderPage({
           void remember(index, offsetAt(nextPage, localPages), title, plain.length);
           resolve();
         };
-        place();
+        // Measure with the final fonts (a swap after measuring would shift every page).
+        applyPrefs(frame, prefsRef.current);
+        void fontsSettled(frame, prefsRef.current, 1500).then(place);
       };
     });
   }
@@ -469,23 +562,52 @@ export function ReaderPage({
         if (doc.getSelection()?.toString().trim()) report();
       }, 320);
     });
-    doc.addEventListener("click", (event) => {
+    // Taps and swipes are handled from touch pointers directly: a tap inside the frame does
+    // not reliably produce a click on every WebKit, and swipes turn pages like a book app.
+    let touchStart: { x: number; y: number; t: number; id: number } | null = null;
+    let tapHandled = 0;
+    doc.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "touch" && event.isPrimary) touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId };
+    });
+    doc.addEventListener("pointerup", (event) => {
+      const start = touchStart;
+      touchStart = null;
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      const held = performance.now() - start.t;
       if (doc.getSelection()?.toString().trim()) return;
-      if (selectionRef.current) {
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && held < 800) {
+        tapHandled = performance.now();
+        if (live.current.hasSelection()) live.current.closeSelection();
+        void live.current.turn(dx < 0 ? 1 : -1);
+        return;
+      }
+      if (Math.hypot(dx, dy) < 10 && held < 400) {
+        tapHandled = performance.now();
+        tapAt(event.clientX, event.clientY);
+      }
+    });
+    doc.addEventListener("pointercancel", () => { touchStart = null; });
+    const tapAt = (x: number, y: number) => {
+      if (doc.getSelection()?.toString().trim()) return;
+      if (live.current.hasSelection()) {
         last = "";
-        closeSelection();
+        live.current.closeSelection();
         return;
       }
-      // Tapping a kept passage opens it: comment, saved answer, handwriting.
-      const hit = highlightAt(doc, root, event.clientX, event.clientY);
+      const hit = highlightAt(doc, root, x, y);
       if (hit) {
-        openKept(hit.item, hit.rects);
+        live.current.openKept(hit.item, hit.rects);
         return;
       }
-      const x = event.clientX;
       const width = doc.documentElement.clientWidth;
-      if (x < width * 0.28) void turn(-1);
-      else if (x > width * 0.72) void turn(1);
+      if (x < width * 0.28) void live.current.turn(-1);
+      else if (x > width * 0.72) void live.current.turn(1);
+    };
+    doc.addEventListener("click", (event) => {
+      if (performance.now() - tapHandled < 600) return;
+      tapAt(event.clientX, event.clientY);
     });
     // Apple Pencil on or beside a kept passage starts a handwritten note there.
     // Fingers are untouched: they still select, tap and turn pages.
@@ -498,7 +620,7 @@ export function ReaderPage({
       doc.getSelection()?.removeAllRanges();
       const box = frame.getBoundingClientRect();
       penId = event.pointerId;
-      startInk(near.item, { left: box.left + near.rect.left, top: box.top + near.rect.top }, { x: box.left + event.clientX, y: box.top + event.clientY, pressure: event.pressure || 0.5, pointerId: event.pointerId });
+      live.current.startInk(near.item, { left: box.left + near.rect.left, top: box.top + near.rect.top }, { x: box.left + event.clientX, y: box.top + event.clientY, pressure: event.pressure || 0.5, pointerId: event.pointerId });
     });
     doc.addEventListener("pointermove", (event) => {
       if (event.pointerId !== penId) return;
@@ -1003,8 +1125,10 @@ export function ReaderPage({
     </>
   );
 
+  live.current = { turn, closeSelection, openKept, startInk, hasSelection: () => !!selectionRef.current };
+
   return (
-    <div className="reader" data-theme={settings.theme} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
+    <div className="reader" data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
       <header className="reader-bar">
         <button onClick={onBack}>‹ Library</button>
         <div className="chapter">{chapterTitle}</div>
@@ -1049,19 +1173,7 @@ export function ReaderPage({
           ))}
         </nav>
       ) : null}
-      {settingsOpen ? (
-        <div className="settings" data-testid="settings">
-          <div className="kicker">Appearance</div>
-          <p>Size {settings.fontSize}</p>
-          <input type="range" min={16} max={26} value={settings.fontSize} aria-label="Type size" onChange={(event) => { const next = { ...settings, fontSize: Number(event.target.value) }; onSettings(next); void showChapter(spineIndex, offsetAt(page, pages), performance.now(), next); }} />
-          <p>Paper</p>
-          <div className="swatches">
-            {(["light", "sepia", "dark"] as const).map((theme) => (
-              <button key={theme} className={settings.theme === theme ? "swatch on" : "swatch"} aria-label={theme} style={{ background: theme === "light" ? "#f7f5f0" : theme === "sepia" ? "#e4c48a" : "#1a1917" }} onClick={() => { const next = { ...settings, theme }; onSettings(next); void showChapter(spineIndex, offsetAt(page, pages), performance.now(), next); }} />
-            ))}
-          </div>
-        </div>
-      ) : null}
+      {settingsOpen ? <SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /> : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
           <header className="bar">

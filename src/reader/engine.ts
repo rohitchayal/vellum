@@ -1,33 +1,51 @@
 import { pageCount, pageForOffset } from "../../shared/pages";
+import { FONTS, MARGINS, fontFaces, frameCss, type ReadingPrefs } from "./prefs";
 
 export const COLUMN_GAP = 28;
 
-export type ThemeName = "light" | "sepia" | "dark";
+export type { ThemeName } from "./prefs";
 
-const THEMES: Record<ThemeName, { bg: string; fg: string; muted: string }> = {
-  light: { bg: "#f7f5f0", fg: "#221f1b", muted: "#746c63" },
-  sepia: { bg: "#f3e4cc", fg: "#3e2d20", muted: "#8a7056" },
-  dark: { bg: "#141311", fg: "#e8e2d6", muted: "#9c9488" },
-};
-
-export function readerDocument(body: string, theme: ThemeName, fontPx: number, dropCap = true): string {
-  const colors = THEMES[theme];
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    @font-face{font-family:Newsreader;src:url(/fonts/newsreader.woff2) format("woff2");font-weight:200 800;font-display:swap;}
-    html,body{margin:0;height:100%;background:${colors.bg};color:${colors.fg};}
+/**
+ * The reading frame's document. Appearance lives in `<style id="vellum-prefs">` so a
+ * setting change swaps that one stylesheet in place (no reload, the DOM and its
+ * highlight ranges stay), then the pages are re-measured.
+ */
+export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true, lang = "en"): string {
+  return `<!doctype html><html lang="${lang.replace(/[^A-Za-z-]/g, "") || "en"}"><head><meta charset="utf-8"><style>
+    ${fontFaces()}
+    html,body{margin:0;height:100%;}
     #scroller{height:100%;overflow:hidden;}
-    #flow{height:100%;box-sizing:border-box;padding:8px 4px 12px;font-family:Newsreader,Georgia,serif;font-size:${fontPx}px;line-height:1.55;font-weight:450;}
+    #flow{height:100%;box-sizing:border-box;padding-top:8px;padding-bottom:12px;overflow-wrap:break-word;}
     p{margin:0 0 .9em;}
-    h1,h2,h3{font-weight:560;line-height:1.2;margin:.2em 0 .6em;}
+    h1,h2,h3{font-weight:560;line-height:1.2;margin:.2em 0 .6em;text-align:start;hyphens:manual;-webkit-hyphens:manual;}
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;}
     ${dropCap ? "#flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
-    ::highlight(vellum){background:rgba(214,168,52,.34);color:inherit;}
-    ::highlight(vellum-flash){background:rgba(196,128,40,.62);color:inherit;}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
-  </style></head><body><div id="scroller"><div id="flow">${body}</div></div></body></html>`;
+  </style><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}">${body}</div></div></body></html>`;
+}
+
+/** Swap the frame's appearance in place. Returns true when line breaks may have changed. */
+export function applyPrefs(frame: HTMLIFrameElement, prefs: ReadingPrefs): void {
+  const doc = frame.contentDocument;
+  const style = doc?.getElementById("vellum-prefs");
+  const flow = doc?.getElementById("flow");
+  if (!style || !flow) return;
+  style.textContent = frameCss(prefs);
+  flow.dataset.measure = String(MARGINS[prefs.margins].measure);
+}
+
+/** Wait until the frame's fonts for the current text are loaded (bounded), so measuring is final. */
+export async function fontsSettled(frame: HTMLIFrameElement, prefs: ReadingPrefs, timeout = 2500): Promise<void> {
+  const doc = frame.contentDocument;
+  const fonts = (doc as Document & { fonts?: FontFaceSet } | null)?.fonts;
+  if (!fonts) return;
+  const font = FONTS[prefs.font];
+  const size = `${prefs.fontSize}px "${font.family}"`;
+  const wanted = Promise.all([fonts.load(size), fonts.load(`italic ${size}`).catch(() => [])]).then(() => fonts.ready);
+  await Promise.race([wanted.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, timeout))]);
 }
 
 /** Narrowest comfortable column for a two-page spread, and the widest single column (reading measure). */
@@ -55,11 +73,15 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   flow.style.paddingRight = "";
   const style = doc.defaultView?.getComputedStyle(flow);
   const baseSides = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
-  const spread = landscape && width - baseSides >= 2 * SPREAD_MIN_COLUMN + SPREAD_GAP;
+  // A spread needs columns of about 20 em: big type on iPad mini landscape goes back to one page.
+  const fontPx = style ? parseFloat(style.fontSize) || 20 : 20;
+  const minColumn = Math.max(SPREAD_MIN_COLUMN, fontPx * 20);
+  const measure = Number(flow.dataset.measure) || MAX_MEASURE;
+  const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
   const gap = spread ? SPREAD_GAP : COLUMN_GAP;
   let sides = baseSides;
-  if (!spread && width - baseSides > MAX_MEASURE) {
-    const extra = Math.floor((width - baseSides - MAX_MEASURE) / 2);
+  if (!spread && width - baseSides > measure) {
+    const extra = Math.floor((width - baseSides - measure) / 2);
     const pad = (parseFloat(style?.paddingLeft || "0") || 0) + extra;
     flow.style.paddingLeft = `${pad}px`;
     flow.style.paddingRight = `${pad}px`;
@@ -191,4 +213,64 @@ export function textOfHtml(html: string): string {
 export function firstRect(range: Range): DOMRect | null {
   const rects = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 0);
   return rects[0] || range.getBoundingClientRect() || null;
+}
+
+/**
+ * Text offset (within `root`) of the first character shown on `page`. Used to keep the
+ * same passage on screen when type size, font, spacing or margins reflow the pages.
+ * Binary search over text nodes, then over characters: O(log n) layout reads.
+ */
+export function firstOffsetOnPage(frame: HTMLIFrameElement, root: HTMLElement, page: number, column: number, gap: number): number | null {
+  const doc = frame.contentDocument;
+  const scroller = doc?.getElementById("scroller");
+  if (!doc || !scroller) return null;
+  const step = column + gap;
+  const left = scroller.scrollLeft;
+  const pageOf = (rect: DOMRect) => Math.floor((rect.left + rect.width / 2 + left) / step);
+  const nodes: { node: Text; start: number }[] = [];
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.data.trim()) nodes.push({ node, start: seen });
+    seen += node.data.length;
+  }
+  if (!nodes.length) return null;
+  const range = doc.createRange();
+  const rectsOf = (node: Text, from: number, to: number) => {
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    return [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0);
+  };
+  // Last page a node reaches; nodes are in reading order, so this is non-decreasing.
+  const lastPage = (index: number) => {
+    const { node } = nodes[index];
+    const rects = rectsOf(node, 0, node.data.length);
+    return rects.length ? Math.max(...rects.map(pageOf)) : -1;
+  };
+  let lo = 0;
+  let hi = nodes.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (lastPage(mid) >= page) hi = mid;
+    else lo = mid + 1;
+  }
+  const { node, start } = nodes[lo];
+  // First character of that node on or after the page.
+  let a = 0;
+  let b = node.data.length - 1;
+  const charPage = (i: number) => {
+    for (let j = i; j < Math.min(node.data.length, i + 8); j++) {
+      const rects = rectsOf(node, j, j + 1);
+      if (rects.length) return pageOf(rects[0]);
+    }
+    return page;
+  };
+  while (a < b) {
+    const mid = (a + b) >> 1;
+    if (charPage(mid) >= page) b = mid;
+    else a = mid + 1;
+  }
+  // Skip leading spaces so the anchor is a visible character.
+  while (a < node.data.length - 1 && /\s/.test(node.data[a])) a++;
+  return start + a;
 }

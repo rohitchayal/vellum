@@ -13,9 +13,12 @@
     "screenshots": "node mockup/capture.mjs"
   },
   "devDependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
+    "@fontsource-variable/literata": "^5.3.0",
     "@fontsource-variable/newsreader": "^5.2.10",
     "@fontsource-variable/outfit": "^5.2.8",
     "@fontsource-variable/playfair-display": "^5.3.0",
+    "@fontsource/opendyslexic": "^5.3.0",
     "@fontsource/unifrakturmaguntia": "^5.3.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
