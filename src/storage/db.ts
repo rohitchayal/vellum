@@ -300,7 +300,7 @@ export async function putSummary(summary: ChapterSummary): Promise<void> {
 }
 
 export async function getSettings(): Promise<Settings> {
-  return (await (await db()).get("kv", "settings")) || { theme: "light", fontSize: 20, view: "piles" };
+  return (await (await db()).get("kv", "settings")) || { theme: "light", fontSize: 20, view: "grid" };
 }
 
 export async function putSettings(settings: Settings): Promise<void> {

@@ -17,7 +17,13 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  use: { baseURL: "http://127.0.0.1:4731", trace: "off" },
+  use: {
+    baseURL: "http://127.0.0.1:4731",
+    trace: "off",
+    // The reading chrome auto-hides after 3 s; most tests tap the bar at any time, so it is held up.
+    // e2e/fixes.spec.ts clears this to test the real auto-hide.
+    storageState: { cookies: [], origins: [4731, 4733, 4734].map((port) => ({ origin: `http://127.0.0.1:${port}`, localStorage: [{ name: "vellum:chrome-hold", value: "1" }] })) },
+  },
   webServer: [
     {
       // Private fetches are allowed only so the article test can import a local fixture page.

@@ -129,7 +129,7 @@ test("Vault: save, search, and jump back to the exact passage after a reload", a
   await goToChapter(page, "Chapter 1");
   await page.reload();
   await expect(page.locator(".chapter")).toHaveText("Chapter 1", { timeout: 15_000 });
-  await page.getByRole("button", { name: "‹ Library" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault")).toBeVisible();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
@@ -234,7 +234,7 @@ test("articles: add a link, read it in the same reader, keep a passage", async (
   await field.fill(ARTICLE);
   await page.getByTestId("link-form").getByRole("button", { name: "Open" }).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 15_000 });
-  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
+  await expect(page.getByTestId("page-label")).toHaveText(/\d+%/);
   const flow = page.frameLocator("iframe").locator("#flow");
   await expect(flow).toContainText("rarest and purest form of generosity");
   await expect(flow).toContainText("The Quiet Art of Attention");
@@ -250,7 +250,7 @@ test("articles: add a link, read it in the same reader, keep a passage", async (
   await expect(page.getByTestId("saved")).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "‹ Library" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   await expect(page.getByRole("button", { name: "The Quiet Art of Attention" }).first()).toBeVisible();
   await page.getByRole("button", { name: "Vault" }).click();
   const source = page.getByTestId("source");
@@ -272,12 +272,12 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   await page.getByLabel("Comment").fill("Irony");
   await page.getByLabel("Comment").press("Enter");
   await expect(page.getByTestId("saved")).toBeVisible();
-  await page.getByRole("button", { name: "‹ Library" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   await openBook(page, "Frankenstein");
   await select(page, "Chapter 1, passage 2");
   await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
   await expect(page.getByTestId("saved")).toBeVisible();
-  await page.getByRole("button", { name: "‹ Library" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
 
@@ -326,7 +326,7 @@ test("jump-back lands inside a long chapter's later window, and pages turn acros
   expect(await page.evaluate(() => window.__vellumFlash?.inView)).toBe(true);
   await expect(page.getByTestId("page-label")).toHaveText(keptPage);
   // Reopening from the library resumes at the same place.
-  await page.getByRole("button", { name: "‹ Library" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
   await openBook(page, "Emma");
   await expect(page.frameLocator("iframe").locator("#flow")).toContainText("passage 118.");
   console.log(`LONG ${info.project.name} page=${keptPage}`);

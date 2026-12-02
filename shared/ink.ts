@@ -14,6 +14,8 @@ export type Ink = {
   /** Recognised text (OCR), searchable; `edited` once the reader corrects it. */
   text?: string;
   edited?: boolean;
+  /** Written on a phone's writing card rather than beside the passage: shown as a small mark, not in place. */
+  pad?: boolean;
   createdAt: number;
   updatedAt?: number;
 };

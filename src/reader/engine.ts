@@ -10,7 +10,7 @@ export type { ThemeName } from "./prefs";
  * setting change swaps that one stylesheet in place (no reload, the DOM and its
  * highlight ranges stay), then the pages are re-measured.
  */
-export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true, lang = "en"): string {
+export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true, lang = "en", scroll = false): string {
   return `<!doctype html><html lang="${lang.replace(/[^A-Za-z-]/g, "") || "en"}"><head><meta charset="utf-8"><style>
     ${fontFaces()}
     html,body{margin:0;height:100%;}
@@ -21,10 +21,15 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;}
+    ${scroll
+      // Articles: one continuous column that scrolls vertically (momentum on iOS).
+      ? "#scroller{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;} #flow{height:auto;padding-bottom:40vh;}"
+      // Books: horizontal page swipes are ours; vertical pans and pinch stay with the browser.
+      : "html,body,#scroller{touch-action:pan-y pinch-zoom;}"}
     ${dropCap ? "#flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
-  </style><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}">${body}</div></div></body></html>`;
+  </style><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}"${scroll ? ' data-scroll="1"' : ""}>${body}</div></div></body></html>`;
 }
 
 /** Swap the frame's appearance in place. Returns true when line breaks may have changed. */
@@ -66,6 +71,9 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   const flow = doc.getElementById("flow");
   if (!scroller || !flow) return { pages: 1, column: 1, gap: COLUMN_GAP, spread: false };
   const top = frame.ownerDocument.defaultView;
+  // Measuring resets the side padding for a moment; a scrolling column would be clamped to the
+  // shorter height in between, so its scroll position is put back afterwards.
+  const keepTop = scroller.scrollTop;
   const landscape = top ? top.innerWidth > top.innerHeight : false;
   const width = scroller.clientWidth;
   // The flow's own side padding (4px) is part of every column's content box.
@@ -77,6 +85,11 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   const fontPx = style ? parseFloat(style.fontSize) || 20 : 20;
   const minColumn = Math.max(SPREAD_MIN_COLUMN, fontPx * 20);
   const measure = Number(flow.dataset.measure) || MAX_MEASURE;
+  if (flow.dataset.scroll === "1") {
+    const measured = layoutScroll(scroller, flow, style, baseSides, measure);
+    scroller.scrollTop = keepTop;
+    return measured;
+  }
   const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
   const gap = spread ? SPREAD_GAP : COLUMN_GAP;
   let sides = baseSides;
@@ -117,10 +130,35 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   return { pages, column: perScreen * step - gap, gap, spread };
 }
 
+/**
+ * Continuous (article) layout: one measure-wide column that scrolls. A "page" is one screen
+ * height, and may be fractional: page 2.5 is half way down the third screen.
+ */
+function layoutScroll(scroller: HTMLElement, flow: HTMLElement, style: CSSStyleDeclaration | undefined, baseSides: number, measure: number) {
+  const width = scroller.clientWidth;
+  flow.style.height = "auto";
+  flow.style.columnWidth = "";
+  flow.style.columnGap = "";
+  if (width - baseSides > measure) {
+    const pad = (parseFloat(style?.paddingLeft || "0") || 0) + Math.floor((width - baseSides - measure) / 2);
+    flow.style.paddingLeft = `${pad}px`;
+    flow.style.paddingRight = `${pad}px`;
+  }
+  const height = Math.max(1, scroller.clientHeight);
+  const pages = Math.max(1, scroller.scrollHeight / height);
+  return { pages, column: height, gap: 0, spread: false };
+}
+
+/** True when the frame scrolls vertically (articles) instead of turning pages. */
+export function isScrolling(frame: HTMLIFrameElement): boolean {
+  return frame.contentDocument?.getElementById("flow")?.dataset.scroll === "1";
+}
+
 export function showPage(frame: HTMLIFrameElement, page: number, column: number, gap: number): void {
   const scroller = frame.contentDocument?.getElementById("scroller");
   if (!scroller) return;
-  scroller.scrollLeft = Math.max(0, page) * (column + gap);
+  if (isScrolling(frame)) scroller.scrollTop = Math.max(0, page) * column;
+  else scroller.scrollLeft = Math.max(0, page) * (column + gap);
 }
 
 export function pageFromOffset(offset: number, chars: number, pages: number): number {
@@ -199,6 +237,8 @@ export function pageOfRange(frame: HTMLIFrameElement, range: Range, column: numb
   const scroller = frame.contentDocument?.getElementById("scroller");
   const rect = firstRect(range);
   if (!scroller || !rect) return 0;
+  // Scrolling: the fractional screen that puts the line a little below the top edge.
+  if (isScrolling(frame)) return Math.max(0, (rect.top + scroller.scrollTop - 24) / Math.max(1, column));
   // The middle of the first line box: WebKit can report a fragment's left edge a few pixels into the previous column.
   const x = rect.left + rect.width / 2 + scroller.scrollLeft;
   return Math.min(Math.max(0, pages - 1), Math.max(0, Math.floor(x / (column + gap))));
@@ -226,7 +266,11 @@ export function firstOffsetOnPage(frame: HTMLIFrameElement, root: HTMLElement, p
   if (!doc || !scroller) return null;
   const step = column + gap;
   const left = scroller.scrollLeft;
-  const pageOf = (rect: DOMRect) => Math.floor((rect.left + rect.width / 2 + left) / step);
+  const vertical = isScrolling(frame);
+  // Scrolling: "page 1" is everything below the top edge, "page 0" what has scrolled past it.
+  const pageOf = vertical
+    ? (rect: DOMRect) => (rect.bottom > 4 ? page : page - 1)
+    : (rect: DOMRect) => Math.floor((rect.left + rect.width / 2 + left) / step);
   const nodes: { node: Text; start: number }[] = [];
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let seen = 0;

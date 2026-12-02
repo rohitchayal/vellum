@@ -346,6 +346,7 @@ test("brightness dims below the screen's minimum, over everything, without block
       const w = doc.documentElement.clientWidth;
       const init = { pointerType: "touch", isPrimary: true, pointerId: 7, bubbles: true, clientY: 300 };
       doc.body.dispatchEvent(new PointerEvent("pointerdown", { ...init, clientX: w * 0.7 }));
+      for (let i = 1; i <= 8; i++) doc.body.dispatchEvent(new PointerEvent("pointermove", { ...init, cancelable: true, clientX: w * (0.7 - 0.05 * i) }));
       doc.body.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: w * 0.3 }));
     });
     await expect(page.getByTestId("page-label")).not.toHaveText(afterTap!);

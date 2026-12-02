@@ -4,6 +4,7 @@ import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
 import { VaultPage } from "./vault/VaultPage";
+import { AppFallback, Boundary } from "./Boundary";
 import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
@@ -16,7 +17,9 @@ function pathOf() {
 export function App() {
   return (
     <>
-      <Screens />
+      <Boundary name="app" fallback={<AppFallback />}>
+        <Screens />
+      </Boundary>
       <Dimmer />
     </>
   );
@@ -25,7 +28,7 @@ export function App() {
 function Screens() {
   const [path, setPath] = useState(pathOf);
   const [books, setBooks] = useState<BookRecord[] | null>(null);
-  const [settings, setSettings] = useState<Settings>({ theme: "light", fontSize: 20, view: "piles" });
+  const [settings, setSettings] = useState<Settings>({ theme: "light", fontSize: 20, view: "grid" });
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -135,6 +138,7 @@ export async function refreshBook(id: string, setBooks: (value: BookRecord[] | (
 declare global {
   interface Window {
     __vellumDeltas?: number[];
+    __vellumErrors?: string[];
     __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number; indexMs?: number; results?: number; readerOpenMs?: number; reflowMs?: number; reflowPages?: number };
   }
 }

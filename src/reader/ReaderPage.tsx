@@ -8,11 +8,12 @@ import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { ARTICLE_FILE } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
+import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
 import { InkSession, InkSvg, recognise, type InkFeed } from "../ink/Ink";
+import { Boundary } from "../Boundary";
 import type { Ink } from "../../shared/ink";
 import { MAX_TURNS } from "../../shared/prompts";
 import { reflows, type ReadingPrefs } from "./prefs";
@@ -29,6 +30,7 @@ import {
   fontsSettled,
   firstOffsetOnPage,
   showPage,
+  isScrolling,
   textOfHtml,
   firstRect,
   COLUMN_GAP,
@@ -38,7 +40,8 @@ import {
 type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
 type Turn = { q: string; a: string; streaming: boolean; error: string };
 type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; thread?: Turn[] };
-type InkTarget = { id: string; anchor: { left: number; top: number }; seed?: { x: number; y: number; pressure: number; pointerId: number } };
+type InkTarget = { id: string; anchor: { left: number; top: number }; seed?: { x: number; y: number; pressure: number; pointerId: number }; mode?: "page" | "pad" };
+type Toast = { id: number; text: string; undo?: () => void };
 type InkMark = { id: string; left: number; top: number; ink: Ink };
 type Prepared = { key: string; context: Promise<{ surroundingText: string; story: string }> };
 type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
@@ -47,6 +50,39 @@ type Parts = { chunks: { html: string; textStart: number; textLength: number }[]
 function useCoarse() {
   const [coarse] = useState(() => window.matchMedia("(pointer: coarse)").matches);
   return coarse;
+}
+
+/** A phone: small enough that writing happens on a card, and the chips dock to an edge. */
+function usePhone() {
+  const query = "(max-width: 600px), (max-height: 500px)";
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const apply = () => setPhone(media.matches);
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
+  return phone;
+}
+
+/** Height of the on-screen keyboard (iOS keeps fixed elements behind it otherwise). */
+function useKeyboardInset() {
+  const [inset, setInset] = useState(0);
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const apply = () => setInset(Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop)));
+    view.addEventListener("resize", apply);
+    view.addEventListener("scroll", apply);
+    return () => { view.removeEventListener("resize", apply); view.removeEventListener("scroll", apply); };
+  }, []);
+  return inset;
+}
+
+/** How long the reading chrome stays up after the last touch. */
+export const CHROME_HIDE_MS = 3000;
+function chromeHold(): boolean {
+  try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
 }
 
 function useNarrow() {
@@ -108,9 +144,20 @@ export function ReaderPage({
   const [inkMarks, setInkMarks] = useState<InkMark[]>([]);
   const [inkNotice, setInkNotice] = useState("");
   const [layoutVersion, setLayoutVersion] = useState(0);
+  // Reading chrome (top bar and progress): up on open, away after a few seconds, back on a centre tap.
+  const [chromeState, setChrome] = useState(true);
+  const [held] = useState(chromeHold);
+  const chrome = chromeState || held;
+  const chromeTimer = useRef(0);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimer = useRef(0);
+  // Tapping a kept passage first offers a small menu; "open" shows the comment and chips.
+  const [keptMode, setKeptMode] = useState<"menu" | "open">("open");
+  // Articles scroll: how far down (0..1), for the progress line.
+  const [scrolled, setScrolled] = useState(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -119,6 +166,8 @@ export function ReaderPage({
   const inkFeed = useRef<InkFeed>(null);
   const narrow = useNarrow();
   const coarse = useCoarse();
+  const phone = usePhone();
+  const keyboard = useKeyboardInset();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
   const partsCache = useRef(new Map<number, Parts>());
@@ -299,13 +348,30 @@ export function ReaderPage({
     }
     const pop = popRef.current;
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const width = Math.min(narrow ? 380 : 360, vw - 24);
+    const vh = window.innerHeight - keyboard;
     const height = pop?.scrollHeight || 120;
+    if (phone) {
+      // Phones dock the sheet to the bottom edge (or the top when the passage is down there), so it
+      // never meets iOS's edit menu, which sits right above or below the selection.
+      const width = vw - 16;
+      const barBottom = Math.max(0, document.querySelector(".reader-bar.shown")?.getBoundingClientRect().bottom ?? document.querySelector(".safe-top")?.getBoundingClientRect().bottom ?? 0);
+      const clearance = 64;
+      const want = Math.min(height, vh * 0.5);
+      const bottomTop = vh - 8 - want;
+      const fitsBottom = selection.bottom + clearance <= bottomTop;
+      const fitsTop = barBottom + 8 + want <= selection.top - clearance;
+      const atBottom = fitsBottom || !fitsTop;
+      const maxHeight = Math.round(Math.min(vh * 0.5, 460));
+      const top = atBottom ? Math.round(vh - 8 - Math.min(height, maxHeight)) : Math.round(barBottom + 8);
+      setPopPos((prev) => (prev && prev.left === 8 && prev.top === top && prev.width === width && prev.below === atBottom && prev.maxHeight === maxHeight ? prev : { left: 8, top, width, below: atBottom, maxHeight }));
+      return;
+    }
+    const width = Math.min(narrow ? 380 : 360, vw - 24);
     const centre = (selection.left + selection.right) / 2;
     const left = Math.round(Math.min(Math.max(12, centre - width / 2), vw - width - 12));
     const barBottom = Math.max(0, document.querySelector(".reader-bar")?.getBoundingClientRect().bottom ?? 0);
-    const gapBelow = narrow || coarse ? 22 : 12;
+    // Touch: iOS puts its edit menu above the selection, or below when the selection is near the top.
+    const gapBelow = narrow || coarse ? (selection.top - barBottom < 72 ? 64 : 22) : 12;
     const gapAbove = 12;
     const roomBelow = vh - selection.bottom - gapBelow - 12;
     const roomAbove = selection.top - gapAbove - barBottom - 8;
@@ -325,7 +391,7 @@ export function ReaderPage({
     const shown = Math.min(height, maxHeight);
     const top = below ? Math.round(selection.bottom + gapBelow) : Math.round(Math.max(barBottom + 8, selection.top - gapAbove - shown));
     setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below && prev.maxHeight === maxHeight ? prev : { left, top: Math.max(8, top), width, below, maxHeight }));
-  }, [selection, ask, saved, narrow, coarse, popSize]);
+  }, [selection, ask, saved, narrow, coarse, popSize, phone, keyboard, keptMode]);
 
   // Answers stream in and fonts settle: keep the popover clear of the selection as it grows.
   useEffect(() => {
@@ -445,7 +511,8 @@ export function ReaderPage({
     if (hit) return hit;
     const html = await chapterHtml(index);
     let at = 0;
-    const chunks = splitHtml(html).map((part) => {
+    // An article scrolls as one column; books are laid out a window at a time.
+    const chunks = (article ? [{ html }] : splitHtml(html)).map((part) => {
       const text = textOfHtml(part.html);
       const entry = { html: part.html, textStart: at, textLength: text.length, text };
       at += text.length;
@@ -478,7 +545,7 @@ export function ReaderPage({
     setChapterTitle(title);
     setSpineIndex(index);
     anchorRef.current = null;
-    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en");
+    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en", article);
     setReady(false);
     await new Promise<void>((resolve) => {
       let tries = 0;
@@ -492,18 +559,30 @@ export function ReaderPage({
           layout.current = { column: measured.column, gap: measured.gap, chars: Math.max(1, plain.length) };
           const localPages = measured.pages;
           const within = (pos - part.textStart) / Math.max(1, part.textLength);
-          const nextPage = lastPage
-            ? localPages - 1
-            : textTarget !== undefined && textTarget <= part.textStart
-              ? 0
-              : Math.min(localPages - 1, Math.max(0, Math.floor(within * localPages)));
-          showPage(frame, nextPage, measured.column, measured.gap);
+          const nextPage = article
+            // Scrolling: the same fraction of the way down (a screen is a fractional "page").
+            ? Math.max(0, Math.min(localPages - 1, within * localPages - 0.15))
+            : lastPage
+              ? localPages - 1
+              : textTarget !== undefined && textTarget <= part.textStart
+                ? 0
+                : Math.min(localPages - 1, Math.max(0, Math.floor(within * localPages)));
+          let at = nextPage;
+          if (article) {
+            // Scrolling: put the saved character itself near the top (text and scroll fractions differ).
+            const root = frame.contentDocument?.getElementById("flow");
+            const local = Math.max(0, Math.round(pos - part.textStart));
+            const range = root ? rangeFromOffsets(root, local, local + 1) : null;
+            if (range && pos > 0) at = pageOfRange(frame, range, measured.column, measured.gap, localPages);
+          }
+          const nextPageFinal = at;
+          showPage(frame, nextPageFinal, measured.column, measured.gap);
           setPages(localPages);
-          setPage(nextPage);
+          setPage(nextPageFinal);
           apply(frame, index);
           setReady(true);
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };
-          void remember(index, offsetAt(nextPage, localPages), title, plain.length);
+          void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length);
           resolve();
         };
         // Measure with the final fonts (a swap after measuring would shift every page).
@@ -583,12 +662,63 @@ export function ReaderPage({
       }, 320);
     });
     // Taps and swipes are handled from touch pointers directly: a tap inside the frame does
-    // not reliably produce a click on every WebKit, and swipes turn pages like a book app.
-    let touchStart: { x: number; y: number; t: number; id: number } | null = null;
+    // not reliably produce a click on every WebKit. Books: the page follows the finger
+    // horizontally (the frame's touch-action leaves only vertical pans to the browser, so iOS
+    // does not cancel the gesture) and settles on the next page or springs back, like Apple
+    // Books. A long press still selects: a finger held still never becomes a swipe, and a
+    // live text selection turns swiping off.
+    const scroller = doc.getElementById("scroller")!;
+    const scrolling = isScrolling(frame);
+    let touchStart: { x: number; y: number; t: number; id: number; base: number; swiping: boolean; samples: [number, number][] } | null = null;
     let tapHandled = 0;
+    let settle = 0;
+    const width = () => doc.documentElement.clientWidth;
+    const step = () => layout.current.column + layout.current.gap;
+    const animateTo = (target: number, done: () => void) => {
+      cancelAnimationFrame(settle);
+      const from = scroller.scrollLeft;
+      const started = performance.now();
+      const duration = Math.min(260, 120 + Math.abs(target - from) * 0.35);
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - started) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        scroller.scrollLeft = from + (target - from) * eased;
+        if (t < 1) settle = requestAnimationFrame(tick);
+        else done();
+      };
+      settle = requestAnimationFrame(tick);
+    };
+    const selecting = () => Boolean(doc.getSelection()?.toString().trim());
     doc.addEventListener("pointerdown", (event) => {
-      if (event.pointerType === "touch" && event.isPrimary) touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId };
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      cancelAnimationFrame(settle);
+      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, base: pageRef.current * step(), swiping: false, samples: [[event.clientX, performance.now()]] };
     });
+    doc.addEventListener("pointermove", (event) => {
+      const start = touchStart;
+      if (!start || event.pointerId !== start.id || scrolling) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (!start.swiping) {
+        // Decide once: a clear horizontal drag, not a held finger (selection) and no live selection.
+        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2 || selecting() || performance.now() - start.t > 600) return;
+        start.swiping = true;
+        if (live.current.hasSelection()) live.current.closeSelection();
+        live.current.setChrome(false);
+      }
+      event.preventDefault();
+      start.samples.push([event.clientX, performance.now()]);
+      if (start.samples.length > 6) start.samples.shift();
+      const page = pageRef.current;
+      const atStart = page <= 0 && chunk.current.index === 0 && spineIndexRef.current === 0;
+      const atEnd = page >= pagesRef.current - 1 && chunk.current.index >= chunk.current.count - 1 && spineIndexRef.current >= book.spine.length - 1;
+      // Past the first or last page of the window the page resists, then the next window opens on release.
+      const edge = (dx > 0 && page <= 0) || (dx < 0 && page >= pagesRef.current - 1);
+      const follow = edge ? dx * (atStart || atEnd ? 0.12 : 0.3) : dx;
+      scroller.scrollLeft = start.base - follow;
+    }, { passive: false });
+    // iOS: keep the browser from claiming a horizontal drag once it is a page swipe.
+    doc.addEventListener("touchmove", (event) => { if (touchStart?.swiping) event.preventDefault(); }, { passive: false });
     doc.addEventListener("pointerup", (event) => {
       const start = touchStart;
       touchStart = null;
@@ -596,21 +726,36 @@ export function ReaderPage({
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       const held = performance.now() - start.t;
-      if (doc.getSelection()?.toString().trim()) return;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && held < 800) {
+      if (start.swiping) {
         tapHandled = performance.now();
-        if (live.current.hasSelection()) live.current.closeSelection();
-        void live.current.turn(dx < 0 ? 1 : -1);
+        const [x0, t0] = start.samples[0];
+        const velocity = (event.clientX - x0) / Math.max(1, performance.now() - t0);
+        const far = Math.abs(dx) > width() * 0.22 || (Math.abs(velocity) > 0.35 && Math.abs(dx) > 24);
+        const delta = far ? (dx < 0 ? 1 : -1) : 0;
+        const next = pageRef.current + delta;
+        if (delta && next >= 0 && next < pagesRef.current) {
+          // Within the window: finish the slide, then commit the turn (no jump).
+          animateTo(next * step(), () => void live.current.turn(delta));
+        } else if (delta) {
+          animateTo(start.base, () => void live.current.turn(delta));
+        } else {
+          animateTo(start.base, () => undefined);
+        }
         return;
       }
+      if (selecting()) return;
       if (Math.hypot(dx, dy) < 10 && held < 400) {
         tapHandled = performance.now();
         tapAt(event.clientX, event.clientY);
       }
     });
-    doc.addEventListener("pointercancel", () => { touchStart = null; });
+    doc.addEventListener("pointercancel", () => {
+      const start = touchStart;
+      touchStart = null;
+      if (start?.swiping) animateTo(start.base, () => undefined);
+    });
     const tapAt = (x: number, y: number) => {
-      if (doc.getSelection()?.toString().trim()) return;
+      if (selecting()) return;
       if (live.current.hasSelection()) {
         last = "";
         live.current.closeSelection();
@@ -621,14 +766,34 @@ export function ReaderPage({
         live.current.openKept(hit.item, hit.rects);
         return;
       }
-      const width = doc.documentElement.clientWidth;
-      if (x < width * 0.28) void live.current.turn(-1);
-      else if (x > width * 0.72) void live.current.turn(1);
+      // Articles scroll; a tap anywhere only brings the bar back (or sends it away).
+      if (!scrolling && x < width() * 0.28) void live.current.turn(-1);
+      else if (!scrolling && x > width() * 0.72) void live.current.turn(1);
+      else live.current.toggleChrome();
     };
     doc.addEventListener("click", (event) => {
       if (performance.now() - tapHandled < 600) return;
       tapAt(event.clientX, event.clientY);
     });
+    // Keys pressed while the page has focus (after selecting) reach the reader's shortcuts.
+    doc.addEventListener("keydown", (event) => {
+      const copy = new KeyboardEvent("keydown", { key: event.key, code: event.code, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, bubbles: true, cancelable: true });
+      window.dispatchEvent(copy);
+      if (copy.defaultPrevented) event.preventDefault();
+    });
+    // Articles: reading position, progress and the bar follow the scroll.
+    if (scrolling) {
+      let lastTop = scroller.scrollTop;
+      let frameRequest = 0;
+      scroller.addEventListener("scroll", () => {
+        cancelAnimationFrame(frameRequest);
+        frameRequest = requestAnimationFrame(() => {
+          const top = scroller.scrollTop;
+          live.current.scrolled(top, top - lastTop);
+          lastTop = top;
+        });
+      }, { passive: true });
+    }
     // Apple Pencil on or beside a kept passage starts a handwritten note there.
     // Fingers are untouched: they still select, tap and turn pages.
     let penId: number | null = null;
@@ -702,6 +867,7 @@ export function ReaderPage({
     askToken.current++;
     setAsk(null);
     setSaved(item);
+    setKeptMode("menu");
     setNoteDraft(item.note || "");
     setSelection({
       text: item.text,
@@ -714,11 +880,48 @@ export function ReaderPage({
     });
   }
 
-  function startInk(item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) {
+  function startInk(item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"], mode: InkTarget["mode"] = "page") {
     askToken.current++;
     setSelection(null);
     setAsk((prev) => (prev?.origin === "chip" ? null : prev));
-    setInkTarget({ id: item.id, anchor, seed });
+    frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
+    setInkTarget({ id: item.id, anchor, seed, mode });
+  }
+
+  /** The pen icon: a writing card on phones; beside the passage elsewhere. */
+  function handwrite(item: Highlight) {
+    const anchor = anchorOf(item) || { left: 24, top: 120 };
+    startInk(item, anchor, undefined, phone ? "pad" : "page");
+  }
+
+  function showToast(text: string, undo?: () => void) {
+    window.clearTimeout(toastTimer.current);
+    const id = Date.now();
+    setToast({ id, text, undo });
+    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), 6000);
+  }
+
+  /** Take a kept passage off the page and out of the Vault (a synced tombstone), with Undo. */
+  async function removeKept(item: Highlight, undoText = "Highlight deleted") {
+    await deleteHighlight(item.id);
+    const rows = highlightsRef.current.filter((row) => row.id !== item.id);
+    highlightsRef.current = rows;
+    setHighlights(rows);
+    closeSelection();
+    repaint(frameRef.current, spineIndexRef.current, rows);
+    setLayoutVersion((value) => value + 1);
+    showToast(undoText, () => void restoreKept(item));
+  }
+
+  async function restoreKept(item: Highlight) {
+    setToast(null);
+    const back = { ...item, deleted: false, updatedAt: Date.now() };
+    await putHighlight(back);
+    const rows = [...highlightsRef.current.filter((row) => row.id !== item.id), back];
+    highlightsRef.current = rows;
+    setHighlights(rows);
+    repaint(frameRef.current, spineIndexRef.current, rows);
+    setLayoutVersion((value) => value + 1);
   }
 
   /** Where the first line of a kept passage is on screen now, if it is on this page. */
@@ -777,6 +980,13 @@ export function ReaderPage({
     const frame = frameRef.current;
     if (!frame || !ready) return;
     if (selectionRef.current) closeSelection();
+    setChrome(false);
+    if (article) {
+      // Articles scroll: keys and the space bar move most of a screen, keeping a line of overlap.
+      const scroller = frame.contentDocument?.getElementById("scroller");
+      scroller?.scrollBy({ top: delta * Math.max(80, scroller.clientHeight - 64), behavior: "smooth" });
+      return;
+    }
     const started = performance.now();
     const next = page + delta;
     const parts = partsCache.current.get(spineIndex);
@@ -965,10 +1175,22 @@ export function ReaderPage({
     highlightsRef.current = next;
     setHighlights(next);
     setSaved(highlight);
+    setKeptMode("open");
     repaint(frameRef.current, spineIndex, next);
+    // The kept colour shows clean once the native selection (iOS blue, and its edit menu) is gone.
+    frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
+    showToast("Saved", () => void removeKept(highlight, "Removed from Vault"));
     // Keyboard first: the comment field takes focus (not on touch, where it would raise the keyboard uninvited).
-    if (!coarse) window.setTimeout(() => commentRef.current?.focus(), 0);
+    if (!coarse) focusComment.current = true;
   }
+
+  // After the sheet with the comment field has rendered (a timeout could run before React commits).
+  const focusComment = useRef(false);
+  useEffect(() => {
+    if (!focusComment.current || !saved) return;
+    focusComment.current = false;
+    commentRef.current?.focus();
+  }, [saved, keptMode]);
 
   async function runFollowUp(q: string) {
     const current = ask;
@@ -1039,21 +1261,109 @@ export function ReaderPage({
     setHighlights(rows);
   }
 
+  // Something open (a panel, a selection, writing) keeps the chrome up; otherwise it leaves after a few seconds.
+  const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || !ready;
+  useEffect(() => {
+    window.clearTimeout(chromeTimer.current);
+    if (busy) {
+      setChrome(true);
+      return;
+    }
+    if (!chrome || chromeHold()) return;
+    chromeTimer.current = window.setTimeout(() => setChrome(false), CHROME_HIDE_MS);
+    return () => window.clearTimeout(chromeTimer.current);
+  }, [chrome, busy]);
+
+  // Desktop: the pointer near the top edge brings the bar back.
+  useEffect(() => {
+    const onMove = (event: MouseEvent) => { if (event.clientY < 72 && !chrome) setChrome(true); };
+    window.addEventListener("mousemove", onMove);
+    return () => window.removeEventListener("mousemove", onMove);
+  }, [chrome]);
+
+  /** Article scrolled: remember the place, move the progress line, slide the popover with its text. */
+  const scrollSave = useRef(0);
+  function onArticleScroll(top: number, delta: number) {
+    const frame = frameRef.current;
+    const scroller = frame?.contentDocument?.getElementById("scroller");
+    if (!frame || !scroller) return;
+    const height = Math.max(1, scroller.clientHeight);
+    const room = Math.max(1, scroller.scrollHeight - height - scroller.clientHeight * 0.4);
+    setScrolled(Math.min(1, Math.max(0, top / room)));
+    const fractional = top / height;
+    pageRef.current = fractional;
+    if (!selectionRef.current) { if (delta > 2) setChrome(false); else if (delta < -12) setChrome(true); }
+    if (delta) setSelection((prev) => (prev ? { ...prev, top: prev.top - delta, bottom: prev.bottom - delta } : prev));
+    window.clearTimeout(scrollSave.current);
+    scrollSave.current = window.setTimeout(() => {
+      const pagesNow = Math.max(1, scroller.scrollHeight / height);
+      setPage(fractional);
+      setPages(pagesNow);
+      anchorRef.current = null;
+      captureAnchor();
+      setLayoutVersion((value) => value + 1);
+      // The first character on screen is the place (exact on reopen, whatever the images and headings).
+      const c = chunk.current;
+      const first = anchorRef.current as { offset: number } | null;
+      const offset = first ? Math.min(c.plainLength, Math.round(((c.textStart + first.offset) / c.fullLength) * c.plainLength)) : offsetAt(fractional, pagesNow);
+      void remember(spineIndexRef.current, offset, chapterTitle, layout.current.chars);
+    }, 250);
+  }
+
+  // A keyboard after Save to Vault: typing goes straight into the comment, no tap needed.
+  useEffect(() => {
+    if (!saved || keptMode !== "open") return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.key.length !== 1 || event.key === " ") return;
+      commentRef.current?.focus();
+      // Forwarded from the page (focus was in the text): the keystroke itself would be lost, so add it.
+      if (!event.isTrusted) {
+        event.preventDefault();
+        setNoteDraft((draft) => draft + event.key);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [saved, keptMode]);
+
   const chips: Chip[] = selection ? chipsFor(selection.text) : [];
   const chipAsk = ask?.origin === "chip" ? ask : null;
   const panelAsk = ask?.origin === "panel" ? ask : null;
   const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && (chipAsk.answer || chipAsk.local);
 
-  const popover = selection && chips.length ? (
+  const menu = Boolean(saved && keptMode === "menu");
+  const pencil = (
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.4l3 3L7 16H4v-3z" /><path d="M11.8 5.2l3 3" /></svg>
+  );
+  const popover = selection && (chips.length || menu) ? (
     <div
       ref={popRef}
-      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}`}
-      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: popPos?.width, maxHeight: popPos?.maxHeight }}
+      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${phone ? " docked" : ""}${menu ? " menu" : ""}`}
+      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: menu && !phone ? undefined : popPos?.width, maxHeight: popPos?.maxHeight }}
       data-testid="chips"
       role="dialog"
-      aria-label="Ask about the selection"
+      aria-label={menu ? "Kept passage" : "Ask about the selection"}
       onMouseDown={(event) => { if (!/^(INPUT|TEXTAREA)$/.test((event.target as HTMLElement).tagName)) event.preventDefault(); }}
+      onPointerDown={(event) => {
+        // iPad: Apple Pencil on the sheet (not in the comment, where Scribble turns writing into text)
+        // writes a handwritten note for this passage straight away. No button needed.
+        if (event.pointerType !== "pen" || !saved || /^(INPUT|TEXTAREA)$/.test((event.target as HTMLElement).tagName)) return;
+        event.preventDefault();
+        const anchor = anchorOf(saved);
+        if (anchor) startInk(saved, anchor, { x: event.clientX, y: event.clientY, pressure: event.pressure || 0.5, pointerId: event.pointerId });
+      }}
     >
+      {menu && saved ? (
+        <div className="kept-menu" data-testid="kept-menu" role="menu">
+          <button role="menuitem" onClick={() => void removeKept(saved)} data-testid="kept-delete" className="danger">Delete</button>
+          <button role="menuitem" onClick={() => { focusComment.current = true; setKeptMode("open"); }}>{saved.note ? "Edit comment" : "Comment"}</button>
+          <button role="menuitem" onClick={() => setKeptMode("open")}>Ask</button>
+          {onVault ? <button role="menuitem" onClick={onVault}>Open in Vault</button> : null}
+        </div>
+      ) : null}
+      {menu ? null : <>
       <div className="pop-chips">
         {chips.map((chip) => (
           <button key={chip.id} className={chipAsk?.intent === chip.id ? "chip on" : "chip"} onClick={() => void runAsk("chip", chip.id, chip.label, selection.text)}>{chip.label}</button>
@@ -1113,6 +1423,14 @@ export function ReaderPage({
             enterKeyHint="done"
             onChange={(event) => { setNoteDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(120, event.target.scrollHeight)}px`; }}
             onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                // Escape keeps what was typed and closes the sheet.
+                event.preventDefault();
+                event.stopPropagation();
+                if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined });
+                closeSelection();
+                return;
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 void updateSaved({ note: noteDraft.trim() || undefined });
@@ -1123,67 +1441,108 @@ export function ReaderPage({
           />
           <div className="pop-foot">
             {saved.ink ? <span className="pop-saved" data-testid="has-ink">Handwritten{saved.ink.text ? `: ${saved.ink.text}` : ""}</span> : null}
-            <button className="pop-link" data-testid="handwrite" onClick={() => { const anchor = anchorOf(saved); if (anchor) startInk(saved, anchor); }}>{saved.ink ? "Edit handwriting" : "Handwrite"}</button>
+            <button className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
             {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
           </div>
         </div>
       ) : null}
+      </>}
     </div>
   ) : null;
 
+  const closePanel = () => { setPanel(false); setQuestion(""); };
   const companion = (
     <>
-      <div className="kicker">Companion</div>
-      <h2>{book.title}</h2>
-      <p className="where">{book.author} · {chapterTitle}</p>
-      <div className="answer" data-testid="panel-answer">{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "Ask anything about this page.")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+      <div className="companion-head" onPointerDown={(event) => startSheetDrag(event, closePanel)}>
+        {narrow ? <span className="grab" aria-hidden="true"><i /></span> : null}
+        <span className="companion-title">{selection?.text ? "Ask about the selection" : "Ask about this page"}</span>
+        <button className="icon-close" aria-label="Close" data-testid="companion-close" onClick={closePanel}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+        </button>
+      </div>
+      {panelAsk || notice || aiReady === false ? (
+        <div className="answer" data-testid="panel-answer">{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+      ) : null}
       {notice ? <p className="note">{notice}</p> : null}
       <form className="composer" onSubmit={(event) => { event.preventDefault(); if (!question.trim()) return; void runAsk("panel", "freeform", "Question", selection?.text || "", question); setQuestion(""); }}>
-        <textarea value={question} placeholder="Ask about this page" aria-label="Ask about this page" onChange={(event) => setQuestion(event.target.value)} />
-        <button type="submit">Send</button>
+        <input value={question} enterKeyHint="send" placeholder="Ask about this page" aria-label="Ask about this page" data-testid="companion-input" onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePanel(); } }} />
+        <button type="submit" disabled={!question.trim()}>Ask</button>
       </form>
     </>
   );
 
-  live.current = { turn, closeSelection, openKept, startInk, hasSelection: () => !!selectionRef.current };
+  live.current = {
+    turn,
+    closeSelection,
+    openKept,
+    startInk,
+    hasSelection: () => !!selectionRef.current,
+    toggleChrome: () => setChrome((on) => !on),
+    setChrome,
+    scrolled: onArticleScroll,
+  };
 
   return (
     <div className="reader" data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
-      <header className="reader-bar">
-        <button onClick={onBack}>‹ Library</button>
+      <div className="safe-top" aria-hidden="true" />
+      {!chrome && !article ? <div className="running-head" aria-hidden="true">{chapterTitle}</div> : null}
+      <header className={`reader-bar${chrome ? " shown" : ""}`} data-testid="reader-bar" aria-hidden={chrome ? undefined : true}>
+        <button className="bar-back" onClick={onBack} aria-label="Library" tabIndex={chrome ? undefined : -1}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4L6.5 10l6 6" /></svg><span>Library</span>
+        </button>
         <div className="chapter">{chapterTitle}</div>
         <div className="reader-actions">
           <SyncStatus dotOnly />
-          {!article ? <button onClick={() => { closeSelection(); setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button> : null}
-          <button className={settingsOpen ? "on" : ""} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
-          <button className={panel ? "on" : ""} onClick={() => setPanel((value) => !value)}>Companion</button>
-          <button onClick={() => setHighlightsOpen(true)}>Highlights</button>
+          {!article ? (
+            <button aria-label="Contents" title="Contents" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setTocOpen((value) => !value); setSettingsOpen(false); }}>
+              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 6h14M4 11h14M4 16h9" /></svg>
+            </button>
+          ) : null}
+          <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
+          {aiReady !== false ? (
+            <button className={panel ? "on" : ""} aria-label="Companion" title="Ask about this page" tabIndex={chrome ? undefined : -1} onClick={() => setPanel((value) => !value)}>
+              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4.5 5.5h13a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H4.5A1.5 1.5 0 0 1 3 14V7a1.5 1.5 0 0 1 1.5-1.5z" /></svg>
+            </button>
+          ) : null}
+          <button aria-label="Highlights" title="Highlights" tabIndex={chrome ? undefined : -1} onClick={() => setHighlightsOpen(true)}>
+            <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3.5h10v15l-5-3.5-5 3.5z" /></svg>
+          </button>
         </div>
       </header>
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
         <div className="frame-wrap">
           <iframe ref={frameRef} title={book.title} data-testid="page" />
         </div>
-        {panel && !narrow ? <aside className="panel" data-testid="companion">{companion}</aside> : null}
+        {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>
-      <footer className="reader-foot">
-        <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round(((page + 1) / pages) * 100))}%` }} /></div>
-        <div className="page-label" data-testid="page-label">{ready ? `Page ${page + 1}` : "Opening"}</div>
+      <footer className={`reader-foot${chrome ? " shown" : ""}`}>
+        <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
+        <div className="page-label" data-testid="page-label">{ready ? (article ? `${Math.round(scrolled * 100)}%` : `Page ${page + 1}`) : "Opening"}</div>
       </footer>
-      {popover}
+      <Boundary name="selection" onError={() => closeSelection()}>{popover}</Boundary>
       <div className="ink-layer" aria-hidden="true">
-        {inkMarks.map((mark) => (
-          <div key={mark.id} className="ink-mark" data-testid="ink-mark" style={{ left: mark.left, top: mark.top }}><InkSvg ink={mark.ink} /></div>
-        ))}
+        {inkMarks.map((mark) => (mark.ink.pad
+          // Written on a phone's card: a small pen mark in the margin; the writing is in the Vault.
+          ? <div key={mark.id} className="ink-mark pad" data-testid="ink-mark" style={{ left: Math.max(2, mark.left - 16), top: mark.top + 2 }}>{pencil}</div>
+          : <div key={mark.id} className="ink-mark" data-testid="ink-mark" style={{ left: mark.left, top: mark.top }}><InkSvg ink={mark.ink} /></div>))}
       </div>
       {inkTarget ? (
-        <InkSession
-          ref={inkFeed}
-          anchor={inkTarget.anchor}
-          existing={highlights.find((item) => item.id === inkTarget.id)?.ink}
-          onDone={(ink) => void finishInk(ink)}
-          onCancel={() => setInkTarget(null)}
-        />
+        <Boundary name="handwriting" onError={() => { setInkTarget(null); setInkNotice("Handwriting closed after an error."); window.setTimeout(() => setInkNotice(""), 3200); }}>
+          <InkSession
+            ref={inkFeed}
+            anchor={inkTarget.anchor}
+            mode={inkTarget.mode}
+            existing={highlights.find((item) => item.id === inkTarget.id)?.ink}
+            onDone={(ink) => void finishInk(ink)}
+            onCancel={() => setInkTarget(null)}
+          />
+        </Boundary>
+      ) : null}
+      {toast && !inkTarget ? (
+        <div className="toast" role="status" data-testid="toast" key={toast.id} style={{ bottom: phone && popPos?.below && selection ? `${Math.round(window.innerHeight - popPos.top + 10)}px` : `calc(${56 + keyboard}px + env(safe-area-inset-bottom))` }}>
+          <span>{toast.text}</span>
+          {toast.undo ? <button data-testid="toast-undo" onClick={() => { const undo = toast.undo; setToast(null); undo?.(); }}>Undo</button> : null}
+        </div>
       ) : null}
       {inkNotice ? <div className="ink-notice" role="status" data-testid="ink-notice">{inkNotice}</div> : null}
       {tocOpen ? (
@@ -1194,7 +1553,7 @@ export function ReaderPage({
           ))}
         </nav>
       ) : null}
-      {settingsOpen ? <SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /> : null}
+      {settingsOpen ? <Boundary name="settings" onError={() => setSettingsOpen(false)}><SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /></Boundary> : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
           <header className="bar">
@@ -1216,9 +1575,47 @@ export function ReaderPage({
           </main>
         </div>
       ) : null}
-      {panel && narrow ? <div className="sheet" data-testid="sheet">{companion}</div> : null}
+      {panel && narrow ? (
+        <>
+          <div className="sheet-backdrop" data-testid="sheet-backdrop" onClick={closePanel} />
+          <div className="sheet" data-testid="sheet" role="dialog" aria-label="Ask about this page" style={{ bottom: keyboard }}>
+            <Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary>
+          </div>
+        </>
+      ) : null}
     </div>
   );
+}
+
+/**
+ * Drag a bottom sheet down by its header to dismiss it (like iOS sheets). Buttons and fields in
+ * the header keep working; a short drag springs back.
+ */
+function startSheetDrag(event: React.PointerEvent<HTMLElement>, onClose: () => void) {
+  if (/^(BUTTON|INPUT|TEXTAREA|svg|path)$/i.test((event.target as Element).tagName)) return;
+  const sheet = (event.currentTarget as HTMLElement).closest<HTMLElement>(".sheet");
+  if (!sheet) return;
+  const startY = event.clientY;
+  const id = event.pointerId;
+  let dy = 0;
+  sheet.style.transition = "none";
+  const move = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    dy = Math.max(0, e.clientY - startY);
+    sheet.style.transform = `translateY(${dy}px)`;
+  };
+  const up = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    sheet.style.transition = "";
+    if (dy > 70) onClose();
+    else sheet.style.transform = "";
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 /** Finished follow-ups, as kept in the Vault. */

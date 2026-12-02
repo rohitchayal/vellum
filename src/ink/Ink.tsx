@@ -1,45 +1,82 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 
 export type InkFeed = { begin(x: number, y: number, pressure: number): void; move(x: number, y: number, pressure: number): void; end(): void };
 
+/** Has an Apple Pencil (or any pen) ever written on this device? Then fingers are palms and never draw. */
+const PEN_KEY = "vellum:pen-seen";
+export function penSeen(): boolean {
+  try { return localStorage.getItem(PEN_KEY) === "1"; } catch { return false; }
+}
+function notePen() {
+  try { localStorage.setItem(PEN_KEY, "1"); } catch { /* private mode */ }
+}
+
 /**
- * A writing session over the page. Apple Pencil (pointerType "pen") and a mouse draw;
- * fingers never draw here, so a resting palm leaves no marks. Coordinates are stored
- * relative to `anchor` (the passage's first line), so the note follows the passage.
+ * A writing session. Two shapes:
+ * - "page": over the page, anchored to the passage (Apple Pencil on iPad, a mouse on desktop).
+ *   Pens and mice draw anywhere. Fingers draw only near the passage and only on a device that has
+ *   never seen a pen; otherwise a finger is a resting palm. A finger tap away from the passage closes.
+ * - "pad": a writing card at the bottom of a phone, opened from the pen icon. Fingers draw; a tap on
+ *   the dimmed page above, the close button, Done or Escape always leave.
+ * Coordinates are stored relative to `anchor`, so a page note follows its passage.
  */
 export const InkSession = forwardRef<InkFeed, {
   anchor: { left: number; top: number };
   existing?: Ink;
+  mode?: "page" | "pad";
   onDone: (ink: Ink | null) => void;
   onCancel: () => void;
-}>(function InkSession({ anchor, existing, onDone, onCancel }, ref) {
+}>(function InkSession({ anchor: pageAnchor, existing, mode = "page", onDone, onCancel }, ref) {
+  const pad = mode === "pad";
+  // Test hook: e2e/fixes.spec.ts proves a failing session closes instead of trapping the reader.
+  if ((window as unknown as { __vellumCrashInk?: boolean }).__vellumCrashInk) throw new Error("handwriting test crash");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const strokes = useRef<InkPoint[][]>(existing ? existing.strokes.map(decodeStroke) : []);
   const current = useRef<InkPoint[] | null>(null);
   const active = useRef<number | null>(null);
+  const tap = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const [count, setCount] = useState(strokes.current.length);
+  const [fingers] = useState(() => pad || !penSeen());
+  // In a pad the strokes are relative to the pad's own corner.
+  const [padOrigin, setPadOrigin] = useState({ left: 0, top: 0 });
+  const anchor = pad ? padOrigin : pageAnchor;
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
+  const finished = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!pad) return;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) setPadOrigin({ left: rect.left + 12, top: rect.top + 12 });
+  }, [pad]);
 
   function draw() {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (canvas.width !== Math.round(width * ratio)) {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-    }
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    context.lineCap = "round";
-    context.lineJoin = "round";
-    context.strokeStyle = getComputedStyle(canvas).color || "#1f3a5f";
-    for (const stroke of [...strokes.current, ...(current.current ? [current.current] : [])]) {
-      context.lineWidth = strokeWidth(stroke);
-      context.stroke(new Path2D(strokePath(stroke.map(([x, y, p]) => [x + anchor.left, y + anchor.top, p] as InkPoint))));
+    try {
+      const ratio = window.devicePixelRatio || 1;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (canvas.width !== Math.round(width * ratio)) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+      }
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const box = canvas.getBoundingClientRect();
+      const { left, top } = anchorRef.current;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      context.strokeStyle = getComputedStyle(canvas).color || "#1f3a5f";
+      for (const stroke of [...strokes.current, ...(current.current ? [current.current] : [])]) {
+        context.lineWidth = strokeWidth(stroke);
+        context.stroke(new Path2D(strokePath(stroke.map(([x, y, p]) => [x + left - box.left, y + top - box.top, p] as InkPoint))));
+      }
+    } catch {
+      // Drawing is best effort; a canvas failure must never trap the reader in the session.
     }
   }
 
@@ -50,14 +87,26 @@ export const InkSession = forwardRef<InkFeed, {
     return () => window.removeEventListener("resize", onResize);
   });
 
+  // Escape keeps what was written and leaves (Done); nothing written is the same as Cancel.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      finish();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
   const feed: InkFeed = {
     begin(x, y, pressure) {
-      current.current = [[x - anchor.left, y - anchor.top, pressure]];
+      current.current = [[x - anchorRef.current.left, y - anchorRef.current.top, pressure]];
       draw();
     },
     move(x, y, pressure) {
       if (!current.current) return;
-      current.current.push([x - anchor.left, y - anchor.top, pressure]);
+      current.current.push([x - anchorRef.current.left, y - anchorRef.current.top, pressure]);
       draw();
     },
     end() {
@@ -72,6 +121,8 @@ export const InkSession = forwardRef<InkFeed, {
   useImperativeHandle(ref, () => feed);
 
   function finish() {
+    if (finished.current) return;
+    finished.current = true;
     if (!strokes.current.length) return onDone(null);
     const box = inkBounds({ strokes: strokes.current.map(encodeStroke) });
     onDone({
@@ -84,53 +135,99 @@ export const InkSession = forwardRef<InkFeed, {
       // New strokes mean the old transcription no longer holds.
       text: undefined,
       edited: false,
+      ...(pad ? { pad: true } : { pad: undefined }),
     });
   }
 
-  return (
-    <div className="ink-session" data-testid="ink-session">
-      <canvas
-        ref={canvasRef}
-        className="ink-canvas"
-        data-testid="ink-canvas"
-        onPointerDown={(event) => {
-          // Palm rejection: only a pen or a mouse writes. Fingers fall through to nothing.
-          if (event.pointerType === "touch") return;
-          if (active.current !== null) return;
-          active.current = event.pointerId;
-          try {
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-          } catch {
-            // A pointer that is no longer active cannot be captured; drawing still works.
-          }
-          event.preventDefault();
-          feed.begin(event.clientX, event.clientY, event.pointerType === "pen" ? event.pressure || 0.5 : 0.5);
-        }}
-        onPointerMove={(event) => {
-          if (event.pointerId !== active.current) return;
-          const samples = (event.nativeEvent.getCoalescedEvents?.() || []) as PointerEvent[];
-          for (const sample of samples.length ? samples : [event.nativeEvent]) {
-            feed.move(sample.clientX, sample.clientY, event.pointerType === "pen" ? sample.pressure || 0.5 : 0.5);
-          }
-        }}
-        onPointerUp={(event) => {
-          if (event.pointerId !== active.current) return;
-          active.current = null;
-          feed.end();
-        }}
-        onPointerCancel={() => {
-          active.current = null;
-          current.current = null;
-          draw();
-        }}
-      />
-      <div className="ink-tools" role="toolbar" aria-label="Handwriting">
-        <span className="ink-hint">Write with Apple Pencil{count ? "" : " near the passage"}</span>
-        <button type="button" onClick={() => { strokes.current.pop(); setCount(strokes.current.length); draw(); }} disabled={!count}>Undo</button>
-        <button type="button" onClick={() => { strokes.current = []; setCount(0); draw(); }} disabled={!count}>Clear</button>
-        <button type="button" onClick={onCancel}>Cancel</button>
-        <button type="button" className="strong" data-testid="ink-done" onClick={finish}>Done</button>
+  function cancel() {
+    if (finished.current) return;
+    finished.current = true;
+    onCancel();
+  }
+
+  /** Near the passage (page mode): where a finger may write on a pen-less device. */
+  function nearPassage(y: number) {
+    return y >= pageAnchor.top - 140 && y <= pageAnchor.top + 360;
+  }
+
+  const canvas = (
+    <canvas
+      ref={canvasRef}
+      className="ink-canvas"
+      data-testid="ink-canvas"
+      onPointerDown={(event) => {
+        if (active.current !== null) return;
+        if (event.pointerType === "pen") notePen();
+        if (event.pointerType === "touch" && !(fingers && (pad || nearPassage(event.clientY)))) {
+          // A palm, or a finger tap away from the passage: maybe a tap to close.
+          tap.current = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
+          return;
+        }
+        active.current = event.pointerId;
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          // A pointer that is no longer active cannot be captured; drawing still works.
+        }
+        event.preventDefault();
+        feed.begin(event.clientX, event.clientY, event.pointerType === "pen" ? event.pressure || 0.5 : 0.5);
+      }}
+      onPointerMove={(event) => {
+        if (event.pointerId !== active.current) return;
+        const samples = (event.nativeEvent.getCoalescedEvents?.() || []) as PointerEvent[];
+        for (const sample of samples.length ? samples : [event.nativeEvent]) {
+          feed.move(sample.clientX, sample.clientY, event.pointerType === "pen" ? sample.pressure || 0.5 : 0.5);
+        }
+      }}
+      onPointerUp={(event) => {
+        const start = tap.current;
+        if (start && start.id === event.pointerId) {
+          tap.current = null;
+          const still = Math.hypot(event.clientX - start.x, event.clientY - start.y) < 10 && performance.now() - start.t < 350;
+          // Only away from the passage: a palm resting beside the writing must not close it.
+          if (still && !pad && !nearPassage(event.clientY)) finish();
+          return;
+        }
+        if (event.pointerId !== active.current) return;
+        active.current = null;
+        feed.end();
+      }}
+      onPointerCancel={() => {
+        tap.current = null;
+        active.current = null;
+        current.current = null;
+        draw();
+      }}
+    />
+  );
+
+  const tools = (
+    <div className="ink-tools" role="toolbar" aria-label="Handwriting">
+      <button type="button" className="ink-close" aria-label="Cancel" data-testid="ink-cancel" onClick={cancel}>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+      </button>
+      <span className="ink-hint">{pad ? "Write with your finger" : fingers ? "Write near the passage" : "Write with Apple Pencil"}</span>
+      <button type="button" onClick={() => { strokes.current.pop(); setCount(strokes.current.length); draw(); }} disabled={!count}>Undo</button>
+      <button type="button" onClick={() => { strokes.current = []; setCount(0); draw(); }} disabled={!count}>Clear</button>
+      <button type="button" className="strong" data-testid="ink-done" onClick={finish}>Done</button>
+    </div>
+  );
+
+  if (pad) {
+    return (
+      <div className="ink-session pad" data-testid="ink-session" data-mode="pad">
+        <div className="ink-scrim" data-testid="ink-scrim" onClick={finish} />
+        <div className="ink-pad" role="dialog" aria-label="Handwriting">
+          {tools}
+          {canvas}
+        </div>
       </div>
+    );
+  }
+  return (
+    <div className="ink-session" data-testid="ink-session" data-mode="page" data-fingers={fingers ? "1" : "0"}>
+      {canvas}
+      {tools}
     </div>
   );
 });

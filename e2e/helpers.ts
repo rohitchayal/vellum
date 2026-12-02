@@ -47,6 +47,13 @@ export async function bringIntoView(page: Page, phrase: string) {
       const range = findRange(frame, target);
       if (!range) return false;
       const rect = [...range.getClientRects()].find((r) => r.width > 1)!;
+      const scroller = frame.getElementById("scroller")!;
+      if (frame.getElementById("flow")!.dataset.scroll === "1") {
+        // Articles scroll: bring the line a little below the top, like a reader scrolling to it.
+        if (rect.top >= 0 && rect.bottom <= scroller.clientHeight - 24) return true;
+        scroller.scrollTop += rect.top - 80;
+        return false;
+      }
       const middle = rect.left + rect.width / 2;
       return middle >= 0 && middle <= frame.documentElement.clientWidth;
       function findRange(doc: Document, text: string) {
@@ -66,6 +73,10 @@ export async function bringIntoView(page: Page, phrase: string) {
       }
     }, phrase);
     if (visible) return;
+    if (await page.getByTestId("reader").getAttribute("data-kind") === "article") {
+      await page.waitForTimeout(350); // let the scroll settle (position and popover follow it)
+      continue;
+    }
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(60);
   }
