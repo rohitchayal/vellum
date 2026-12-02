@@ -28,6 +28,8 @@ p, h1, h2 { margin: 0; }
   flex: none;
 }
 .brand { font-family: Newsreader, Georgia, serif; font-weight: 520; font-size: 52px; letter-spacing: -0.04em; line-height: 0.95; }
+.brand-block { display: flex; align-items: flex-start; gap: 14px; }
+.app-mark { width: 52px; height: 52px; border-radius: 22%; flex: none; margin-top: 2px; box-shadow: 0 1px 2px var(--shadow); }
 .count { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .tools { display: flex; align-items: center; gap: 18px; padding-bottom: 8px; }
 .add, .btn {
@@ -123,6 +125,7 @@ p, h1, h2 { margin: 0; }
 @media (max-width: 800px) {
   .bar { padding: 16px 16px 6px; }
   .brand { font-size: 40px; }
+  .app-mark { width: 40px; height: 40px; }
   .reader-bar { height: auto; min-height: 46px; padding: 8px 12px; flex-wrap: wrap; }
   .reader-actions { gap: 10px; font-size: 13px; }
   .chapter { flex: 1 0 100%; order: 3; font-size: 15px; text-align: left; }

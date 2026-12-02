@@ -107,9 +107,12 @@ export function LibraryPage({
   return (
     <div className="app" data-testid="library">
       <header className="bar">
-        <div>
-          <h1 className="brand">Library</h1>
-          <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`} <SyncStatus /></div>
+        <div className="brand-block">
+          <img className="app-mark" src="/icon-192.png" width="52" height="52" alt="" />
+          <div>
+            <h1 className="brand">Library</h1>
+            <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`} <SyncStatus /></div>
+          </div>
         </div>
         <div className="tools">
           <div className="view-toggle" role="radiogroup" aria-label="Library view">

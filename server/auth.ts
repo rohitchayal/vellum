@@ -14,7 +14,16 @@ const MAX_AGE = 60 * 60 * 24 * 90;
 /** Renew the cookie when fewer than this many seconds are left (it is checked on every request, including sync). */
 const RENEW_BELOW = 60 * 60 * 24 * 60;
 /** Files the browser fetches without cookies (install manifest, icons) or before any login. */
-const OPEN = new Set(["/login", "/manifest.webmanifest", "/icon.svg", "/favicon.svg"]);
+const OPEN = new Set([
+  "/login",
+  "/manifest.webmanifest",
+  "/favicon.ico",
+  "/favicon-32.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-512-maskable.png",
+]);
 
 export const authEnabled = PASSWORD.length > 0;
 
@@ -64,7 +73,8 @@ input{width:100%;font:inherit;font-size:17px;padding:13px 16px;border:1px solid 
 input:focus{border-color:#8a7f72}
 button{width:100%;margin-top:12px;font:inherit;font-size:17px;padding:13px 16px;border:0;border-radius:12px;background:#2a2622;color:#faf7f2;cursor:pointer}
 .err{margin:14px 0 0;color:#a2432f;font-size:14px}
-</style></head><body><main><h1>Vellum</h1><p>Private preview</p>
+img.app-mark{width:72px;height:72px;border-radius:22%;display:block;margin:0 auto 18px;box-shadow:0 1px 2px rgba(42,38,34,.08)}
+</style></head><body><main><img class="app-mark" src="/icon-192.png" width="72" height="72" alt=""><h1>Vellum</h1><p>Private preview</p>
 <form method="post" action="/login"><input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required><button type="submit">Open</button>${error ? `<div class="err">${error}</div>` : ""}</form></main></body></html>`;
 }
 
