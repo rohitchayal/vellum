@@ -50,7 +50,7 @@ describe("reader math", () => {
 describe("companion", () => {
   it("offers word chips or passage chips", () => {
     expect(wordCount("acknowledged")).toBe(1);
-    expect(chipsFor("acknowledged").map((chip) => chip.label)).toEqual(["Meaning", "Use in a sentence", "Synonyms"]);
+    expect(chipsFor("acknowledged").map((chip) => chip.label)).toEqual(["Meaning", "Synonyms"]);
     expect(chipsFor("a truth universally acknowledged").map((chip) => chip.id)).toContain("author-intent");
   });
 

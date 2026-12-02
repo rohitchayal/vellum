@@ -33,10 +33,13 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@mozilla/readability": "^0.6.0",
     "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.3",
     "hono": "^4.13.20",
     "idb": "^8.0.4",
+    "linkedom": "^0.18.15",
+    "minisearch": "^7.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

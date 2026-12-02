@@ -1,0 +1,196 @@
+/**
+ * The Vault: every passage the reader keeps, with enough location to jump back
+ * to it. Pure helpers here (anchoring, grouping, Markdown) so they are tested
+ * without a browser. Ideas borrowed from Logseq's highlight-to-block model;
+ * no Logseq code is used.
+ */
+
+export type VaultAnswer = { intent: string; label: string; text: string };
+
+export type VaultItem = {
+  id: string;
+  bookId: string;
+  spineIndex: number;
+  /** Character offsets in the chapter's DOM text (all text nodes, whole chapter). */
+  start: number;
+  end: number;
+  text: string;
+  chapterTitle: string;
+  createdAt: number;
+  // Added with the Vault. Older highlights may not have them.
+  href?: string;
+  prefix?: string;
+  suffix?: string;
+  cfi?: string;
+  sourceTitle?: string;
+  sourceAuthor?: string;
+  sourceKind?: "book" | "article";
+  url?: string;
+  note?: string;
+  answer?: VaultAnswer;
+  updatedAt?: number;
+};
+
+export const CONTEXT_CHARS = 48;
+
+/** W3C TextQuoteSelector style context, used to re-find a passage if offsets drift. */
+export function quoteContext(text: string, start: number, end: number, size = CONTEXT_CHARS) {
+  return {
+    prefix: text.slice(Math.max(0, start - size), start),
+    suffix: text.slice(end, end + size),
+  };
+}
+
+/**
+ * Find a kept passage in a chapter's text. Exact offsets win when they still
+ * hold the quote; otherwise the best quote match by surrounding context and
+ * distance from the old offset. Whitespace differences are tolerated.
+ */
+export function locateQuote(text: string, item: Pick<VaultItem, "start" | "end" | "text" | "prefix" | "suffix">): { start: number; end: number } | null {
+  const quote = item.text;
+  if (!quote) return null;
+  if (norm(text.slice(item.start, item.end)) === norm(quote)) return { start: item.start, end: item.end };
+  // Whitespace-tolerant search finds exact matches too.
+  const hits = looseFind(text, quote);
+  if (!hits.length) return null;
+  let best = hits[0];
+  let bestScore = -Infinity;
+  for (const hit of hits) {
+    let score = 0;
+    if (item.prefix) score += overlapEnd(text.slice(Math.max(0, hit.start - item.prefix.length), hit.start), item.prefix) * 4;
+    if (item.suffix) score += overlapStart(text.slice(hit.end, hit.end + item.suffix.length), item.suffix) * 4;
+    score -= Math.abs(hit.start - item.start) / 1000;
+    if (score > bestScore) {
+      bestScore = score;
+      best = hit;
+    }
+  }
+  return best;
+}
+
+function norm(value: string) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function looseFind(text: string, quote: string): { start: number; end: number }[] {
+  const words = norm(quote).split(" ").map(escape);
+  if (!words.length) return [];
+  const re = new RegExp(words.join("\\s+"), "g");
+  const hits: { start: number; end: number }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) && hits.length < 200) hits.push({ start: match.index, end: match.index + match[0].length });
+  return hits;
+}
+
+function escape(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function overlapEnd(actual: string, wanted: string) {
+  let n = 0;
+  while (n < actual.length && n < wanted.length && actual[actual.length - 1 - n] === wanted[wanted.length - 1 - n]) n++;
+  return n;
+}
+
+function overlapStart(actual: string, wanted: string) {
+  let n = 0;
+  while (n < actual.length && n < wanted.length && actual[n] === wanted[n]) n++;
+  return n;
+}
+
+/**
+ * A readable EPUB CFI-style locator. It names the spine item (EPUB CFI step
+ * /6/2n) and the character range in the chapter's text. Jump-back uses the
+ * offsets and quote; this string is for export and interop.
+ */
+export function cfiFor(spineIndex: number, start: number, end: number): string {
+  return `epubcfi(/6/${(spineIndex + 1) * 2}!/4,:${start},:${end})`;
+}
+
+export type Source = { id: string; title: string; author: string; kind: "book" | "article"; url?: string; items: VaultItem[]; latest: number };
+
+export function groupBySource(items: VaultItem[], titles: Map<string, { title: string; author: string; kind?: "book" | "article"; url?: string }> = new Map()): Source[] {
+  const map = new Map<string, Source>();
+  for (const item of items) {
+    const known = titles.get(item.bookId);
+    let source = map.get(item.bookId);
+    if (!source) {
+      source = {
+        id: item.bookId,
+        title: known?.title || item.sourceTitle || "Untitled",
+        author: known?.author || item.sourceAuthor || "",
+        kind: known?.kind || item.sourceKind || "book",
+        url: known?.url || item.url,
+        items: [],
+        latest: 0,
+      };
+      map.set(item.bookId, source);
+    }
+    source.items.push(item);
+    source.latest = Math.max(source.latest, item.updatedAt || item.createdAt);
+  }
+  for (const source of map.values()) source.items.sort((a, b) => a.spineIndex - b.spineIndex || a.start - b.start);
+  return [...map.values()].sort((a, b) => b.latest - a.latest);
+}
+
+export function jumpLink(origin: string, item: Pick<VaultItem, "bookId" | "id">): string {
+  return `${origin.replace(/\/$/, "")}/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`;
+}
+
+export function fileName(title: string): string {
+  const base = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return `${base || "Untitled"}.md`;
+}
+
+function day(time: number): string {
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function yaml(value: string): string {
+  return JSON.stringify(value);
+}
+
+/**
+ * One Markdown page per source, readable by Logseq and Obsidian:
+ * YAML front matter, then one outline block per highlight with the quote,
+ * the note and the saved answer as child blocks, and a link back.
+ */
+export function sourceMarkdown(source: Source, origin: string): string {
+  const head = [
+    "---",
+    `title: ${yaml(source.title)}`,
+    source.author ? `author: ${yaml(source.author)}` : "",
+    `type: ${source.kind}`,
+    source.url ? `url: ${yaml(source.url)}` : "",
+    `source: ${yaml(`${origin.replace(/\/$/, "")}/read/${encodeURIComponent(source.id)}`)}`,
+    "tags: [vellum]",
+    "---",
+    "",
+  ].filter((line) => line !== "");
+  const blocks = source.items.map((item) => {
+    const lines = [`- > ${norm(item.text)}`];
+    const where = [item.chapterTitle, item.cfi || cfiFor(item.spineIndex, item.start, item.end)].filter(Boolean).join(" · ");
+    lines.push(`  - Location: ${where}`);
+    lines.push(`  - [Open in Vellum](${jumpLink(origin, item)})`);
+    if (item.note?.trim()) {
+      const [first, ...rest] = item.note.trim().replace(/\r/g, "").split("\n");
+      lines.push([`  - Note: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));
+    }
+    if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
+    lines.push(`  - Saved: [[${day(item.createdAt)}]]`);
+    return lines.join("\n");
+  });
+  return `${head.join("\n")}\n\n${blocks.join("\n")}\n`;
+}
+
+export function vaultMarkdownFiles(sources: Source[], origin: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const source of sources) {
+    let name = fileName(source.title);
+    let n = 2;
+    while (files[name]) name = fileName(`${source.title} ${n++}`);
+    files[name] = sourceMarkdown(source, origin);
+  }
+  return files;
+}

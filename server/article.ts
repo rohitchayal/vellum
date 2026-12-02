@@ -1,0 +1,161 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { Readability } from "@mozilla/readability";
+import { parseHTML } from "linkedom";
+
+export type Article = {
+  url: string;
+  title: string;
+  byline: string;
+  siteName: string;
+  excerpt: string;
+  html: string;
+  chars: number;
+};
+
+export class ArticleError extends Error {
+  constructor(message: string, public status = 422) {
+    super(message);
+  }
+}
+
+const MAX_BYTES = 5 * 1024 * 1024;
+const TIMEOUT_MS = 12_000;
+
+/** Fetch a page server-side and keep only the readable article. */
+export async function fetchArticle(raw: string, options: { allowPrivate?: boolean } = {}): Promise<Article> {
+  let url = parseUrl(raw);
+  let response: Response | null = null;
+  for (let hop = 0; hop < 5; hop++) {
+    await assertPublic(url, options.allowPrivate);
+    try {
+      response = await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          "user-agent": "Mozilla/5.0 (compatible; VellumReader/1.0; +https://vellum.local)",
+          accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+        },
+      });
+    } catch (error) {
+      const timeout = error instanceof Error && error.name === "TimeoutError";
+      throw new ArticleError(timeout ? "The page took too long to answer." : "The page could not be reached.", 502);
+    }
+    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
+      url = new URL(response.headers.get("location")!, url);
+      continue;
+    }
+    break;
+  }
+  if (!response || (response.status >= 300 && response.status < 400)) throw new ArticleError("The page redirected too many times.", 502);
+  if (!response.ok) throw new ArticleError(`The page answered with an error (${response.status}).`, 502);
+  const type = response.headers.get("content-type") || "";
+  if (type && !/html|xml/i.test(type)) throw new ArticleError("That link is not a web page with an article.");
+  const html = await readCapped(response);
+  return extractArticle(html, url.toString());
+}
+
+export function extractArticle(html: string, url: string): Article {
+  const { document } = parseHTML(html);
+  absolutize(document as unknown as Document, url);
+  const titleFallback = document.querySelector("title")?.textContent?.trim() || new URL(url).hostname;
+  const parsed = new Readability(document as unknown as Document, { charThreshold: 300, keepClasses: false }).parse();
+  const text = parsed?.textContent?.replace(/\s+/g, " ").trim() || "";
+  if (!parsed?.content || text.length < 200) throw new ArticleError("No readable article was found on that page.");
+  return {
+    url,
+    title: (parsed.title || titleFallback).trim().slice(0, 300),
+    byline: (parsed.byline || "").trim().slice(0, 200),
+    siteName: (parsed.siteName || new URL(url).hostname.replace(/^www\./, "")).trim().slice(0, 120),
+    excerpt: (parsed.excerpt || "").trim().slice(0, 400),
+    html: clean(parsed.content),
+    chars: text.length,
+  };
+}
+
+function parseUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(String(raw || "").trim());
+  } catch {
+    throw new ArticleError("That does not look like a link.", 400);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ArticleError("Only http and https links can be added.", 400);
+  return url;
+}
+
+async function assertPublic(url: URL, allowPrivate?: boolean) {
+  if (allowPrivate) return;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  let addresses: string[];
+  try {
+    addresses = isIP(host) ? [host] : (await lookup(host, { all: true })).map((entry) => entry.address);
+  } catch {
+    throw new ArticleError("That site could not be found.", 502);
+  }
+  if (!addresses.length || addresses.some(isPrivate)) throw new ArticleError("That address is not on the public web.", 400);
+}
+
+export function isPrivate(address: string): boolean {
+  const ip = address.toLowerCase();
+  if (ip === "::1" || ip === "::" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80")) return true;
+  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  const parts = v4.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) return false;
+  const [a, b] = parts;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+
+async function readCapped(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BYTES) {
+      await reader.cancel();
+      throw new ArticleError("That page is too large to import.", 413);
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.byteLength;
+  }
+  const charset = /charset=([\w-]+)/i.exec(response.headers.get("content-type") || "")?.[1] || "utf-8";
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
+}
+
+function absolutize(document: Document, base: string) {
+  for (const node of document.querySelectorAll("[src],[href]")) {
+    for (const attr of ["src", "href"]) {
+      const value = node.getAttribute(attr);
+      if (!value || value.startsWith("#") || value.startsWith("data:")) continue;
+      try {
+        node.setAttribute(attr, new URL(value, base).toString());
+      } catch { /* leave odd values alone */ }
+    }
+  }
+  for (const node of document.querySelectorAll("img[srcset], source[srcset]")) node.removeAttribute("srcset");
+}
+
+/** Readability output is already tidy. Strip anything active before it reaches the reader. */
+export function clean(html: string): string {
+  return html
+    .replace(/<(script|style|iframe|object|embed|form|noscript|svg)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(input|button|select|textarea|link|meta)\b[^>]*>/gi, "")
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s(?:style|class|id)\s*=\s*("[^"]*"|'[^']*')/gi, "")
+    .replace(/javascript:/gi, "")
+    .replace(/<a\b/gi, '<a target="_blank" rel="noopener noreferrer"')
+    .trim();
+}

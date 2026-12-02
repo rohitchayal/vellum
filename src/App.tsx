@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
+import { VaultPage } from "./vault/VaultPage";
 import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
 
 function pathOf() {
-  return window.location.pathname;
+  return window.location.pathname + window.location.search;
 }
 
 export function App() {
@@ -36,8 +37,10 @@ export function App() {
     void putSettings(next);
   };
 
-  const readMatch = path.match(/^\/read\/([^/]+)/);
-  const bookId = readMatch?.[1];
+  const [pathname, search = ""] = path.split("?");
+  const readMatch = pathname.match(/^\/read\/([^/]+)/);
+  const bookId = readMatch ? decodeURIComponent(readMatch[1]) : undefined;
+  const jump = new URLSearchParams(search).get("hl") || undefined;
 
   if (books === null) return <div className="app"><p className="note" style={{ padding: 28 }}>Opening your library…</p></div>;
 
@@ -46,7 +49,10 @@ export function App() {
     if (!book) return <Missing onBack={() => go("/")} />;
     return (
       <ReaderPage
+        key={`${book.id}:${jump || ""}`}
         book={book}
+        jump={jump}
+        onVault={() => go("/vault")}
         settings={settings}
         onSettings={updateSettings}
         onBack={() => go("/")}
@@ -55,7 +61,11 @@ export function App() {
     );
   }
 
-  return <LibraryPage books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError} />;
+  if (pathname === "/vault") {
+    return <VaultPage books={books} onBack={() => go("/")} onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)} />;
+  }
+
+  return <LibraryPage onVault={() => go("/vault")} books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError} />;
 }
 
 function Missing({ onBack }: { onBack: () => void }) {
@@ -74,6 +84,6 @@ export async function refreshBook(id: string, setBooks: (value: BookRecord[] | (
 
 declare global {
   interface Window {
-    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number };
+    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number };
   }
 }

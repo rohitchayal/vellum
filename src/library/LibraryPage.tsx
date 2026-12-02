@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { importArticle } from "./importArticle";
 import { importBook } from "./importBook";
 import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
 import { dressPile, knownPose, knownType } from "../spine/palette";
@@ -14,6 +15,7 @@ export function LibraryPage({
   onOpen,
   error,
   setError,
+  onVault,
 }: {
   books: BookRecord[];
   setBooks: (value: BookRecord[] | ((rows: BookRecord[] | null) => BookRecord[] | null)) => void;
@@ -22,8 +24,13 @@ export function LibraryPage({
   onOpen: (id: string) => void;
   error: string;
   setError: (value: string) => void;
+  onVault?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [link, setLink] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [loupe, setLoupe] = useState<Loupe | null>(null);
@@ -74,6 +81,26 @@ export function LibraryPage({
       setError(reason instanceof Error ? reason.message : "That book could not be added.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function addLink() {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    setLinkError("");
+    try {
+      const article = await importArticle(link);
+      setBooks((rows) => {
+        const current = rows || [];
+        return current.some((item) => item.id === article.id) ? current : [article, ...current];
+      });
+      setLink("");
+      setLinkOpen(false);
+      onOpen(article.id);
+    } catch (reason) {
+      setLinkError(reason instanceof Error ? reason.message : "That page could not be added.");
+    } finally {
+      setLinkBusy(false);
     }
   }
 
@@ -280,10 +307,19 @@ export function LibraryPage({
               onClick={() => onSettings({ ...settings, view: settings.view === "covers" ? "piles" : "covers" })}
             ><i /></button>
           </div>
+          {onVault ? <button className="add quiet-add" onClick={onVault}>Vault</button> : null}
+          <button className="add quiet-add" onClick={() => { setLinkOpen((value) => !value); setLinkError(""); }} aria-expanded={linkOpen}>Add link</button>
           <button className="add" onClick={() => input.current?.click()}>Add</button>
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
         </div>
       </header>
+      {linkOpen ? (
+        <form className="link-form" data-testid="link-form" onSubmit={(event) => { event.preventDefault(); void addLink(); }}>
+          <input autoFocus type="url" inputMode="url" value={link} placeholder="Paste a link to an article" aria-label="Article link" onChange={(event) => setLink(event.target.value)} disabled={linkBusy} />
+          <button type="submit" className="btn" disabled={linkBusy || !link.trim()}>{linkBusy ? "Fetching…" : "Open"}</button>
+          {linkError ? <p className="link-error" role="alert" data-testid="link-error">{linkError}</p> : null}
+        </form>
+      ) : null}
       <div ref={stageRef} className={`stage${settings.view === "piles" && books.length ? " stage-piles" : ""}`} data-testid={settings.view === "piles" ? "piles" : "covers"}>
         {books.length === 0 ? (
           <div className="empty">

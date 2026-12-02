@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import type { VaultItem } from "../../shared/vault";
 
 export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string };
 
@@ -15,18 +16,15 @@ export type BookRecord = {
   spine: { href: string; title: string; chars: number }[];
   toc: { title: string; href: string; spineIndex: number }[];
   coverMime?: string;
+  kind?: "book" | "article";
+  url?: string;
+  siteName?: string;
 };
 
-export type Highlight = {
-  id: string;
-  bookId: string;
-  spineIndex: number;
-  start: number;
-  end: number;
-  text: string;
-  chapterTitle: string;
-  createdAt: number;
-};
+/** A highlight is a Vault item: quote, source, location, note, saved answer. */
+export type Highlight = VaultItem;
+
+export type ChapterSummary = { key: string; bookId: string; spineIndex: number; summary: string; createdAt: number };
 
 export type Settings = { theme: "light" | "sepia" | "dark"; fontSize: number; view: "piles" | "covers" };
 
@@ -35,19 +33,26 @@ interface Schema extends DBSchema {
   highlights: { key: string; value: Highlight; indexes: { bookId: string } };
   blobs: { key: string; value: ArrayBuffer };
   kv: { key: string; value: Settings };
+  summaries: { key: string; value: ChapterSummary; indexes: { bookId: string } };
 }
 
 let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<Schema>("vellum", 1, {
-      upgrade(database) {
-        database.createObjectStore("books");
-        const highlights = database.createObjectStore("highlights");
-        highlights.createIndex("bookId", "bookId");
-        database.createObjectStore("blobs");
-        database.createObjectStore("kv");
+    dbPromise = openDB<Schema>("vellum", 2, {
+      upgrade(database, oldVersion) {
+        if (oldVersion < 1) {
+          database.createObjectStore("books");
+          const highlights = database.createObjectStore("highlights");
+          highlights.createIndex("bookId", "bookId");
+          database.createObjectStore("blobs");
+          database.createObjectStore("kv");
+        }
+        if (oldVersion < 2) {
+          const summaries = database.createObjectStore("summaries");
+          summaries.createIndex("bookId", "bookId");
+        }
       },
     });
   }
@@ -82,6 +87,26 @@ export async function listHighlights(bookId: string): Promise<Highlight[]> {
 
 export async function putHighlight(highlight: Highlight): Promise<void> {
   await (await db()).put("highlights", highlight, highlight.id);
+}
+
+export async function listAllHighlights(): Promise<Highlight[]> {
+  return (await db()).getAll("highlights");
+}
+
+export async function getHighlight(id: string): Promise<Highlight | undefined> {
+  return (await db()).get("highlights", id);
+}
+
+export async function deleteHighlight(id: string): Promise<void> {
+  await (await db()).delete("highlights", id);
+}
+
+export async function getSummary(bookId: string, spineIndex: number): Promise<ChapterSummary | undefined> {
+  return (await db()).get("summaries", `${bookId}:${spineIndex}`);
+}
+
+export async function putSummary(summary: ChapterSummary): Promise<void> {
+  await (await db()).put("summaries", summary, summary.key);
 }
 
 export async function getSettings(): Promise<Settings> {

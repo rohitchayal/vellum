@@ -6,22 +6,25 @@ export type Intent =
   | "explain"
   | "learn"
   | "why"
+  | "example"
   | "freeform";
 
 export type Chip = { id: Intent; label: string };
 
+// A few ready-made questions. Nothing is asked until one is tapped.
 const WORD: Chip[] = [
   { id: "meaning", label: "Meaning" },
-  { id: "sentence", label: "Use in a sentence" },
   { id: "synonyms", label: "Synonyms" },
 ];
 
 const PASSAGE: Chip[] = [
-  { id: "author-intent", label: "What is the author trying to say?" },
+  { id: "author-intent", label: "What is the author saying?" },
   { id: "explain", label: "Explain simply" },
   { id: "learn", label: "Learn more" },
-  { id: "why", label: "Why does this matter?" },
+  { id: "example", label: "Example" },
 ];
+
+export const INTENTS: Intent[] = ["meaning", "sentence", "synonyms", "author-intent", "explain", "learn", "why", "example", "freeform"];
 
 export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;

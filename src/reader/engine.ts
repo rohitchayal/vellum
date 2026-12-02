@@ -23,7 +23,10 @@ export function readerDocument(body: string, theme: ThemeName, fontPx: number): 
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;}
     #flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}
-    ::highlight(vellum){background:rgba(214,168,52,.48);color:inherit;}
+    ::highlight(vellum){background:rgba(214,168,52,.34);color:inherit;}
+    ::highlight(vellum-flash){background:rgba(196,128,40,.62);color:inherit;}
+    .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
+    #flow .byline::first-letter{float:none;font-size:inherit;padding:0;font-weight:inherit;}
   </style></head><body><div id="scroller"><div id="flow">${body}</div></div></body></html>`;
 }
 
@@ -110,4 +113,28 @@ export function surrounding(root: HTMLElement, start: number, end: number): stri
   const from = Math.max(0, start - 280);
   const to = Math.min(text.length, end + 280);
   return text.slice(from, to);
+}
+
+export function paintFlash(frame: HTMLIFrameElement, range: Range | null): void {
+  const doc = frame.contentDocument;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void } } }) | null;
+  if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
+  if (range) view.CSS.highlights.set("vellum-flash", new view.Highlight(range));
+  else view.CSS.highlights.delete("vellum-flash");
+}
+
+/** The column (page) that holds the start of a range. */
+export function pageOfRange(frame: HTMLIFrameElement, range: Range, column: number, gap: number, pages: number): number {
+  const scroller = frame.contentDocument?.getElementById("scroller");
+  const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
+  const rect = rects[0] || range.getBoundingClientRect();
+  if (!scroller || !rect) return 0;
+  const x = rect.left + scroller.scrollLeft + 1;
+  return Math.min(Math.max(0, pages - 1), Math.max(0, Math.floor(x / (column + gap))));
+}
+
+/** Text of a chunk of chapter HTML exactly as the reader's text nodes will hold it. */
+export function textOfHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(`<!doctype html><html><body><div id="flow">${html}</div></body></html>`, "text/html");
+  return doc.getElementById("flow")?.textContent || "";
 }

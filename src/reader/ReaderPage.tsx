@@ -1,14 +1,34 @@
-import { useEffect, useRef, useState } from "react";
-import { chipsFor, isLocalIntent, type Intent } from "../../shared/chips";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
+import { contextWindow } from "../../shared/prompts";
+import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
+import { ARTICLE_FILE } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { listHighlights, putBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
+import { getHighlight, listHighlights, putBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
-import { layoutFrame, offsetFromPage, offsetsOf, pageFromOffset, paintHighlights, rangeFromOffsets, readerDocument, showPage, surrounding, COLUMN_GAP } from "./engine";
+import { backfillSummaries, storySoFar } from "./context";
+import {
+  layoutFrame,
+  offsetFromPage,
+  offsetsOf,
+  pageFromOffset,
+  pageOfRange,
+  paintFlash,
+  paintHighlights,
+  rangeFromOffsets,
+  readerDocument,
+  showPage,
+  textOfHtml,
+  COLUMN_GAP,
+} from "./engine";
 
-type Selection = { text: string; start: number; end: number; x: number; y: number; bottom: number };
+/** A live selection. start/end are offsets in the whole chapter's text. */
+type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
+type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string };
+type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
 
 function useNarrow() {
   const query = "(max-width: 800px)";
@@ -28,23 +48,29 @@ export function ReaderPage({
   onSettings,
   onBack,
   onBook,
+  onVault,
+  jump,
 }: {
   book: BookRecord;
   settings: Settings;
   onSettings: (settings: Settings) => void;
   onBack: () => void;
   onBook: (book: BookRecord) => void;
+  onVault?: () => void;
+  jump?: string;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const [spineIndex, setSpineIndex] = useState(book.locator?.spineIndex || 0);
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const [chapterTitle, setChapterTitle] = useState(book.locator?.chapterTitle || book.spine[0]?.title || "");
   const [ready, setReady] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [intent, setIntent] = useState<Intent | null>(null);
-  const [answer, setAnswer] = useState("");
-  const [streaming, setStreaming] = useState(false);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [saved, setSaved] = useState<Highlight | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean } | null>(null);
   const [panel, setPanel] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -53,11 +79,21 @@ export function ReaderPage({
   const [question, setQuestion] = useState("");
   const [notice, setNotice] = useState("");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
+  const [flashId, setFlashId] = useState("");
   const narrow = useNarrow();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
+  const partsCache = useRef(new Map<number, Parts>());
+  const chunk = useRef({ spineIndex: 0, textStart: 0 });
+  const highlightsRef = useRef<Highlight[]>([]);
+  const selectionRef = useRef<Selection | null>(null);
+  const askToken = useRef(0);
+  const flashTimers = useRef<number[]>([]);
   const pageRef = useRef(page);
   pageRef.current = page;
+  highlightsRef.current = highlights;
+  selectionRef.current = selection;
+  const article = book.kind === "article";
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -77,11 +113,8 @@ export function ReaderPage({
   }, [ready]);
 
   useEffect(() => {
-    listHighlights(book.id).then(setHighlights).catch(() => setHighlights([]));
-  }, [book.id]);
-
-  useEffect(() => {
     fetch("/api/health").then((response) => response.json()).then((body: { companion?: boolean }) => setAiReady(Boolean(body.companion))).catch(() => setAiReady(false));
+    return () => flashTimers.current.forEach((timer) => window.clearTimeout(timer));
   }, []);
 
   useEffect(() => {
@@ -89,11 +122,27 @@ export function ReaderPage({
     const started = performance.now();
     setReady(false);
     (async () => {
-      const bytes = await loadBytes(book.id, "book.epub");
-      if (!bytes || cancel) return;
-      await openBuffer(book.id, bytes);
+      const rows = await listHighlights(book.id).catch(() => [] as Highlight[]);
       if (cancel) return;
-      await showChapter(spineIndex, book.locator?.spineIndex === spineIndex ? book.locator.charOffset : 0, started);
+      highlightsRef.current = rows;
+      setHighlights(rows);
+      if (!article) {
+        const bytes = await loadBytes(book.id, "book.epub");
+        if (!bytes || cancel) {
+          if (!bytes) setNotice("This book's file is missing from this device.");
+          return;
+        }
+        await openBuffer(book.id, bytes);
+        if (cancel) return;
+      }
+      const target = jump ? await getHighlight(jump).catch(() => undefined) : undefined;
+      if (target && target.bookId === book.id) {
+        await jumpTo(target, started);
+        window.history.replaceState({}, "", `/read/${encodeURIComponent(book.id)}`);
+        return;
+      }
+      const start = book.locator?.spineIndex === spineIndex ? book.locator.charOffset : 0;
+      await showChapter(spineIndex, start, started);
     })().catch((error) => setNotice(error instanceof Error ? error.message : "The book could not be opened."));
     return () => { cancel = true; };
     // Open once per book. Chapter changes call showChapter directly.
@@ -110,17 +159,50 @@ export function ReaderPage({
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
         event.preventDefault();
         void turn(-1);
-      } else if (event.key === "Escape") onBack();
+      } else if (event.key === "Escape") {
+        if (selectionRef.current) closeSelection();
+        else onBack();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // Place the popover next to the selection once its size is known.
+  useLayoutEffect(() => {
+    if (!selection) {
+      setPopPos(null);
+      return;
+    }
+    const pop = popRef.current;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(narrow ? 380 : 360, vw - 24);
+    const height = pop?.offsetHeight || 120;
+    const centre = (selection.left + selection.right) / 2;
+    const left = Math.round(Math.min(Math.max(12, centre - width / 2), vw - width - 12));
+    // On touch screens iOS draws its own menu above the selection, so go below first.
+    const roomBelow = vh - selection.bottom - 16;
+    const roomAbove = selection.top - 16;
+    const preferBelow = narrow || roomAbove < height + 12;
+    const below = preferBelow ? roomBelow >= Math.min(height, 160) || roomBelow > roomAbove : !(roomAbove >= height + 12);
+    const top = below
+      ? Math.round(Math.min(selection.bottom + 12, vh - height - 12))
+      : Math.round(Math.max(12, selection.top - height - 12));
+    setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below ? prev : { left, top: Math.max(8, top), width, below }));
+  }, [selection, ask, saved, narrow]);
 
   async function chapterHtml(index: number): Promise<string> {
     const cached = cache.current.get(index);
     if (cached) return cached;
     const item = book.spine[index];
     if (!item) return "";
+    if (article) {
+      const bytes = await loadBytes(book.id, ARTICLE_FILE);
+      const html = bytes ? sanitize(new TextDecoder().decode(bytes)) : "<p>This article is missing from this device.</p>";
+      cache.current.set(index, html);
+      return html;
+    }
     const raw = await readText(book.id, item.href);
     const body = sanitize(extractBody(raw));
     const hrefs = assetHrefs(body);
@@ -135,23 +217,48 @@ export function ReaderPage({
     const html = rewriteHrefs(body, map);
     cache.current.set(index, html);
     if (!cache.current.has(index + 1) && book.spine[index + 1]) {
-      readText(book.id, book.spine[index + 1].href).then((next) => cache.current.set(index + 1, sanitize(extractBody(next)))).catch(() => undefined);
+      readText(book.id, book.spine[index + 1].href).then((next) => {
+        if (!cache.current.has(index + 1)) cache.current.set(index + 1, sanitize(extractBody(next)));
+      }).catch(() => undefined);
     }
     return html;
   }
 
-  async function showChapter(index: number, offset: number, started = performance.now(), prefs = settings) {
+  /** The chapter split into the windows the reader lays out, with each window's place in the chapter's text. */
+  async function chapterParts(index: number): Promise<Parts> {
+    const hit = partsCache.current.get(index);
+    if (hit) return hit;
+    const html = await chapterHtml(index);
+    let at = 0;
+    const chunks = splitHtml(html).map((part) => {
+      const text = textOfHtml(part.html);
+      const entry = { html: part.html, textStart: at, textLength: text.length, text };
+      at += text.length;
+      return entry;
+    });
+    const parts = { chunks: chunks.map(({ html: h, textStart, textLength }) => ({ html: h, textStart, textLength })), fullText: chunks.map((entry) => entry.text).join("") };
+    partsCache.current.set(index, parts);
+    return parts;
+  }
+
+  async function showChapter(index: number, offset: number, started = performance.now(), prefs = settings, textTarget?: number) {
     const frame = frameRef.current;
     if (!frame) return;
     const html = await chapterHtml(index);
+    const parts = await chapterParts(index);
     const plain = chapterPlain(html);
-    const chunks = splitHtml(html);
-    const ratio = plain.length ? offset / plain.length : 0;
-    const chunk = chunks[Math.min(chunks.length - 1, Math.floor(ratio * chunks.length))] || chunks[0];
+    let part = parts.chunks[0];
+    if (textTarget !== undefined) {
+      part = parts.chunks.find((entry) => textTarget < entry.textStart + entry.textLength) || parts.chunks[parts.chunks.length - 1];
+    } else {
+      const ratio = plain.length ? offset / plain.length : 0;
+      part = parts.chunks[Math.min(parts.chunks.length - 1, Math.floor(ratio * parts.chunks.length))] || parts.chunks[0];
+    }
+    chunk.current = { spineIndex: index, textStart: part.textStart };
     const title = book.spine[index]?.title || `Chapter ${index + 1}`;
     setChapterTitle(title);
     setSpineIndex(index);
-    frame.srcdoc = readerDocument(chunk.html, prefs.theme, prefs.fontSize);
+    frame.srcdoc = readerDocument(part.html, prefs.theme, prefs.fontSize);
     setReady(false);
     await new Promise<void>((resolve) => {
       let tries = 0;
@@ -164,14 +271,14 @@ export function ReaderPage({
           }
           layout.current = { column: measured.column, gap: measured.gap, chars: Math.max(1, plain.length) };
           const localPages = measured.pages;
-          const nextPage = pageFromOffset(offset, plain.length, localPages);
+          const nextPage = textTarget !== undefined ? 0 : pageFromOffset(offset, plain.length, localPages);
           showPage(frame, nextPage, measured.column, measured.gap);
           setPages(localPages);
           setPage(nextPage);
-          apply(frame);
+          apply(frame, index);
           setReady(true);
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };
-          void remember(index, offset, title, plain.length);
+          if (textTarget === undefined) void remember(index, offset, title, plain.length);
           resolve();
         };
         place();
@@ -179,51 +286,96 @@ export function ReaderPage({
     });
   }
 
-  function apply(frame: HTMLIFrameElement) {
+  function repaint(frame: HTMLIFrameElement | null, index: number, rows = highlightsRef.current) {
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root) return;
+    const base = chunk.current.textStart;
+    const ranges = rows
+      .filter((item) => item.spineIndex === index)
+      .map((item) => rangeFromOffsets(root, item.start - base, item.end - base))
+      .filter((range): range is Range => Boolean(range) && !range!.collapsed);
+    paintHighlights(frame, ranges);
+  }
+
+  function apply(frame: HTMLIFrameElement, index: number) {
     const root = frame.contentDocument?.getElementById("flow");
     if (!root) return;
-    const ranges = highlights.filter((item) => item.spineIndex === spineIndex).map((item) => rangeFromOffsets(root, item.start, item.end)).filter((range): range is Range => Boolean(range));
-    paintHighlights(frame, ranges);
+    repaint(frame, index);
     const doc = frame.contentDocument;
     if (!doc) return;
+    let last = "";
     const report = () => {
       const sel = doc.getSelection();
-      const text = sel?.toString().trim() || "";
+      const text = sel?.toString().replace(/\s+/g, " ").trim() || "";
       if (!text || !sel || sel.rangeCount === 0) return;
       const range = sel.getRangeAt(0);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
       const rect = range.getBoundingClientRect();
+      const first = rects[0] || rect;
+      const lastRect = rects[rects.length - 1] || rect;
       const box = frame.getBoundingClientRect();
-      const offsets = offsetsOf(root, range);
-      const next = { text, ...offsets, x: box.left + rect.left, y: box.top + rect.top, bottom: box.top + rect.bottom };
-      setSelection(next);
-      setPanel(true);
-      const chips = chipsFor(text);
-      if (chips[0].id === "meaning") {
-        setIntent("meaning");
-        void answerLocal("meaning", text);
-      } else {
-        setIntent(null);
-        setAnswer("");
+      const local = offsetsOf(root, range);
+      const base = chunk.current.textStart;
+      const key = `${local.start}:${local.end}`;
+      const next: Selection = {
+        text,
+        start: local.start + base,
+        end: local.end + base,
+        left: box.left + Math.max(0, Math.min(first.left, rect.left)),
+        right: box.left + Math.min(box.width, Math.max(lastRect.right, rect.right)),
+        top: box.top + rect.top,
+        bottom: box.top + rect.bottom,
+      };
+      if (key === last && selectionRef.current) {
+        setSelection((prev) => (prev ? { ...prev, ...next } : next));
+        return;
       }
+      last = key;
+      askToken.current++;
+      setSelection(next);
+      setAsk(null);
+      setSaved(null);
+      setNoteDraft("");
     };
-    doc.addEventListener("mouseup", report);
-    doc.addEventListener("touchend", () => window.setTimeout(report, 30));
+    let timer = 0;
+    doc.addEventListener("mouseup", () => window.setTimeout(report, 0));
+    doc.addEventListener("touchend", () => window.setTimeout(report, 60));
+    // iOS adjusts the selection with handles after touchend; follow it quietly.
+    doc.addEventListener("selectionchange", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (doc.getSelection()?.toString().trim()) report();
+      }, 320);
+    });
     doc.addEventListener("click", (event) => {
-      const target = event.target as HTMLElement;
       if (doc.getSelection()?.toString().trim()) return;
+      if (selectionRef.current) {
+        last = "";
+        closeSelection();
+        return;
+      }
       const x = event.clientX;
       const width = doc.documentElement.clientWidth;
       if (x < width * 0.28) void turn(-1);
       else if (x > width * 0.72) void turn(1);
-      else target;
     });
+  }
+
+  function closeSelection() {
+    askToken.current++;
+    setSelection(null);
+    setAsk((prev) => (prev?.origin === "chip" ? null : prev));
+    setSaved(null);
+    setNoteDraft("");
+    frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
   }
 
   async function turn(delta: number) {
     const frame = frameRef.current;
     if (!frame || !ready) return;
+    if (selectionRef.current) closeSelection();
     const started = performance.now();
-    let next = page + delta;
+    const next = page + delta;
     if (next < 0) {
       if (spineIndex === 0) return;
       await showChapter(spineIndex - 1, Number.MAX_SAFE_INTEGER);
@@ -252,42 +404,84 @@ export function ReaderPage({
     await putBook(next);
   }
 
-  async function answerLocal(kind: Intent, text: string) {
-    const word = text.trim();
-    if (kind === "synonyms") {
-      const list = synonymsFor(word);
-      setAnswer(list.length ? list.join(", ") : "No synonyms are stored for this word.");
-      setStreaming(false);
-      return;
-    }
-    const entry = await lookup(word);
-    if (!entry) {
-      setAnswer("This word is not in the offline dictionary.");
-      return;
-    }
-    if (kind === "sentence") setAnswer(entry.e || `“${word}” appears here in the sense of ${entry.d}`);
-    else setAnswer(entry.d);
-    setStreaming(false);
+  /** Open the chapter that holds a kept passage, turn to its page, and flash it. */
+  async function jumpTo(item: Highlight, started = performance.now()) {
+    const parts = await chapterParts(item.spineIndex);
+    const found = locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
+    await showChapter(item.spineIndex, 0, started, settings, found.start);
+    const frame = frameRef.current;
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root) return;
+    const base = chunk.current.textStart;
+    const range = rangeFromOffsets(root, found.start - base, found.end - base);
+    if (!range) return;
+    const measured = layoutFrame(frame);
+    layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
+    const target = pageOfRange(frame, range, measured.column, measured.gap, measured.pages);
+    showPage(frame, target, measured.column, measured.gap);
+    setPages(measured.pages);
+    setPage(target);
+    const plain = layout.current.chars;
+    void remember(item.spineIndex, offsetFromPage(target, plain, measured.pages), book.spine[item.spineIndex]?.title || "", plain);
+    flash(frame, range, item.id, target);
   }
 
-  async function ask(kind: Intent, text: string, freeform?: string) {
-    setIntent(kind);
-    setPanel(true);
-    if (isLocalIntent(kind)) {
-      await answerLocal(kind, text);
-      return;
+  function flash(frame: HTMLIFrameElement, range: Range, id: string, target: number) {
+    flashTimers.current.forEach((timer) => window.clearTimeout(timer));
+    const rect = range.getBoundingClientRect();
+    const width = frame.contentDocument?.documentElement.clientWidth || frame.clientWidth;
+    window.__vellumFlash = { id, text: range.toString(), page: target, inView: rect.left >= -2 && rect.left < width, at: Date.now() };
+    setFlashId(id);
+    const steps = [true, false, true, false, true];
+    flashTimers.current = steps.map((on, i) => window.setTimeout(() => paintFlash(frame, on ? range : null), i * 320));
+    flashTimers.current.push(window.setTimeout(() => {
+      paintFlash(frame, null);
+      setFlashId("");
+    }, 2200));
+  }
+
+  async function answerLocal(kind: Intent, text: string): Promise<string | null> {
+    const word = text.trim().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
+    if (kind === "synonyms") {
+      const list = synonymsFor(word);
+      return list.length ? list.join(", ") : null;
+    }
+    if (kind === "meaning") {
+      const entry = await lookup(word);
+      return entry ? entry.d : null;
+    }
+    return null;
+  }
+
+  async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string) {
+    const token = ++askToken.current;
+    const live = () => token === askToken.current;
+    setAsk({ origin, intent: kind, label, answer: "", streaming: true, error: "" });
+    setNotice("");
+    if (kind === "meaning" || kind === "synonyms") {
+      const local = await answerLocal(kind, text);
+      if (!live()) return;
+      if (local) {
+        setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "" });
+        return;
+      }
     }
     if (aiReady === false) {
-      setAnswer("AI not configured.");
-      setStreaming(false);
-      setNotice("");
+      setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "AI not configured." });
       return;
     }
-    setAnswer("");
-    setStreaming(true);
-    setNotice("");
-    const root = frameRef.current?.contentDocument?.getElementById("flow");
-    const around = root && selection ? surrounding(root, selection.start, selection.end) : root?.innerText.slice(0, 1200) || "";
+    const sel = selectionRef.current;
+    let surroundingText = "";
+    try {
+      const parts = await chapterParts(spineIndex);
+      if (sel) surroundingText = contextWindow(parts.fullText, sel.start, sel.end);
+      else {
+        const length = parts.chunks.find((entry) => entry.textStart === chunk.current.textStart)?.textLength || 0;
+        const at = chunk.current.textStart + Math.round((page / Math.max(1, pages)) * length);
+        surroundingText = contextWindow(parts.fullText, at, at);
+      }
+    } catch { /* fall back to no window */ }
+    const story = await storySoFar(book, spineIndex).catch(() => "");
     try {
       await streamAnswer({
         intent: kind,
@@ -295,52 +489,136 @@ export function ReaderPage({
         bookAuthor: book.author,
         chapterTitle,
         selectedText: text,
-        surroundingText: around,
+        surroundingText,
+        storySoFar: story || undefined,
         question: freeform,
-      }, (delta) => setAnswer((current) => current + delta));
+        bookId: book.id,
+        contextMode: "window",
+      }, (delta) => {
+        if (live()) setAsk((prev) => (prev ? { ...prev, answer: prev.answer + delta } : prev));
+      }, (done) => {
+        const tokens = done.inputTokens || done.estimatedTokens || 0;
+        window.__vellumTokens = [...(window.__vellumTokens || []), { kind: `tap:${kind}`, tokens }];
+      });
+      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
-      if (message === "AI not configured.") setAnswer(message);
-      else setNotice(message);
-    } finally {
-      setStreaming(false);
+      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, error: message } : prev));
     }
+    // Make the next tap richer without making this one wait.
+    void backfillSummaries(book, spineIndex, async (index) => (await chapterParts(index)).fullText);
   }
 
-  async function saveHighlight() {
-    if (!selection) return;
+  async function saveToVault() {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const parts = await chapterParts(spineIndex).catch(() => null);
+    const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
+    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && ask.answer ? { intent: ask.intent, label: ask.label, text: ask.answer } : undefined;
     const highlight: Highlight = {
       id: crypto.randomUUID(),
       bookId: book.id,
       spineIndex,
-      start: selection.start,
-      end: selection.end,
-      text: selection.text,
+      start: sel.start,
+      end: sel.end,
+      text: sel.text,
       chapterTitle,
       createdAt: Date.now(),
+      href: book.spine[spineIndex]?.href,
+      prefix: context.prefix,
+      suffix: context.suffix,
+      cfi: cfiFor(spineIndex, sel.start, sel.end),
+      sourceTitle: book.title,
+      sourceAuthor: book.author,
+      sourceKind: article ? "article" : "book",
+      url: book.url,
+      answer: keepAnswer,
     };
     await putHighlight(highlight);
-    const next = [...highlights, highlight];
+    const next = [...highlightsRef.current, highlight];
+    highlightsRef.current = next;
     setHighlights(next);
-    const frame = frameRef.current;
-    const root = frame?.contentDocument?.getElementById("flow");
-    if (frame && root) {
-      const ranges = next.filter((item) => item.spineIndex === spineIndex).map((item) => rangeFromOffsets(root, item.start, item.end)).filter((range): range is Range => Boolean(range));
-      paintHighlights(frame, ranges);
-    }
+    setSaved(highlight);
+    repaint(frameRef.current, spineIndex, next);
   }
 
-  const chips = selection ? chipsFor(selection.text) : [];
-  const shown = answer || (aiReady === false && chips[0] && !isLocalIntent(chips[0].id) ? "AI not configured." : "");
-  const popoverTop = selection ? Math.max(8, selection.y - 132) : 0;
+  async function updateSaved(patch: Partial<Highlight>) {
+    if (!saved) return;
+    const next = { ...saved, ...patch, updatedAt: Date.now() };
+    await putHighlight(next);
+    setSaved(next);
+    const rows = highlightsRef.current.map((item) => (item.id === next.id ? next : item));
+    highlightsRef.current = rows;
+    setHighlights(rows);
+  }
+
+  const chips: Chip[] = selection ? chipsFor(selection.text) : [];
+  const chipAsk = ask?.origin === "chip" ? ask : null;
+  const panelAsk = ask?.origin === "panel" ? ask : null;
+  const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && chipAsk.answer;
+
+  const popover = selection && chips.length ? (
+    <div
+      ref={popRef}
+      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}`}
+      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: popPos?.width }}
+      data-testid="chips"
+      role="dialog"
+      aria-label="Ask about the selection"
+      onMouseDown={(event) => { if ((event.target as HTMLElement).tagName !== "INPUT") event.preventDefault(); }}
+    >
+      <div className="pop-chips">
+        {chips.map((chip) => (
+          <button key={chip.id} className={chipAsk?.intent === chip.id ? "chip on" : "chip"} onClick={() => void runAsk("chip", chip.id, chip.label, selection.text)}>{chip.label}</button>
+        ))}
+      </div>
+      {chipAsk ? (
+        <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
+          {chipAsk.error ? <p className="pop-error" data-testid="answer">{chipAsk.error}</p> : (
+            <p data-testid="answer">{chipAsk.answer}{chipAsk.streaming ? <span className="caret" /> : null}</p>
+          )}
+        </div>
+      ) : null}
+      <div className="pop-foot">
+        {saved ? (
+          <>
+            <span className="pop-saved" data-testid="saved">Saved to Vault</span>
+            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: chipAsk!.answer } })}>Keep answer</button> : null}
+            {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
+          </>
+        ) : (
+          <button className="pop-save" data-testid="save-vault" onClick={() => void saveToVault()}>Save to Vault</button>
+        )}
+      </div>
+      {saved ? (
+        <form className="pop-note" onSubmit={(event) => { event.preventDefault(); void updateSaved({ note: noteDraft.trim() }); (event.currentTarget.querySelector("input") as HTMLInputElement | null)?.blur(); }}>
+          <input value={noteDraft} placeholder={saved.note ? "Note saved" : "Add a note"} aria-label="Note" onChange={(event) => setNoteDraft(event.target.value)} onBlur={() => { if (noteDraft.trim() && noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() }); }} />
+        </form>
+      ) : null}
+    </div>
+  ) : null;
+
+  const companion = (
+    <>
+      <div className="kicker">Companion</div>
+      <h2>{book.title}</h2>
+      <p className="where">{book.author} · {chapterTitle}</p>
+      <div className="answer" data-testid="panel-answer">{panelAsk?.error || panelAsk?.answer || (aiReady === false ? "AI not configured." : "Ask anything about this page.")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+      {notice ? <p className="note">{notice}</p> : null}
+      <form className="composer" onSubmit={(event) => { event.preventDefault(); if (!question.trim()) return; void runAsk("panel", "freeform", "Question", selection?.text || "", question); setQuestion(""); }}>
+        <textarea value={question} placeholder="Ask about this page" aria-label="Ask about this page" onChange={(event) => setQuestion(event.target.value)} />
+        <button type="submit">Send</button>
+      </form>
+    </>
+  );
 
   return (
-    <div className="reader" data-theme={settings.theme} data-testid="reader">
+    <div className="reader" data-theme={settings.theme} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
       <header className="reader-bar">
         <button onClick={onBack}>‹ Library</button>
         <div className="chapter">{chapterTitle}</div>
         <div className="reader-actions">
-          <button onClick={() => { setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button>
+          {!article ? <button onClick={() => { setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button> : null}
           <button className={settingsOpen ? "on" : ""} onClick={() => { setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
           <button className={panel ? "on" : ""} onClick={() => setPanel((value) => !value)}>Companion</button>
           <button onClick={() => setHighlightsOpen(true)}>Highlights</button>
@@ -350,33 +628,13 @@ export function ReaderPage({
         <div className="frame-wrap">
           <iframe ref={frameRef} title={book.title} data-testid="page" />
         </div>
-        {panel && !narrow ? (
-          <aside className="panel" data-testid="companion">
-            <div className="kicker">Companion</div>
-            <h2>{book.title}</h2>
-            <p className="where">{book.author} · {chapterTitle}</p>
-            {selection ? <div className="chips">{chips.map((chip) => <button key={chip.id} className={intent === chip.id ? "chip on" : "chip"} onClick={() => void ask(chip.id, selection.text)}>{chip.label}</button>)}</div> : null}
-            <div className="answer" data-testid="answer">{shown}{streaming ? <span className="caret" /> : null}</div>
-            {aiReady === false ? <p className="ai-state">AI not configured</p> : null}
-            {selection ? <button className="save" onClick={() => void saveHighlight()}>Save highlight</button> : null}
-            {notice ? <p className="note">{notice}</p> : null}
-            <form className="composer" onSubmit={(event) => { event.preventDefault(); void ask("freeform", selection?.text || "", question); setQuestion(""); }}>
-              <textarea value={question} placeholder="Ask about this page" aria-label="Ask about this page" onChange={(event) => setQuestion(event.target.value)} />
-              <button type="submit">Send</button>
-            </form>
-          </aside>
-        ) : null}
+        {panel && !narrow ? <aside className="panel" data-testid="companion">{companion}</aside> : null}
       </div>
       <footer className="reader-foot">
         <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round(((page + 1) / pages) * 100))}%` }} /></div>
         <div className="page-label" data-testid="page-label">{ready ? `Page ${page + 1}` : "Opening"}</div>
       </footer>
-      {!narrow && selection && chips.length ? (
-        <div className="popover" style={{ left: Math.min(Math.max(12, selection.x), window.innerWidth - 292), top: popoverTop }} data-testid="chips">
-          <div className="chips">{chips.map((chip) => <button key={chip.id} className={intent === chip.id ? "chip on" : "chip"} onClick={() => void ask(chip.id, selection.text)}>{chip.label}</button>)}</div>
-          <button className="save" onClick={() => void saveHighlight()}>Save highlight</button>
-        </div>
-      ) : null}
+      {popover}
       {tocOpen ? (
         <nav className="drawer" data-testid="toc">
           <div className="kicker">Contents</div>
@@ -402,14 +660,15 @@ export function ReaderPage({
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
           <header className="bar">
             <button onClick={() => setHighlightsOpen(false)}>‹ {book.title}</button>
+            {onVault ? <button onClick={onVault}>Vault</button> : null}
           </header>
           <main className="empty" style={{ width: "min(680px, 100%)", margin: "0 auto" }}>
-            <div className="kicker">This book</div>
+            <div className="kicker">This {article ? "article" : "book"}</div>
             <h1>Highlights</h1>
-            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : "Nothing kept yet. Select a line in the book."}</p>
+            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : "Nothing kept yet. Select a line in the text."}</p>
             <div className="hl-list">
               {highlights.map((item) => (
-                <button key={item.id} onClick={() => { setHighlightsOpen(false); void showChapter(item.spineIndex, item.start); }}>
+                <button key={item.id} onClick={() => { setHighlightsOpen(false); void jumpTo(item); }}>
                   <b>{item.text}</b>
                   <span className="note">{item.chapterTitle}</span>
                 </button>
@@ -418,30 +677,12 @@ export function ReaderPage({
           </main>
         </div>
       ) : null}
-      {panel && narrow ? (
-        <div className="sheet" data-testid="sheet">
-          <div className="kicker">Companion</div>
-          <p className="where">{book.title} · {chapterTitle}</p>
-          <div className="answer" data-testid="answer">{shown}{streaming ? <span className="caret" /> : null}</div>
-          {selection ? (
-            <div data-testid="chips">
-              <div className="chips">{chips.map((chip) => <button key={chip.id} className={intent === chip.id ? "chip on" : "chip"} onClick={() => void ask(chip.id, selection.text)}>{chip.label}</button>)}</div>
-              <button className="save" onClick={() => void saveHighlight()}>Save highlight</button>
-            </div>
-          ) : null}
-          {aiReady === false ? <p className="ai-state">AI not configured</p> : null}
-          {notice ? <p className="note">{notice}</p> : null}
-          <form className="composer" onSubmit={(event) => { event.preventDefault(); void ask("freeform", selection?.text || "", question); setQuestion(""); }}>
-            <textarea value={question} placeholder="Ask about this page" aria-label="Ask about this page" onChange={(event) => setQuestion(event.target.value)} />
-            <button type="submit">Send</button>
-          </form>
-        </div>
-      ) : null}
+      {panel && narrow ? <div className="sheet" data-testid="sheet">{companion}</div> : null}
     </div>
   );
 }
 
-async function streamAnswer(body: unknown, onDelta: (delta: string) => void) {
+async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number }) => void) {
   const response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as { message?: string };
@@ -459,9 +700,10 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void) {
     for (const part of parts) {
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string };
+      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number };
       if (data.error) throw new Error(data.error);
       if (data.delta) onDelta(data.delta);
+      if (data.done) onDone?.(data);
     }
   }
 }

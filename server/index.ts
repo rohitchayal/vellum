@@ -1,7 +1,8 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
-import { companionResponse } from "./gemini";
+import { ArticleError, fetchArticle } from "./article";
+import { companionResponse, summaryResponse } from "./gemini";
 
 const prod = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT) || (prod ? 4731 : 4732);
@@ -26,6 +27,26 @@ app.post("/api/companion", async (c) => {
     return c.json({ message: "The companion could not read that question." }, 400);
   }
   return companionResponse(body);
+});
+
+app.post("/api/summary", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  const body = await c.req.json().catch(() => null);
+  return summaryResponse(body);
+});
+
+app.post("/api/article", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  const body = await c.req.json().catch(() => null) as { url?: string } | null;
+  try {
+    const article = await fetchArticle(body?.url || "", { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
+    return c.json(article);
+  } catch (error) {
+    if (error instanceof ArticleError) return c.json({ message: error.message }, error.status as 400);
+    return c.json({ message: "That page could not be turned into an article." }, 500);
+  }
 });
 
 if (prod) {
