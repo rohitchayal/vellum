@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -108,6 +110,10 @@ describe("backups", () => {
     const backups = join(tmp(), "backups");
     const made = createBackup(root, backups, new Date("2026-12-02T03:30:00Z"));
     expect(made.manifest.counts).toMatchObject({ highlight: 50, book: 1, settings: 1, files: 2 });
+    expect(made.manifest.sha256s).toHaveLength(2);
+    const listed = spawnSync("tar", ["-tzf", made.path], { encoding: "utf8" }).stdout;
+    expect(listed).toContain("vellum.db.gz");
+    expect(listed).not.toMatch(/\bbooks\//);
     // changes after the backup are not in it
     s.apply([{ kind: "highlight", id: "later", f: { text: ["x", 99] } }]);
     const verified = verifyBackup(made.path);
@@ -158,4 +164,77 @@ describe("backups", () => {
     expect(selectKeep(left).size).toBe(22);
     expect(existsSync(join(backups, left[0].name))).toBe(true);
   }, 60_000);
+
+  it("stores an unchanged file once across backups, as a hard link when possible", () => {
+    const root = tmp();
+    const s = new Store(root);
+    s.apply([{ kind: "book", id: "b", f: { title: ["Book", 1] } }]);
+    s.putFile("b", "book.epub", new Uint8Array(80_000).fill(11));
+    const backups = join(tmp(), "backups");
+    const one = createBackup(root, backups, new Date("2026-12-01T03:30:00Z"));
+    const two = createBackup(root, backups, new Date("2026-12-02T03:30:00Z"));
+    const sha = one.manifest.sha256s![0];
+    const shared = join(backups, "blobs", sha.slice(0, 2), sha);
+    const live = s.fileInfo("b", "book.epub")!.path;
+    expect(one.manifest.sha256s).toEqual(two.manifest.sha256s);
+    expect(readdirSync(join(backups, "blobs", sha.slice(0, 2))).filter((name) => !name.endsWith(".tmp"))).toHaveLength(1);
+    expect(statSync(shared).ino).toBe(statSync(live).ino);
+    expect(statSync(shared).nlink).toBeGreaterThanOrEqual(2);
+    expect(statSync(one.path).size).toBeLessThan(16_384);
+    expect(statSync(two.path).size).toBeLessThan(16_384);
+    const target = join(tmp(), "from-second");
+    restoreBackup(two.path, target);
+    expect(statSync(new Store(target).fileInfo("b", "book.epub")!.path).size).toBe(80_000);
+    s.close();
+  });
+
+  it("pruning an old snapshot never deletes a blob still named by a kept backup or the live store", () => {
+    const root = tmp();
+    const s = new Store(root);
+    s.apply([{ kind: "book", id: "b", f: { title: ["Book", 1] } }]);
+    const backups = join(tmp(), "bk");
+    s.putFile("b", "book.epub", new Uint8Array(1000).fill(1));
+    const first = createBackup(root, backups, new Date("2026-01-01T03:30:00Z"));
+    const shaA = first.manifest.sha256s![0];
+    s.putFile("b", "book.epub", new Uint8Array(1000).fill(2));
+    const start = new Date("2026-06-01T03:30:00Z").getTime();
+    let last = first;
+    for (let i = 0; i < 80; i++) last = createBackup(root, backups, new Date(start + i * 86_400_000));
+    const shaB = last.manifest.sha256s![0];
+    expect(shaA).not.toBe(shaB);
+    expect(existsSync(join(backups, "blobs", shaA.slice(0, 2), shaA))).toBe(true);
+    const removed = prune(backups, root);
+    expect(removed).toContain("vellum-20260101-033000.tar.gz");
+    expect(existsSync(join(backups, "blobs", shaA.slice(0, 2), shaA))).toBe(false);
+    expect(existsSync(join(backups, "blobs", shaB.slice(0, 2), shaB))).toBe(true);
+    const target = join(tmp(), "restored-pruned");
+    restoreBackup(last.path, target);
+    const restored = new Store(target);
+    expect(restored.fileInfo("b", "book.epub")!.sha256).toBe(shaB);
+    restored.close();
+    s.close();
+  }, 60_000);
+
+  it("still restores a tarball that embeds the books tree", () => {
+    const root = tmp();
+    const s = new Store(root);
+    s.apply([{ kind: "book", id: "b", f: { title: ["Legacy", 1] } }]);
+    s.putFile("b", "book.epub", new Uint8Array(400).fill(9));
+    const stage = join(tmp(), "old-stage");
+    mkdirSync(stage);
+    const live = new DatabaseSync(join(root, "vellum.db"));
+    live.exec("PRAGMA busy_timeout = 5000");
+    live.exec(`VACUUM INTO '${join(stage, "vellum.db").replace(/'/g, "''")}'`);
+    live.close();
+    const dbSha = createHash("sha256").update(readFileSync(join(stage, "vellum.db"))).digest("hex");
+    writeFileSync(join(stage, "manifest.json"), JSON.stringify({ createdAt: "2026-11-01T00:00:00.000Z", schema: 1, dbSha256: dbSha, counts: { book: 1, files: 1 }, blobs: 1 }));
+    const old = join(tmp(), "vellum-20261101-000000.tar.gz");
+    const packed = spawnSync("tar", ["-czf", old, "-C", stage, "vellum.db", "manifest.json", "-C", root, "books"]);
+    expect(packed.status).toBe(0);
+    const target = join(tmp(), "from-old");
+    const result = restoreBackup(old, target);
+    expect(result.counts).toMatchObject({ book: 1, files: 1 });
+    expect(new Store(target).fileInfo("b", "book.epub")!.size).toBe(400);
+    s.close();
+  });
 });

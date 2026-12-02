@@ -53,7 +53,7 @@ On the hosted deploy the Vault is **not** only in the browser. The server keeps 
 
 ### Backups
 
-`vellum-backup.timer` runs `dist-server/admin.js backup` every night at 03:30 (server time, plus up to 10 minutes) as the `vellum` user. It takes a consistent snapshot of the database (`VACUUM INTO`, safe while the app is writing), checks it (`integrity_check`), and writes `/var/lib/vellum/backups/vellum-YYYYMMDD-HHMMSS.tar.gz` (database, manifest with counts and checksum, all book files). It keeps the newest backup of each of the last **14 days** and of the **8 weeks** before. Every deploy takes a backup first.
+`vellum-backup.timer` runs `dist-server/admin.js backup` every night at 03:30 (server time, plus up to 10 minutes) as the `vellum` user. It takes a consistent snapshot of the database (`VACUUM INTO`, safe while the app is writing), checks it (`integrity_check`), gzips it into `/var/lib/vellum/backups/vellum-YYYYMMDD-HHMMSS.tar.gz` (database + manifest with counts, checksum, and blob SHAs), and hard-links each book or article file into a shared `backups/blobs/` directory, so an unchanged file is stored only once. Pruning drops old snapshots and then any blob that no kept snapshot and no live database row still names. It keeps the newest backup of each of the last **14 days** and of the **8 weeks** before. Every deploy takes a backup first. Older tarballs that still contain a `books/` tree restore as they did.
 
 ```bash
 # on the server (ssh root@…): 
@@ -63,7 +63,7 @@ journalctl -u vellum-backup -n 20
 runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node dist-server/admin.js verify /var/lib/vellum/backups/<file>.tar.gz
 
 # on this box, whenever you want an off-server copy (not scheduled; run it by hand or from a routine):
-scripts/pull-backups.sh            # copies new tarballs to /workspace/ereaders/backups, verifies the newest, keeps 30
+scripts/pull-backups.sh            # copies new tarballs and the shared blobs dir to /workspace/ereaders/backups, verifies the newest, keeps 30
 scripts/pull-backups.sh --now      # take a fresh backup on the server first
 scripts/pull-backups.sh --live     # plus a live JSON export of the store
 ```
@@ -83,7 +83,7 @@ $ADMIN new-epoch                                   # every device re-pushes what
 systemctl start vellum
 ```
 
-After `new-epoch`, a device that holds newer data than the backup sends it back on its next sync (per field, newest wins), so a restore never discards what a phone still has. To restore on another machine, `node dist-server/admin.js restore <tarball> <empty-dir>` and start the server with `VELLUM_DATA_DIR=<empty-dir>`.
+After `new-epoch`, a device that holds newer data than the backup sends it back on its next sync (per field, newest wins), so a restore never discards what a phone still has. To restore on another machine, copy the tarball and the `backups/blobs/` directory together, then `node dist-server/admin.js restore <tarball> <empty-dir>` (blobs are expected next to the tarball) and start the server with `VELLUM_DATA_DIR=<empty-dir>`.
 
 ## Reading settings (Aa)
 

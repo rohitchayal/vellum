@@ -5,7 +5,7 @@
 #   scripts/pull-backups.sh --now     take a fresh backup on the server first, then pull
 #   scripts/pull-backups.sh --live    also download a live JSON export of the store (needs the login password file)
 #
-# Copies land in /workspace/ereaders/backups (override with VELLUM_BACKUP_LOCAL). Nothing is deleted on the server.
+# Copies land in /workspace/ereaders/backups (override with VELLUM_BACKUP_LOCAL). Tarballs and the shared blobs/ dir are pulled. Nothing is deleted on the server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,6 +31,12 @@ while read -r sum name; do
   mv "$DEST/$name.part" "$DEST/$name"
   pulled=$((pulled + 1))
 done < <(ssh "${OPTS[@]}" "root@$HOST" "cd $REMOTE_DIR 2>/dev/null && sha256sum vellum-*.tar.gz 2>/dev/null || true")
+
+# Shared content-addressed blobs (needed to verify or restore a tarball that no longer embeds books/).
+if ssh "${OPTS[@]}" "root@$HOST" "test -d $REMOTE_DIR/blobs"; then
+  mkdir -p "$DEST/blobs"
+  rsync -a --delete -e "ssh -i $SSH_KEY -o BatchMode=yes -o ConnectTimeout=15" "root@$HOST:$REMOTE_DIR/blobs/" "$DEST/blobs/"
+fi
 
 newest="$(ls -1 "$DEST"/vellum-*.tar.gz 2>/dev/null | sort | tail -1 || true)"
 [ -n "$newest" ] || { echo "no backups on the server yet" >&2; exit 1; }

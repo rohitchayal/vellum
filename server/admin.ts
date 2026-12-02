@@ -5,7 +5,7 @@ import { Store } from "./store";
 
 /**
  * Admin commands, run on the server as the vellum user (see scripts/deploy-contabo.sh and README):
- *   admin.js backup                  snapshot + books into BACKUP_DIR, prune to 14 daily + 8 weekly
+ *   admin.js backup                  gzipped SQLite snapshot + shared blobs into BACKUP_DIR, prune to 14 daily + 8 weekly
  *   admin.js verify <tarball>        unpack to a scratch dir and check integrity and counts
  *   admin.js restore <tarball> <dir> unpack into an empty directory (then swap it in by hand; see README)
  *   admin.js new-epoch               after a restore: tells every device to push what it holds again
@@ -24,7 +24,7 @@ function fail(message: string): never {
 switch (command) {
   case "backup": {
     const made = createBackup(data, backups);
-    const removed = prune(backups);
+    const removed = prune(backups, data);
     console.log(JSON.stringify({ backup: made.path, bytes: made.bytes, counts: made.manifest.counts, pruned: removed.length, kept: listBackups(backups).length }));
     break;
   }

@@ -77,7 +77,7 @@ WantedBy=multi-user.target
 UNIT
 cat > /etc/systemd/system/vellum-backup.service <<UNIT
 [Unit]
-Description=Vellum backup (SQLite snapshot + books into /var/lib/vellum/backups)
+Description=Vellum backup (SQLite snapshot + shared book blobs into /var/lib/vellum/backups)
 
 [Service]
 Type=oneshot
