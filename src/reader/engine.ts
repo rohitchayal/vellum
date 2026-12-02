@@ -36,7 +36,11 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   const scroller = doc.getElementById("scroller");
   const flow = doc.getElementById("flow");
   if (!scroller || !flow) return { pages: 1, column: 1, gap: COLUMN_GAP };
-  const column = Math.max(1, scroller.clientWidth);
+  // The column is the flow's content box. Using the scroller's full width made
+  // every page turn overshoot by the flow's side padding (visible by page 4–5).
+  const style = doc.defaultView?.getComputedStyle(flow);
+  const sides = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+  const column = Math.max(1, scroller.clientWidth - sides);
   const height = Math.max(1, scroller.clientHeight);
   flow.style.height = `${height}px`;
   flow.style.columnWidth = `${column}px`;

@@ -268,11 +268,21 @@ test("Vault: save, search, and jump back to the exact passage after a reload", a
   expect(onScreen).toBe(true);
   // The page is turned exactly, not left half-way between two columns.
   const aligned = await page.evaluate(() => {
-    const sc = document.querySelector("iframe")!.contentDocument!.getElementById("scroller")!;
-    const stride = sc.clientWidth + 28;
+    const doc = document.querySelector("iframe")!.contentDocument!;
+    const sc = doc.getElementById("scroller")!;
+    const stride = parseFloat(doc.getElementById("flow")!.style.columnWidth) + 28;
     return Math.abs(sc.scrollLeft / stride - Math.round(sc.scrollLeft / stride)) < 0.01;
   });
   expect(aligned).toBe(true);
+  // And what is drawn is a whole page: no line of the visible column is cut at the left edge.
+  const cut = await page.evaluate(() => {
+    const doc = document.querySelector("iframe")!.contentDocument!;
+    const width = doc.documentElement.clientWidth;
+    const lefts: number[] = [];
+    for (const p of doc.querySelectorAll("#flow p")) for (const r of p.getClientRects()) if (r.right > 0 && r.left < width) lefts.push(Math.round(r.left));
+    return Math.min(...lefts);
+  });
+  expect(cut).toBeGreaterThanOrEqual(0);
   await page.waitForTimeout(80);
   if (info.project.name === "webkit-iphone") await page.screenshot({ path: `${shots}/vault_phone_jump_flash.png` });
   if (info.project.name === "chromium") await page.screenshot({ path: `${shots}/vault_desktop_jump_flash.png` });
