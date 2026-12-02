@@ -1,4 +1,5 @@
-import { getBlob, putBlob } from "./db";
+import { getBlob, putBlob, queueFile } from "./db";
+import { downloadFile, remoteEnabled, whenProbed } from "../sync/remote";
 
 async function directory() {
   if (!navigator.storage?.getDirectory) throw new Error("no opfs");
@@ -6,7 +7,7 @@ async function directory() {
   return root.getDirectoryHandle("books", { create: true });
 }
 
-export async function saveBytes(id: string, name: string, data: ArrayBuffer): Promise<void> {
+async function writeLocal(id: string, name: string, data: ArrayBuffer): Promise<void> {
   try {
     const dir = await directory();
     const book = await dir.getDirectoryHandle(id, { create: true });
@@ -19,7 +20,7 @@ export async function saveBytes(id: string, name: string, data: ArrayBuffer): Pr
   }
 }
 
-export async function loadBytes(id: string, name: string): Promise<ArrayBuffer | null> {
+async function readLocal(id: string, name: string): Promise<ArrayBuffer | null> {
   try {
     const dir = await directory();
     const book = await dir.getDirectoryHandle(id);
@@ -30,3 +31,37 @@ export async function loadBytes(id: string, name: string): Promise<ArrayBuffer |
     return (await getBlob(`${id}/${name}`)) || null;
   }
 }
+
+/** Keep a file on this device and queue it for the server. */
+export async function saveBytes(id: string, name: string, data: ArrayBuffer): Promise<void> {
+  await writeLocal(id, name, data);
+  await queueFile(id, name);
+}
+
+/** The file from this device; if it is not here (another device added the book, or the browser cleared it), from the server, then kept here. */
+export async function loadBytes(id: string, name: string): Promise<ArrayBuffer | null> {
+  const local = await readLocal(id, name);
+  if (local) return local;
+  if (!(await whenProbed())) return null;
+  const remote = await downloadFile(id, name);
+  if (remote) await writeLocal(id, name, remote);
+  return remote;
+}
+
+/** Only what is on this device, no download. */
+export async function loadLocalBytes(id: string, name: string): Promise<ArrayBuffer | null> {
+  return readLocal(id, name);
+}
+
+export async function hasLocalBytes(id: string, name: string): Promise<boolean> {
+  try {
+    const dir = await directory();
+    const book = await dir.getDirectoryHandle(id);
+    await book.getFileHandle(name);
+    return true;
+  } catch {
+    return Boolean(await getBlob(`${id}/${name}`));
+  }
+}
+
+export { remoteEnabled };

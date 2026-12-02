@@ -1,3 +1,5 @@
+import { DataSection } from "../sync/DataSection";
+import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, type Source } from "../../shared/vault";
@@ -23,6 +25,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   const [sourceFilter, setSourceFilter] = useState("");
   const [kinds, setKinds] = useState<Kind[]>([]);
   const [order, setOrder] = useState<"source" | "recent">("source");
+  const [dataOpen, setDataOpen] = useState(false);
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
   const [inkEditing, setInkEditing] = useState("");
@@ -42,6 +45,15 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
         window.__vellumPerf = { ...(window.__vellumPerf || {}), vaultMs: Math.round(performance.now() - started) };
       });
     }).catch(() => setItems([]));
+  }, []);
+
+  // Entries from other devices arrive while the Vault is open.
+  useEffect(() => {
+    const onSynced = (event: Event) => {
+      if ((event as CustomEvent).detail?.highlights) void listAllHighlights().then(setItems);
+    };
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
   }, []);
 
   const titles = useMemo(() => new Map(books.map((book) => [book.id, { title: book.title, author: book.author, kind: book.kind || "book", url: book.url }] as const)), [books]);
@@ -250,12 +262,14 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
         <div>
           <button className="back" onClick={onBack}>‹ Library</button>
           <h1 className="brand">Vault</h1>
-          <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`}</div>
+          <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`} <SyncStatus /></div>
         </div>
         <div className="tools">
+          <button className="add quiet-add" onClick={() => setDataOpen((value) => !value)} aria-expanded={dataOpen} data-testid="vault-data">Backup</button>
           <button className="add" onClick={exportAll} disabled={!total}>Export Markdown</button>
         </div>
       </header>
+      {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
         <div className="vault-search">
           <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />

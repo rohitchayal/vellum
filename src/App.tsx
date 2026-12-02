@@ -4,6 +4,9 @@ import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
 import { VaultPage } from "./vault/VaultPage";
+import { startSync } from "./sync/engine";
+import { startPersistence } from "./sync/persist";
+import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
 
 function pathOf() {
@@ -35,7 +38,27 @@ function Screens() {
       const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       window.__vellumPerf = { ...(window.__vellumPerf || {}), shellMs: Math.round(nav?.domContentLoadedEventEnd || performance.now() - started) };
     }).catch(() => setError("The library could not be opened."));
+    startSync();
+    startPersistence();
     return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // Another device changed something: refresh what is on screen. Settings are applied outside the reader so a
+  // change on one device never reflows the page you are reading on another.
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const reading = useRef(false);
+  useEffect(() => {
+    const apply = async (what: { books?: boolean; settings?: boolean }) => {
+      if (what.books) {
+        const rows = await listBooks();
+        setBooks((old) => (reading.current && old ? rows.map((row) => old.find((item) => item.id === row.id && pathRef.current.startsWith(`/read/${encodeURIComponent(row.id)}`)) || row) : rows));
+      }
+      if (what.settings && !reading.current && !saveTimer.current) setSettings(await getSettings());
+    };
+    const onSynced = (event: Event) => void apply((event as CustomEvent).detail || {});
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
   }, []);
 
   const go = (next: string) => {
@@ -48,7 +71,7 @@ function Screens() {
   const updateSettings = (next: Settings) => {
     setSettings(next);
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void putSettings(next), 250);
+    saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; void putSettings(next); }, 250);
   };
   const systemDark = useSystemDark();
   const prefs = useMemo(() => readingPrefs(settings, systemDark), [settings, systemDark]);
@@ -56,6 +79,13 @@ function Screens() {
 
   const [pathname, search = ""] = path.split("?");
   const readMatch = pathname.match(/^\/read\/([^/]+)/);
+  reading.current = Boolean(readMatch);
+  const sync = useSyncInfo();
+  // Back from the reader: pick up settings changed elsewhere meanwhile.
+  useEffect(() => {
+    if (!readMatch && !saveTimer.current) void getSettings().then(setSettings);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(readMatch)]);
   const bookId = readMatch ? decodeURIComponent(readMatch[1]) : undefined;
   const jump = new URLSearchParams(search).get("hl") || undefined;
 
@@ -63,6 +93,8 @@ function Screens() {
 
   if (bookId) {
     const book = books.find((item) => item.id === bookId);
+    // Opened from a link before this device has pulled the library: wait for the first sync instead of saying it is missing.
+    if (!book && sync.state !== "off" && sync.state !== "signin" && sync.lastSync === null) return <div className="app"><p className="note" style={{ padding: 28 }}>Opening your library…</p></div>;
     if (!book) return <Missing onBack={() => go("/")} />;
     return (
       <ReaderPage

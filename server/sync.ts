@@ -4,15 +4,16 @@ import { MAX_FILE_BYTES, Store, StoreError } from "./store";
 
 /** API for the store. Everything here sits behind the same login gate as the rest of /api. Off (and answering enabled:false) unless VELLUM_DATA_DIR is set. */
 export function mountSync(app: Hono, store: Store | null) {
-  app.get("/api/sync/status", (c) => c.json(store ? { enabled: true, serverTime: Date.now(), ...store.counts() } : { enabled: false }));
+  app.get("/api/sync/status", (c) => c.json(store ? { enabled: true, serverTime: Date.now(), epoch: store.epoch(), ...store.counts() } : { enabled: false }));
   if (!store) return;
 
   app.post("/api/sync", async (c) => {
     if (Number(c.req.header("content-length") || 0) > 32 * 1024 * 1024) return c.json({ message: "Too much at once." }, 413);
-    const body = (await c.req.json().catch(() => null)) as { since?: number; changes?: Change[]; limit?: number } | null;
+    const body = (await c.req.json().catch(() => null)) as { since?: number; changes?: Change[]; limit?: number; pull?: boolean } | null;
     if (!body) return c.json({ message: "Bad request." }, 400);
     const changes = Array.isArray(body.changes) ? body.changes.slice(0, 500) : [];
     const applied = changes.length ? store.apply(changes) : 0;
+    if (body.pull === false) return c.json({ serverTime: Date.now(), applied, accepted: changes.length });
     const page = store.pull(Math.max(0, Number(body.since) || 0), Math.min(1000, Math.max(1, Number(body.limit) || 500)));
     return c.json({ serverTime: Date.now(), applied, accepted: changes.length, ...page });
   });
@@ -62,6 +63,7 @@ export function mountSync(app: Hono, store: Store | null) {
   if (process.env.VELLUM_TEST_RESET === "1") {
     app.post("/api/__reset", (c) => {
       store.db.exec("DELETE FROM records; DELETE FROM files; UPDATE meta SET value = '0' WHERE key = 'seq'");
+      store.newEpoch();
       return c.json({ ok: true });
     });
   }

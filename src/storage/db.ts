@@ -1,6 +1,7 @@
-import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from "idb";
 import type { VaultItem } from "../../shared/vault";
 import type { ReadingSettings } from "../reader/prefs";
+import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
 
 export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string };
 
@@ -29,7 +30,14 @@ export type ChapterSummary = { key: string; bookId: string; spineIndex: number; 
 
 export type Settings = ReadingSettings;
 
+/** A local change waiting to reach the server: field writes for a record, or a file to upload. */
+export type OutboxItem =
+  | { key: string; type: "record"; kind: Kind; id: string; f: Fields }
+  | { key: string; type: "file"; bookId: string; name: string };
+
 interface Schema extends DBSchema {
+  outbox: { key: string; value: OutboxItem };
+  meta: { key: string; value: unknown };
   books: { key: string; value: BookRecord };
   highlights: { key: string; value: Highlight; indexes: { bookId: string } };
   blobs: { key: string; value: ArrayBuffer };
@@ -41,7 +49,7 @@ let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<Schema>("vellum", 2, {
+    dbPromise = openDB<Schema>("vellum", 3, {
       upgrade(database, oldVersion) {
         if (oldVersion < 1) {
           database.createObjectStore("books");
@@ -54,11 +62,148 @@ function db() {
           const summaries = database.createObjectStore("summaries");
           summaries.createIndex("bookId", "bookId");
         }
+        if (oldVersion < 3) {
+          database.createObjectStore("outbox");
+          database.createObjectStore("meta");
+        }
       },
     });
   }
   return dbPromise;
 }
+
+// ---- sync bookkeeping ----
+
+let clockOffset = 0;
+/** Writes are stamped with the server's clock (this device's clock plus the last measured difference). */
+export function setClockOffset(ms: number) {
+  clockOffset = Math.abs(ms) > 2000 ? ms : 0;
+}
+export function stamp(): number {
+  return Date.now() + clockOffset;
+}
+
+const writeListeners = new Set<() => void>();
+/** Called after every local write that has something to send. */
+export function onLocalWrite(listener: () => void): () => void {
+  writeListeners.add(listener);
+  return () => writeListeners.delete(listener);
+}
+function wrote() {
+  for (const listener of writeListeners) listener();
+}
+
+type Stores = "books" | "highlights" | "kv";
+const RECORD_STORE: Record<Kind, Stores> = { book: "books", highlight: "highlights", settings: "kv" };
+
+/** Merge field writes into the outbox entry for a record (newer write per field wins). Run inside a transaction that includes "outbox". */
+async function queueFields(outbox: IDBPObjectStore<Schema, ["outbox"] | ["outbox", ...Stores[]], "outbox", "readwrite">, kind: Kind, id: string, f: Fields) {
+  if (!Object.keys(f).length) return;
+  const key = `record:${kind}:${id}`;
+  const existing = (await outbox.get(key)) as Extract<OutboxItem, { type: "record" }> | undefined;
+  const merged: Fields = { ...(existing?.f || {}) };
+  for (const [name, write] of Object.entries(f)) if (!merged[name] || write[1] >= merged[name][1]) merged[name] = write;
+  await outbox.put({ key, type: "record", kind, id, f: merged }, key);
+}
+
+export async function queueFile(bookId: string, name: string): Promise<void> {
+  const key = `file:${bookId}/${name}`;
+  await (await db()).put("outbox", { key, type: "file", bookId, name }, key);
+  wrote();
+}
+
+export async function outboxItems(): Promise<OutboxItem[]> {
+  return (await db()).getAll("outbox");
+}
+
+export async function outboxCount(): Promise<number> {
+  return (await db()).count("outbox");
+}
+
+/** After a successful push: drop what was sent, unless it was changed again meanwhile. */
+export async function clearSent(sent: OutboxItem[]): Promise<void> {
+  const database = await db();
+  const tx = database.transaction("outbox", "readwrite");
+  for (const item of sent) {
+    const now = (await tx.store.get(item.key)) as OutboxItem | undefined;
+    if (!now) continue;
+    if (item.type === "file" || now.type === "file") {
+      await tx.store.delete(item.key);
+      continue;
+    }
+    const left: Fields = {};
+    for (const [name, write] of Object.entries(now.f)) {
+      const was = item.f[name];
+      if (!was || was[1] !== write[1] || JSON.stringify(was[0]) !== JSON.stringify(write[0])) left[name] = write;
+    }
+    if (Object.keys(left).length) await tx.store.put({ ...now, f: left }, item.key);
+    else await tx.store.delete(item.key);
+  }
+  await tx.done;
+}
+
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  return (await (await db()).get("meta", key)) as T | undefined;
+}
+
+export async function setMeta(key: string, value: unknown): Promise<void> {
+  await (await db()).put("meta", value, key);
+}
+
+/** Apply records pulled from the server. A field with a newer pending local write is kept; everything else takes the server's value. */
+export async function applyRemote(records: SyncRecord[]): Promise<{ books: boolean; highlights: boolean; settings: boolean }> {
+  const touched = { books: false, highlights: false, settings: false };
+  if (!records.length) return touched;
+  const database = await db();
+  const tx = database.transaction(["books", "highlights", "kv", "outbox"], "readwrite");
+  for (const record of records) {
+    const store = RECORD_STORE[record.kind];
+    if (!store) continue;
+    const pending = (await tx.objectStore("outbox").get(`record:${record.kind}:${record.id}`)) as Extract<OutboxItem, { type: "record" }> | undefined;
+    const key = record.kind === "settings" ? "settings" : record.id;
+    const local = ((await tx.objectStore(store).get(key)) as Record<string, unknown> | undefined) || (record.kind === "settings" ? undefined : { id: record.id });
+    const row: Record<string, unknown> = { ...(local || {}) };
+    let changed = !local;
+    for (const [name, [value, t]] of Object.entries(record.f)) {
+      const mine = pending?.f[name];
+      if (mine && mine[1] >= t) continue;
+      if (value === null || value === undefined) {
+        if (name in row) { delete row[name]; changed = true; }
+      } else if (JSON.stringify(row[name]) !== JSON.stringify(value)) {
+        row[name] = value;
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "outbox"], Stores, "readwrite">).put(row as never, key as never);
+    if (record.kind === "book") touched.books = true;
+    else if (record.kind === "highlight") touched.highlights = true;
+    else touched.settings = true;
+  }
+  await tx.done;
+  return touched;
+}
+
+/** Queue every local record and file, stamped with when each was last changed (settings get t=1 so any server value wins). Used once on first sync and after a server restore. */
+export async function enqueueEverything(): Promise<number> {
+  const database = await db();
+  let count = 0;
+  const tx = database.transaction(["books", "highlights", "kv", "outbox"], "readwrite");
+  const outbox = tx.objectStore("outbox");
+  const queueAll = async (kind: Kind, id: string, row: Record<string, unknown>, t: number) => {
+    await queueFields(outbox as never, kind, id, diffFields(undefined, row, t));
+    count++;
+  };
+  for (const book of await tx.objectStore("books").getAll()) await queueAll("book", book.id, book as never, book.addedAt || 1);
+  for (const item of await tx.objectStore("highlights").getAll()) await queueAll("highlight", item.id, item as never, item.updatedAt || item.createdAt || 1);
+  const settings = await tx.objectStore("kv").get("settings");
+  if (settings) await queueAll("settings", "settings", settings as never, 1);
+  await tx.done;
+  wrote();
+  return count;
+}
+
+// ---- books, highlights, settings ----
 
 export async function listBooks(): Promise<BookRecord[]> {
   const all = await (await db()).getAll("books");
@@ -70,7 +215,27 @@ export async function getBook(id: string): Promise<BookRecord | undefined> {
 }
 
 export async function putBook(book: BookRecord): Promise<void> {
-  await (await db()).put("books", book, book.id);
+  const database = await db();
+  const tx = database.transaction(["books", "outbox"], "readwrite");
+  const before = (await tx.objectStore("books").get(book.id)) as Record<string, unknown> | undefined;
+  await tx.objectStore("books").put(book, book.id);
+  await queueFields(tx.objectStore("outbox") as never, "book", book.id, diffFields(before, book as never, stamp()));
+  await tx.done;
+  wrote();
+}
+
+/** Change some fields of a stored book (reading position) without touching the rest. */
+export async function patchBook(id: string, patch: Partial<BookRecord>): Promise<BookRecord | undefined> {
+  const database = await db();
+  const tx = database.transaction(["books", "outbox"], "readwrite");
+  const before = (await tx.objectStore("books").get(id)) as BookRecord | undefined;
+  if (!before) { await tx.done; return undefined; }
+  const next = { ...before, ...patch };
+  await tx.objectStore("books").put(next, id);
+  await queueFields(tx.objectStore("outbox") as never, "book", id, diffFields(before as never, next as never, stamp()));
+  await tx.done;
+  wrote();
+  return next;
 }
 
 export async function putBlob(key: string, data: ArrayBuffer): Promise<void> {
@@ -81,25 +246,49 @@ export async function getBlob(key: string): Promise<ArrayBuffer | undefined> {
   return (await db()).get("blobs", key);
 }
 
+const live = (rows: Highlight[]) => rows.filter((row) => !row.deleted);
+
 export async function listHighlights(bookId: string): Promise<Highlight[]> {
   const rows = await (await db()).getAllFromIndex("highlights", "bookId", bookId);
-  return rows.sort((a, b) => a.createdAt - b.createdAt);
+  return live(rows).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export async function putHighlight(highlight: Highlight): Promise<void> {
-  await (await db()).put("highlights", highlight, highlight.id);
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const before = (await tx.objectStore("highlights").get(highlight.id)) as Record<string, unknown> | undefined;
+  await tx.objectStore("highlights").put(highlight, highlight.id);
+  await queueFields(tx.objectStore("outbox") as never, "highlight", highlight.id, diffFields(before, highlight as never, stamp()));
+  await tx.done;
+  wrote();
 }
 
 export async function listAllHighlights(): Promise<Highlight[]> {
-  return (await db()).getAll("highlights");
+  return live(await (await db()).getAll("highlights"));
 }
 
 export async function getHighlight(id: string): Promise<Highlight | undefined> {
+  const row = await (await db()).get("highlights", id);
+  return row && !row.deleted ? row : undefined;
+}
+
+/** Including a deleted one (import needs to know). */
+export async function getHighlightRaw(id: string): Promise<Highlight | undefined> {
   return (await db()).get("highlights", id);
 }
 
+/** Deleting keeps a tombstone so the deletion reaches the other devices. */
 export async function deleteHighlight(id: string): Promise<void> {
-  await (await db()).delete("highlights", id);
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const before = (await tx.objectStore("highlights").get(id)) as Highlight | undefined;
+  if (before && !before.deleted) {
+    const next = { ...before, deleted: true };
+    await tx.objectStore("highlights").put(next, id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
+  }
+  await tx.done;
+  wrote();
 }
 
 export async function getSummary(bookId: string, spineIndex: number): Promise<ChapterSummary | undefined> {
@@ -115,7 +304,19 @@ export async function getSettings(): Promise<Settings> {
 }
 
 export async function putSettings(settings: Settings): Promise<void> {
-  await (await db()).put("kv", settings, "settings");
+  const database = await db();
+  const tx = database.transaction(["kv", "outbox"], "readwrite");
+  const before = (await tx.objectStore("kv").get("settings")) as Record<string, unknown> | undefined;
+  await tx.objectStore("kv").put(settings, "settings");
+  await queueFields(tx.objectStore("outbox") as never, "settings", "settings", diffFields(before, settings as never, stamp()));
+  await tx.done;
+  wrote();
+}
+
+/** Whether this browser still holds the data (a quick look, used after storage was cleared). */
+export async function localCounts(): Promise<{ books: number; highlights: number }> {
+  const database = await db();
+  return { books: await database.count("books"), highlights: await database.count("highlights") };
 }
 
 export async function sha256(data: ArrayBuffer): Promise<string> {

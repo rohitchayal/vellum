@@ -1,3 +1,4 @@
+import { SyncStatus } from "../sync/SyncStatus";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
@@ -7,7 +8,7 @@ import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { ARTICLE_FILE } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { getHighlight, listHighlights, putBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
+import { getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
@@ -256,8 +257,10 @@ export function ReaderPage({
         window.history.replaceState({}, "", `/read/${encodeURIComponent(book.id)}`);
         return;
       }
-      const start = book.locator?.spineIndex === spineIndex ? book.locator.charOffset : 0;
-      await showChapter(spineIndex, start, started);
+      // The position another device saved may have arrived since the library was read.
+      const where = (await getBook(book.id).catch(() => undefined))?.locator ?? book.locator;
+      const index = where?.spineIndex ?? spineIndex;
+      await showChapter(index, where?.charOffset ?? 0, started);
     })().catch((error) => setNotice(error instanceof Error ? error.message : "The book could not be opened."));
     return () => { cancel = true; };
     // Open once per book. Chapter changes call showChapter directly.
@@ -363,6 +366,23 @@ export function ReaderPage({
     const story = await storySoFar(book, spineIndex).catch(() => "");
     return { surroundingText, story };
   }
+
+  // A highlight made (or deleted, or edited) on another device shows up here without reopening the book.
+  useEffect(() => {
+    if (!ready) return;
+    const onSynced = async (event: Event) => {
+      if (!(event as CustomEvent).detail?.highlights) return;
+      const rows = await listHighlights(book.id).catch(() => null);
+      if (!rows || JSON.stringify(rows) === JSON.stringify(highlightsRef.current)) return;
+      highlightsRef.current = rows;
+      setHighlights(rows);
+      repaint(frameRef.current, spineIndex, rows);
+      setLayoutVersion((value) => value + 1);
+    };
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, book.id, spineIndex]);
 
   // Handwritten notes are drawn back beside their passage on the page that shows it.
   useEffect(() => {
@@ -794,7 +814,7 @@ export function ReaderPage({
     const progress = bookFraction(before, chars, offset, total);
     const next = { ...book, progress, locator: { spineIndex: index, charOffset: offset, chapterTitle: title } };
     onBook(next);
-    await putBook(next);
+    await patchBook(book.id, { progress, locator: next.locator });
   }
 
   /** Open the chapter that holds a kept passage, turn to its page, and flash it. */
@@ -1133,6 +1153,7 @@ export function ReaderPage({
         <button onClick={onBack}>‹ Library</button>
         <div className="chapter">{chapterTitle}</div>
         <div className="reader-actions">
+          <SyncStatus dotOnly />
           {!article ? <button onClick={() => { closeSelection(); setTocOpen((value) => !value); setSettingsOpen(false); }}>Contents</button> : null}
           <button className={settingsOpen ? "on" : ""} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setTocOpen(false); }}>Aa</button>
           <button className={panel ? "on" : ""} onClick={() => setPanel((value) => !value)}>Companion</button>

@@ -1,10 +1,12 @@
+import { SyncStatus } from "../sync/SyncStatus";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { importArticle } from "./importArticle";
 import { importBook } from "./importBook";
 import { bookGeometry, chunkPiles, pileGeometry } from "../spine/layout";
 import { dressPile, knownPose, knownType } from "../spine/palette";
 import { loadSpineFonts, paintInto, paintTightLoupe, PAD, sprite, spriteSize, titleBoxes, type BookSpec } from "../spine/render";
-import { loadBytes } from "../storage/files";
+import { hasLocalBytes, loadBytes } from "../storage/files";
+import { useSyncInfo } from "../sync/SyncStatus";
 import type { BookRecord, Settings } from "../storage/db";
 
 export function LibraryPage({
@@ -283,6 +285,18 @@ export function LibraryPage({
     return bestDist < 96 ? best : null;
   }
 
+  // Books another device added: known here, file still in the cloud until opened.
+  const sync = useSyncInfo();
+  const [cloud, setCloud] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (sync.state === "off") return;
+    let alive = true;
+    void Promise.all(books.map(async (book) => ((await hasLocalBytes(book.id, book.kind === "article" ? "article.html" : "book.epub")) ? null : book.id))).then((ids) => {
+      if (alive) setCloud(new Set(ids.filter((id): id is string => Boolean(id))));
+    });
+    return () => { alive = false; };
+  }, [books, sync.state === "off"]);
+
   const dpr = typeof window === "undefined" ? 1 : Math.min(3, window.devicePixelRatio || 1);
 
   return (
@@ -290,7 +304,7 @@ export function LibraryPage({
       <header className="bar">
         <div>
           <h1 className="brand">Library</h1>
-          <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`}</div>
+          <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`} <SyncStatus /></div>
         </div>
         <div className="tools">
           <div className="view-switch">
@@ -331,7 +345,7 @@ export function LibraryPage({
           </div>
         ) : settings.view === "covers" ? (
           <div className="grid">
-            {books.map((book) => <Cover key={book.id} book={book} onOpen={() => onOpen(book.id)} />)}
+            {books.map((book) => <Cover key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={() => onOpen(book.id)} />)}
           </div>
         ) : (
           <div className="piles" style={{ gap: `0 ${geometry.gap}px` }} onPointerLeave={() => { if (!dragging.current) clearLoupe(); }}>
@@ -465,7 +479,7 @@ const BookArt = memo(function BookArt({ spec, scale, ready }: { spec: BookSpec; 
   );
 });
 
-function Cover({ book, onOpen }: { book: BookRecord; onOpen: () => void }) {
+function Cover({ book, cloud, onOpen }: { book: BookRecord; cloud?: boolean; onOpen: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let revoke = "";
@@ -483,7 +497,7 @@ function Cover({ book, onOpen }: { book: BookRecord; onOpen: () => void }) {
       <div className="plate" style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
         {url ? null : (<><strong>{book.title}</strong><em>{book.author}</em></>)}
       </div>
-      <div className="meta"><b>{book.title}</b><span>{book.author}</span></div>
+      <div className="meta"><b>{book.title}</b><span>{book.author}</span>{cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}</div>
       <div className="under"><div className="track"><i style={{ width: `${percent}%` }} /></div><span className="pct">{percent ? `${percent}%` : ""}</span></div>
     </button>
   );

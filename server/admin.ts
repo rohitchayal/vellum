@@ -8,6 +8,7 @@ import { Store } from "./store";
  *   admin.js backup                  snapshot + books into BACKUP_DIR, prune to 14 daily + 8 weekly
  *   admin.js verify <tarball>        unpack to a scratch dir and check integrity and counts
  *   admin.js restore <tarball> <dir> unpack into an empty directory (then swap it in by hand; see README)
+ *   admin.js new-epoch               after a restore: tells every device to push what it holds again
  *   admin.js counts                  what the store holds
  *   admin.js purge-book <id>         hard-delete one book's records and files (takes a backup first)
  */
@@ -37,6 +38,12 @@ switch (command) {
     console.log(JSON.stringify(restoreBackup(a, b)));
     break;
   }
+  case "new-epoch": {
+    const store = new Store(data);
+    console.log(JSON.stringify({ epoch: store.newEpoch() }));
+    store.close();
+    break;
+  }
   case "counts": {
     const store = new Store(data);
     console.log(JSON.stringify(store.counts()));
@@ -52,5 +59,5 @@ switch (command) {
     break;
   }
   default:
-    fail("usage: admin.js backup | verify <tarball> | restore <tarball> <dir> | counts | purge-book <id>");
+    fail("usage: admin.js backup | verify <tarball> | restore <tarball> <dir> | new-epoch | counts | purge-book <id>");
 }

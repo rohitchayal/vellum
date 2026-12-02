@@ -52,6 +52,18 @@ export class Store {
     }
   }
 
+  /** Identifies this lineage of the data. Devices that see it change (a restore from backup) push everything they hold again. */
+  epoch(): string {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'epoch'").get() as { value: string } | undefined;
+    return row?.value || this.newEpoch();
+  }
+
+  newEpoch(): string {
+    const value = randomBytes(8).toString("hex");
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('epoch', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(value);
+    return value;
+  }
+
   seq(): number {
     return Number((this.db.prepare("SELECT value FROM meta WHERE key = 'seq'").get() as { value: string }).value);
   }

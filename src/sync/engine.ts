@@ -1,0 +1,181 @@
+import { clearSent, applyRemote, enqueueEverything, getMeta, onLocalWrite, outboxCount, outboxItems, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
+import { loadLocalBytes } from "../storage/files";
+import { HttpError, request, setEnabled, uploadFile } from "./remote";
+import type { Change, SyncRecord } from "../../shared/sync";
+
+/**
+ * Offline-first sync. IndexedDB stays the fast copy; every write also lands in an outbox (inside the same
+ * transaction), and this engine drains it to the server, then pulls what other devices changed.
+ * A failed round retries with backoff; nothing in the outbox is dropped until the server has acknowledged it.
+ */
+
+export type SyncState = "off" | "synced" | "syncing" | "pending" | "offline" | "signin" | "error";
+export type SyncInfo = { state: SyncState; pending: number; lastSync: number | null; message: string };
+
+let info: SyncInfo = { state: "off", pending: 0, lastSync: null, message: "" };
+const listeners = new Set<() => void>();
+let started = false;
+let running = false;
+let again = false;
+let failures = 0;
+let timer = 0;
+let debounce = 0;
+let disabled = false;
+let lastError: "offline" | "signin" | "error" | null = null;
+
+export const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+export const getInfo = () => info;
+
+function publish(patch: Partial<SyncInfo>) {
+  info = { ...info, ...patch };
+  for (const listener of listeners) listener();
+}
+
+function derive(pending: number): SyncState {
+  if (lastError === "signin") return "signin";
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return "offline";
+  if (lastError === "offline") return "offline";
+  if (lastError === "error") return "error";
+  if (running) return "syncing";
+  return pending > 0 ? "pending" : "synced";
+}
+
+async function refresh() {
+  const pending = await outboxCount().catch(() => 0);
+  publish({ pending, state: info.state === "off" ? "off" : derive(pending) });
+}
+
+type Status = { enabled: boolean; serverTime?: number; epoch?: string; seq?: number };
+
+async function probe(): Promise<Status> {
+  const response = await request("/api/sync/status", { timeout: 15_000 });
+  if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) return { enabled: false };
+  const status = (await response.json()) as Status;
+  if (status.serverTime) setClockOffset(status.serverTime - Date.now());
+  return status;
+}
+
+async function post(body: unknown): Promise<{ serverTime: number; records?: SyncRecord[]; seq?: number; more?: boolean }> {
+  const response = await request("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!response.ok) throw new HttpError(response.status, `sync failed (${response.status})`);
+  const out = await response.json();
+  if (out.serverTime) setClockOffset(out.serverTime - Date.now());
+  return out;
+}
+
+async function pushFiles(items: Extract<OutboxItem, { type: "file" }>[]) {
+  for (const item of items) {
+    const bytes = await loadLocalBytes(item.bookId, item.name);
+    if (bytes) await uploadFile(item.bookId, item.name, bytes);
+    await clearSent([item]);
+    await refresh();
+  }
+}
+
+async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
+  let batch: Extract<OutboxItem, { type: "record" }>[] = [];
+  let size = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    const changes: Change[] = batch.map((item) => ({ kind: item.kind, id: item.id, f: item.f }));
+    await post({ changes, pull: false });
+    await clearSent(batch);
+    batch = [];
+    size = 0;
+    await refresh();
+  };
+  for (const item of items) {
+    const bytes = JSON.stringify(item.f).length;
+    if (batch.length >= 200 || (size + bytes > 1_500_000 && batch.length)) await flush();
+    batch.push(item);
+    size += bytes;
+  }
+  await flush();
+}
+
+async function pull() {
+  let since = (await getMeta<number>("cursor")) || 0;
+  const touched = { books: false, highlights: false, settings: false };
+  for (;;) {
+    const page = await post({ since, limit: 500, changes: [] });
+    const records = page.records || [];
+    const result = await applyRemote(records);
+    touched.books ||= result.books;
+    touched.highlights ||= result.highlights;
+    touched.settings ||= result.settings;
+    since = page.seq ?? since;
+    await setMeta("cursor", since);
+    if (!page.more) break;
+  }
+  if (touched.books || touched.highlights || touched.settings) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: touched }));
+}
+
+async function cycle() {
+  if (running) { again = true; return; }
+  running = true;
+  window.clearTimeout(timer);
+  try {
+    lastError = null;
+    publish({ state: "syncing" });
+    const status = await probe();
+    setEnabled(status.enabled);
+    if (!status.enabled) { disabled = true; publish({ state: "off" }); return; }
+    // First sync on this device, or the server's data was restored from a backup: send everything held here.
+    const known = await getMeta<string>("epoch");
+    const cursor = (await getMeta<number>("cursor")) || 0;
+    if (known !== status.epoch || cursor > (status.seq || 0)) {
+      await enqueueEverything();
+      await setMeta("cursor", 0);
+      await setMeta("epoch", status.epoch);
+    }
+    do {
+      again = false;
+      const items = await outboxItems();
+      await pushFiles(items.filter((item): item is Extract<OutboxItem, { type: "file" }> => item.type === "file"));
+      await pushRecords(items.filter((item): item is Extract<OutboxItem, { type: "record" }> => item.type === "record"));
+      await pull();
+    } while (again);
+    failures = 0;
+    lastError = null;
+    publish({ lastSync: Date.now(), message: "" });
+  } catch (error) {
+    failures++;
+    if (error instanceof HttpError && error.status === 401) lastError = "signin";
+    else if (error instanceof HttpError) lastError = "error";
+    else lastError = navigator.onLine === false || (error instanceof TypeError) || (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) ? "offline" : "error";
+    publish({ message: error instanceof Error ? error.message : "" });
+    if (lastError !== "signin") timer = window.setTimeout(() => void cycle(), Math.min(300_000, 2000 * 2 ** Math.min(failures - 1, 8)) + Math.random() * 500);
+  } finally {
+    running = false;
+    await refresh();
+    if (again && !lastError) window.setTimeout(() => void cycle(), 50);
+  }
+}
+
+/** Ask for a sync soon (a burst of writes becomes one round). */
+export function syncSoon(delay = 1200) {
+  if (!started || disabled) return;
+  window.clearTimeout(debounce);
+  debounce = window.setTimeout(() => void cycle(), delay);
+  void refresh();
+}
+
+export function syncNow(): Promise<void> {
+  failures = 0;
+  lastError = null;
+  return cycle();
+}
+
+export function startSync() {
+  if (started) return;
+  started = true;
+  onLocalWrite(() => syncSoon());
+  const wake = () => { if (document.visibilityState === "visible") { failures = 0; void cycle(); } };
+  window.addEventListener("online", () => { failures = 0; void cycle(); });
+  window.addEventListener("offline", () => void refresh());
+  window.addEventListener("focus", wake);
+  window.addEventListener("pageshow", wake);
+  document.addEventListener("visibilitychange", wake);
+  window.setInterval(() => { if (document.visibilityState === "visible" && !running && !disabled && info.state !== "signin") void cycle(); }, 25_000);
+  void cycle();
+}

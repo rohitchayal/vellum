@@ -38,6 +38,8 @@ export type VaultItem = {
   /** Handwritten note (Apple Pencil), with its recognised text. */
   ink?: Ink;
   updatedAt?: number;
+  /** Tombstone: the reader deleted it. Kept so the deletion reaches other devices. */
+  deleted?: boolean;
 };
 
 export const CONTEXT_CHARS = 48;
@@ -172,7 +174,12 @@ function yaml(value: string): string {
  * YAML front matter, then one outline block per highlight with the quote,
  * the note and the saved answer as child blocks, and a link back.
  */
-export function sourceMarkdown(source: Source, origin: string): string {
+export type MarkdownOptions = {
+  /** Where the PNG of a handwritten note is, relative to the page, by entry id. */
+  inkImages?: Map<string, string>;
+};
+
+export function sourceMarkdown(source: Source, origin: string, options: MarkdownOptions = {}): string {
   const head = [
     "---",
     `title: ${yaml(source.title)}`,
@@ -195,20 +202,26 @@ export function sourceMarkdown(source: Source, origin: string): string {
     }
     if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
     for (const turn of item.thread || []) lines.push(`    - Q: ${norm(turn.q)}\n      A: ${norm(turn.a)}`);
-    if (item.ink?.strokes.length) lines.push(`  - Handwritten note${item.ink.text?.trim() ? `: ${norm(item.ink.text)}` : " (not transcribed)"}`);
+    if (item.ink?.strokes.length) {
+      lines.push(`  - Handwritten note${item.ink.text?.trim() ? `: ${norm(item.ink.text)}` : " (not transcribed)"}`);
+      const image = options.inkImages?.get(item.id);
+      if (image) lines.push(`    - ![Handwriting](${image})`);
+    }
+    const tags = tagsOf(item.note, item.ink?.text);
+    if (tags.length) lines.push(`  - Tags: ${tags.map((tag) => `#${tag}`).join(" ")}`);
     lines.push(`  - Saved: [[${day(item.createdAt)}]]`);
     return lines.join("\n");
   });
   return `${head.join("\n")}\n\n${blocks.join("\n")}\n`;
 }
 
-export function vaultMarkdownFiles(sources: Source[], origin: string): Record<string, string> {
+export function vaultMarkdownFiles(sources: Source[], origin: string, options: MarkdownOptions = {}): Record<string, string> {
   const files: Record<string, string> = {};
   for (const source of sources) {
     let name = fileName(source.title);
     let n = 2;
     while (files[name]) name = fileName(`${source.title} ${n++}`);
-    files[name] = sourceMarkdown(source, origin);
+    files[name] = sourceMarkdown(source, origin, options);
   }
   return files;
 }

@@ -11,6 +11,7 @@ const IPAD = {
 
 export default defineConfig({
   testDir: "e2e",
+  testIgnore: /deployed\.spec\.ts/, // runs against the hosted app with playwright.deployed.config.ts
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
@@ -20,7 +21,7 @@ export default defineConfig({
   webServer: [
     {
       // Private fetches are allowed only so the article test can import a local fixture page.
-      command: "VELLUM_ALLOW_PRIVATE_FETCH=1 pnpm start",
+      command: "VELLUM_PASSWORD= VELLUM_ALLOW_PRIVATE_FETCH=1 pnpm start",
       port: 4731,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
@@ -33,9 +34,16 @@ export default defineConfig({
       timeout: 10_000,
     },
     {
-      command: "VELLUM_ANSWER_CACHE=0 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= VELLUM_GEMINI_ORIGIN=http://127.0.0.1:4798 PORT=4733 NODE_ENV=production node dist-server/index.js",
+      command: "VELLUM_PASSWORD= VELLUM_ANSWER_CACHE=0 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= VELLUM_GEMINI_ORIGIN=http://127.0.0.1:4798 PORT=4733 NODE_ENV=production node dist-server/index.js",
       port: 4733,
       reuseExistingServer: !process.env.CI,
+      timeout: 20_000,
+    },
+    {
+      // The durable store is on here (VELLUM_DATA_DIR), with the test-only reset route; the other servers stay local-only.
+      command: "rm -rf /tmp/vellum-sync-e2e && VELLUM_PASSWORD= VELLUM_DATA_DIR=/tmp/vellum-sync-e2e VELLUM_TEST_RESET=1 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= PORT=4734 NODE_ENV=production node dist-server/index.js",
+      port: 4734,
+      reuseExistingServer: false,
       timeout: 20_000,
     },
     {

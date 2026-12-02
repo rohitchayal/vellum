@@ -1,3 +1,4 @@
+import { DataSection } from "../sync/DataSection";
 import { useEffect, useRef, useState } from "react";
 import { setDisplay, useDisplay } from "../display";
 import type { Settings } from "../storage/db";
@@ -138,6 +139,7 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
           <span>Hyphenation</span>
           <input type="checkbox" role="switch" checked={prefs.hyphens} aria-label="Hyphenation" onChange={(event) => set({ hyphens: event.target.checked })} />
         </label>
+        <DataSection />
         <button type="button" className="quiet set-reset" onClick={() => onChange({ ...settings, fontSize: 20, font: "newsreader", spacing: "normal", margins: "normal", justify: false, hyphens: true })}>Reset text</button>
       </section>
     </>

@@ -461,3 +461,24 @@ p, h1, h2 { margin: 0; }
    Above everything, including popovers; never takes a tap, a selection or the Pencil. */
 .dimmer { position: fixed; inset: -2px; z-index: 2147483000; pointer-events: none; background: #000; will-change: opacity; contain: strict; }
 .dimmer.warm { background: #ff8c32; mix-blend-mode: multiply; z-index: 2147482999; }
+
+/* Sync status and "Your data" */
+.sync-status { display: inline-flex; align-items: center; gap: 6px; padding: 0 2px; margin-left: 6px; font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: 0; cursor: pointer; vertical-align: baseline; }
+.sync-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .55; }
+.sync-status.synced i { background: #5f9a73; opacity: .85; }
+.sync-status.pending i { background: #c79a3c; opacity: .95; animation: sync-pulse 1.4s ease-in-out infinite; }
+.sync-status.offline i { background: var(--muted); opacity: .8; }
+.sync-status.error i, .sync-status.signin i { background: #c4604a; opacity: .95; }
+.reader-actions .sync-status { margin: 0 4px 0 0; align-self: center; }
+@keyframes sync-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .sync-status.pending i { animation: none; } }
+.cover-card .meta .cloud { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+.data { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.data-row { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.data-k { width: 78px; flex: none; color: var(--muted); font-size: 12.5px; }
+.data-v { flex: 1; min-width: 0; color: var(--read); }
+.data-v.sync-offline, .data-v.sync-error, .data-v.sync-signin { color: var(--muted); }
+.data-actions { display: flex; gap: 8px; padding-top: 4px; }
+.data-actions .btn { flex: 1; }
+.data-note { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.vault-data { max-width: 520px; margin: 0 auto 12px; padding: 0 18px; }
