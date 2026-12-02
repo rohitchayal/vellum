@@ -41,6 +41,16 @@ The key stays on the server. Set `VELLUM_GEMINI_API_KEY` (or `GEMINI_API_KEY` as
 - **Apple Pencil.** On or just beside a kept passage, the Pencil (`pointerType: "pen"`) opens a writing surface; fingers never draw (palm rejection) and still scroll, select and turn pages. Strokes are stored as compact vectors (≈0.5 KB per word) anchored to the passage, drawn back in the margin and in the Vault, and read once with Gemini flash-lite (`POST /api/ocr`, a cropped PNG) so the words are searchable; the recognised text can be corrected in the Vault.
 - **Vault search** (MiniSearch, MIT): prefix and typo-tolerant full text over passage, comment, answer, follow-ups, handwriting text, tags, title, author and chapter; `#tag` filters, source and type filters, highlighted matches, recent-first order, keyboard (`/` or ⌘K, ↑↓, Enter, Esc).
 
+## Reading settings (Aa)
+
+The **Aa** button opens *Text and display*: a card at the top right on iPad and desktop, a bottom sheet on phones (drag the handle or header down, tap outside, or press Esc to close). Every change applies at once and is saved: reading settings in IndexedDB, brightness and warmth per device in `localStorage`.
+
+- **Brightness.** The slider dims the page below what the device can do at its lowest backlight setting, the same way Kindle does it: a black layer over everything (reader, bars, popovers, the panel itself) that reaches 90% black at 0. 100% means no dimming. A web page cannot make the screen *brighter* than the system setting; it can only darken. **Warm** adds an amber multiply tint (night-light style). The layer takes no pointer events, so taps, selection, the Pencil and page turns go straight through.
+- **Themes.** Light (white), Paper (sepia), Dim (warm grey, half dark), Dark and Black (true #000 for OLED), plus *Match system* with separate day and night choices. Page, highlights, popover, panel, Library, Vault and bars all follow the theme, and every text pair passes WCAG AA (4.5:1 or better; checked in unit and e2e tests).
+- **Text.** Size 12–44 px (a slider plus A−/A+ steps), four self-hosted fonts (Newsreader, Literata, Atkinson Hyperlegible Next, OpenDyslexic; latin + latin-ext woff2 subsets, SIL OFL 1.1, via Fontsource), four line spacings, three margins, justify and hyphenation toggles, and Reset.
+- **Keeps your place.** Changing type reflows the current page in place (no reload) and returns to the page showing the same first character. Highlights, notes, ink and Vault jump links keep working.
+- **Page turns.** Tap the left or right edge, swipe sideways (touch) or use the arrow keys.
+
 ## Tests
 
 ```bash

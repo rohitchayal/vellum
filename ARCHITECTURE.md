@@ -146,3 +146,12 @@ MiniSearch (MIT) indexes passage (boost 3), comment (2.5), handwriting text (2.5
 
 `e2e/perf.spec.ts` seeds 2,000 entries (1.45 MB; 304 with ink, 143 KB of strokes) and measures in the page. iPad mini WebKit emulation (viewport, UA, touch; not the A15's CPU): Vault open (click to first rows painted) ~250 ms, of which IndexedDB load 25–100 ms and indexing ~65 ms; search itself 0–3 ms; keystroke to results painted 14–48 ms; each keystroke echoes in ~20 ms; all 2,000 rows rendered by scrolling in ~1.3–1.4 s with frames at p95 ≤ 21 ms; opening the book that holds ~1,000 of them ~440 ms to the first page. With Chromium's CPU slowed 4×: Vault open ~0.7 s, keystroke echo median 37 ms, results painted ~75–150 ms.
 
+
+### Reading settings
+
+- `src/reader/prefs.ts` is the single source of truth: themes (colours in TS so the frame, the chrome and the contrast tests all share them), fonts, spacing, margins and `frameCss(prefs)`.
+- **No reload on change.** The frame has a `<style id="vellum-prefs">`; `applyPrefs` swaps its text, so the DOM nodes (and the CSS Custom Highlight ranges on them) survive. A theme change does not reflow at all: the font weight is the same in every theme.
+- **Exact position.** Before a reflow, `firstOffsetOnPage` binary-searches for the first character on the page, and this anchor stays put while the reader stays on that page, so a run of size changes never drifts. After `layoutFrame`, the page that holds that character is shown. Reflows run one at a time, and a slider drag collapses into one more pass. Rotation and Split View reuse the same path.
+- **Fonts first.** `fontsSettled` waits for the chosen face (bounded at 2.5 s) before measuring, so the anchor never lands on a fallback-font layout.
+- **Brightness** is `<Dimmer/>` in the parent document: a fixed black layer, `pointer-events: none`, `z-index` above everything, `will-change: opacity` (its own compositor layer, so a page turn does not repaint it). Opacity is `(1 − brightness) × 0.9`.
+- **Measured** (Playwright, no CPU throttle). Reflowing a 16.7k-character window on iPad mini takes 12–31 ms for a size change and 52–68 ms for a font change; a theme change takes about 55 ms with no reflow. Frame gaps during page turns are the same dimmed and undimmed (p95 17 ms).

@@ -110,6 +110,7 @@ test("changing text size, font, spacing and margins keeps the same passage on sc
   const start = (await probe(page))!;
   const startLabel = await page.getByTestId("page-label").textContent();
   await openSettings(page);
+  if (info.project.name === "webkit-iphone") { await page.waitForTimeout(1200); await page.screenshot({ path: `${shots}/settings_iphone_sheet.png` }); }
   const size = page.getByLabel("Text size");
   const steps: [string, () => Promise<void>][] = [
     ["size 32", () => size.fill("32")],
@@ -271,6 +272,7 @@ test("each theme: page, highlight, popover, panel, Vault and chrome meet WCAG AA
       doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     });
     await expect(page.getByTestId("chips")).toBeVisible();
+    await expect(page.locator(".pop")).toHaveCSS("opacity", "1");
     const pop = await page.evaluate(() => { const el = document.querySelector(".pop .chip")!; const box = document.querySelector(".pop")!; return { fg: getComputedStyle(el).color, bg: getComputedStyle(box).backgroundColor }; });
     pairs.push(["painted popover", contrast(parse(pop.fg), parse(pop.bg))]);
     if (pad(info.project.name)) await page.screenshot({ path: `${shots}/settings_ipad_mini_theme_${theme}.png` });
@@ -286,6 +288,11 @@ test("each theme: page, highlight, popover, panel, Vault and chrome meet WCAG AA
   const vault = await page.evaluate(() => { const el = document.querySelector(".vault .lede, .vault .count, .vault .note, .vault p") || document.body; const bg = getComputedStyle(document.querySelector(".vault")!).backgroundColor; return { fg: getComputedStyle(el).color, bg }; });
   expect(contrast(parse(vault.fg), parse(vault.bg))).toBeGreaterThanOrEqual(4.5);
   if (pad(info.project.name)) await page.screenshot({ path: `${shots}/settings_ipad_mini_vault_black.png` });
+  await page.getByRole("button", { name: /Library/ }).first().click();
+  await expect(page.getByRole("button", { name: "Vault" })).toBeVisible();
+  const lib = await page.evaluate(() => ({ fg: getComputedStyle(document.body).color, bg: getComputedStyle(document.body).backgroundColor }));
+  expect(contrast(parse(lib.fg), parse(lib.bg))).toBeGreaterThanOrEqual(4.5);
+  if (pad(info.project.name)) await page.screenshot({ path: `${shots}/settings_ipad_mini_library_black.png` });
   console.log(`CONTRAST ${info.project.name}\n${report.join("\n")}`);
 });
 
