@@ -10,7 +10,7 @@ const THEMES: Record<ThemeName, { bg: string; fg: string; muted: string }> = {
   dark: { bg: "#141311", fg: "#e8e2d6", muted: "#9c9488" },
 };
 
-export function readerDocument(body: string, theme: ThemeName, fontPx: number): string {
+export function readerDocument(body: string, theme: ThemeName, fontPx: number, dropCap = true): string {
   const colors = THEMES[theme];
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     @font-face{font-family:Newsreader;src:url(/fonts/newsreader.woff2) format("woff2");font-weight:200 800;font-display:swap;}
@@ -22,11 +22,11 @@ export function readerDocument(body: string, theme: ThemeName, fontPx: number): 
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;}
-    #flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}
+    ${dropCap ? "#flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
     ::highlight(vellum){background:rgba(214,168,52,.34);color:inherit;}
     ::highlight(vellum-flash){background:rgba(196,128,40,.62);color:inherit;}
+    figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
-    #flow .byline::first-letter{float:none;font-size:inherit;padding:0;font-weight:inherit;}
   </style></head><body><div id="scroller"><div id="flow">${body}</div></div></body></html>`;
 }
 
@@ -43,6 +43,19 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   flow.style.columnGap = `${COLUMN_GAP}px`;
   flow.style.columnFill = "auto";
   const pages = pageCount(flow.scrollWidth, column, COLUMN_GAP);
+  // WebKit can report a scrollWidth that stops short of the last column's start,
+  // which clamps scrollLeft and leaves the last page half-turned. A spacer makes
+  // every page start reachable.
+  let spacer = doc.getElementById("vellum-spacer");
+  if (!spacer) {
+    spacer = doc.createElement("div");
+    spacer.id = "vellum-spacer";
+    spacer.setAttribute("aria-hidden", "true");
+    spacer.style.cssText = "position:absolute;top:0;left:0;height:1px;pointer-events:none;visibility:hidden;";
+    scroller.style.position = "relative";
+    scroller.appendChild(spacer);
+  }
+  spacer.style.width = `${pages * (column + COLUMN_GAP)}px`;
   return { pages, column, gap: COLUMN_GAP };
 }
 

@@ -264,6 +264,13 @@ test("Vault: save, search, and jump back to the exact passage after a reload", a
     return false;
   }, far);
   expect(onScreen).toBe(true);
+  // The page is turned exactly, not left half-way between two columns.
+  const aligned = await page.evaluate(() => {
+    const sc = document.querySelector("iframe")!.contentDocument!.getElementById("scroller")!;
+    const stride = sc.clientWidth + 28;
+    return Math.abs(sc.scrollLeft / stride - Math.round(sc.scrollLeft / stride)) < 0.01;
+  });
+  expect(aligned).toBe(true);
   await page.waitForTimeout(80);
   if (info.project.name === "webkit-iphone") await page.screenshot({ path: `${shots}/vault_phone_jump_flash.png` });
   if (info.project.name === "chromium") await page.screenshot({ path: `${shots}/vault_desktop_jump_flash.png` });

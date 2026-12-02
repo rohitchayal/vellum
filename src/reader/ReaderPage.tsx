@@ -270,7 +270,7 @@ export function ReaderPage({
     const title = book.spine[index]?.title || `Chapter ${index + 1}`;
     setChapterTitle(title);
     setSpineIndex(index);
-    frame.srcdoc = readerDocument(part.html, prefs.theme, prefs.fontSize);
+    frame.srcdoc = readerDocument(part.html, prefs.theme, prefs.fontSize, !article);
     setReady(false);
     await new Promise<void>((resolve) => {
       let tries = 0;

@@ -252,6 +252,7 @@ p, h1, h2 { margin: 0; }
 .pop-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop .chip { padding: 6px 11px; font-size: 13px; line-height: 1.2; color: var(--read); border-color: var(--line); }
 .pop .chip:hover { border-color: color-mix(in srgb, var(--read) 30%, transparent); }
+.pop .chip.on { background: color-mix(in srgb, var(--read) 8%, transparent); color: var(--read); border-color: color-mix(in srgb, var(--read) 26%, transparent); }
 .pop-answer { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
 .pop-answer p { font-family: Newsreader, Georgia, serif; font-size: 17px; line-height: 1.45; -webkit-user-select: text; user-select: text; }
 .pop-answer .pop-error { font-family: Outfit, sans-serif; font-size: 13px; color: var(--muted); letter-spacing: .02em; }

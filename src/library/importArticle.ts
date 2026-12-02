@@ -21,7 +21,9 @@ export async function importArticle(rawUrl: string): Promise<BookRecord> {
   const body = await response.json().catch(() => ({})) as Partial<ArticlePayload>;
   if (!response.ok || !body.html) throw new Error(body.message || "That page could not be turned into an article.");
   const title = body.title || new URL(url).hostname;
-  const byline = [body.byline, body.siteName].filter(Boolean).join(" · ");
+  // Readability often leaves the byline in the body; only add our own when it did not.
+  const inBody = body.byline ? body.html.replace(/<[^>]+>/g, " ").includes(body.byline) : false;
+  const byline = [inBody ? "" : body.byline, body.siteName].filter(Boolean).join(" · ");
   const html = `<h1>${escapeHtml(title)}</h1>${byline ? `<p class="byline">${escapeHtml(byline)}</p>` : ""}${body.html}`;
   await saveBytes(id, ARTICLE_FILE, new TextEncoder().encode(html).buffer as ArrayBuffer);
   const colors = hashColor(title);
