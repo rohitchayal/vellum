@@ -73,3 +73,40 @@ The useful idea in all four is the same: reflowable pages are CSS columns, and t
 ## Deployment
 
 One Node service. It serves the built client and `/api/companion`. `pnpm build` then `node` the bundled server. A multi-stage Dockerfile is enough for a small Linux VPS or Railway. No database.
+
+## Reading companion, Vault and articles (December 2026)
+
+The goal is immersion: questions are asked where you read, answers appear next to the line, and anything worth keeping becomes a linked note.
+
+### Selection → questions → inline answer
+
+- Selecting text (mouse, or iOS touch selection followed through `selectionchange`) opens a small popover anchored to the selection: below it on phones (iOS draws its own menu above), above or below on desktop depending on room. It re-positions as the answer streams in.
+- The popover offers a few fixed questions (`shared/chips.ts`). One word: Meaning, Synonyms. A passage: What is the author saying?, Explain simply, Learn more, Example. Plus Save to Vault.
+- Nothing is sent before a tap. Meaning and Synonyms try the offline dictionary first and only fall back to the AI when it has no entry.
+- Tapping the page, Escape, a page turn or a chapter change closes the popover.
+
+### What one tap sends (cost)
+
+`POST /api/companion` carries, per tap:
+
+1. the selection,
+2. a window of the chapter's text around it, about 900 words before and 600 after, with the selection marked `⟦…⟧` (`contextWindow` in `shared/prompts.ts`), and
+3. a short "story so far": one cached ~70-word summary per earlier chapter, up to the last eight.
+
+Chapter summaries are made on demand by `POST /api/summary`, once per chapter, after a tap, in the background (`src/reader/context.ts`), and stored in IndexedDB (`summaries` store). The tap never waits on them; only finished, earlier chapters are summarised, so they never spoil what is ahead. The server caches answers and summaries in memory as well.
+
+Typical input is about 2.4k–3.1k tokens per tap (estimated on Project Gutenberg's Pride and Prejudice) and about 6k tokens per chapter summary, once. The server logs `[tokens] … est_in=… gemini_in=…` per request in development or with `VELLUM_LOG_TOKENS=1`, and returns `inputTokens` in the final SSE event.
+
+Whole-book questions later: `CompanionRequest` has `bookId` and `contextMode` ("window" today). A "book" mode can upload the book once to Gemini context caching (`cachedContents`, keyed by `bookId` and a content hash) and reference it per question, without changing the client shape.
+
+### Vault
+
+- Every highlight is a Vault item (`shared/vault.ts`): quote, source (title, author, kind, URL for articles), location (spine index and href, character offsets in the chapter's text, a CFI-style string `epubcfi(/6/2n!/4,:start,:end)`, plus 48 characters of prefix and suffix context), time, optional note, optional saved AI answer.
+- Stored in IndexedDB next to books. Offsets are chapter-wide, so long chapters split into layout windows still resolve.
+- Jump back: `/read/<book>?hl=<id>` opens the book, re-finds the passage (exact offsets if they still hold the quote, otherwise the best quote match by context, whitespace tolerant), lays out the window that holds it, turns to the column that holds its first line box and flashes it with a second Custom Highlight (`vellum-flash`). The `hl` parameter is removed afterwards so a reload resumes normally.
+- Search: MiniSearch (MIT) over quote, note, saved answer, title, author and chapter, with prefix and light fuzzy matching. Indexing a few thousand items takes milliseconds.
+- Export: one Markdown page per source with YAML front matter and an outline block per highlight (quote, location, link back, note, saved answer, date as a `[[YYYY-MM-DD]]` journal link). Logseq and Obsidian both read it. All sources export as a zip of `pages/*.md`. Logseq's highlight-to-block idea is borrowed; no Logseq (AGPL) code is used.
+
+### Articles
+
+`POST /api/article` fetches a page server-side (http/https only, public addresses only, redirects re-checked, 12 s timeout, 5 MB cap), extracts the article with @mozilla/readability (Apache-2.0) on linkedom (ISC), absolutises links and images, strips anything active and returns clean HTML. The client stores it in OPFS (IndexedDB fallback) as a one-chapter "book" with `kind: "article"`, so it opens in the same reader with the same questions, Vault and jump-back, and stays readable offline.

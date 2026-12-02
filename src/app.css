@@ -310,3 +310,10 @@ p, h1, h2 { margin: 0; }
   .tools { gap: 10px; }
   .add { padding: 0 10px; }
 }
+
+@media (max-width: 800px) {
+  .app:not(.vault) > .bar { flex-wrap: wrap; align-items: flex-end; row-gap: 12px; }
+  .app:not(.vault) > .bar .tools { flex: 1 0 100%; justify-content: flex-end; gap: 8px; padding-bottom: 2px; }
+  .app:not(.vault) > .bar .view-switch { flex-direction: row; align-items: center; gap: 10px; margin-right: auto; }
+  .add { white-space: nowrap; height: 34px; font-size: 14px; }
+}
