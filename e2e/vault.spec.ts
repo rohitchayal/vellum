@@ -9,6 +9,8 @@ mkdirSync(dir, { recursive: true });
 mkdirSync(shots, { recursive: true });
 writeFileSync(`${dir}/pride.epub`, makeEpub({ title: "Pride and Prejudice", author: "Jane Austen", chapters: 4 }));
 writeFileSync(`${dir}/frank.epub`, makeEpub({ title: "Frankenstein", author: "Mary Shelley", chapters: 2 }));
+// One very long chapter, laid out in several windows.
+writeFileSync(`${dir}/emma.epub`, makeEpub({ title: "Emma", author: "Jane Austen", chapters: 2, paragraphs: 140 }));
 
 const ARTICLE = "http://127.0.0.1:4799/article.html";
 const ANSWER = "Austen opens with irony: the 'universal truth' is really what ambitious families want to believe about rich single men.";
@@ -52,7 +54,7 @@ async function goToChapter(page: Page, name: string) {
 
 /** Turn pages until the phrase is on screen, like a reader would. */
 async function bringIntoView(page: Page, phrase: string) {
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 160; i++) {
     const visible = await page.evaluate((target) => {
       const frame = document.querySelector("iframe")!.contentDocument!;
       const range = findRange(frame, target);
@@ -371,4 +373,34 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   const link = /\((http:\/\/127\.0\.0\.1:4731\/read\/[^)]+)\)/.exec(pride)![1];
   await page.goto(link);
   await expect.poll(() => page.evaluate(() => window.__vellumFlash?.text)).toBe("truth universally acknowledged");
+});
+
+test("jump-back lands inside a long chapter's later window, and pages turn across windows", async ({ page }, info) => {
+  test.setTimeout(120_000);
+  await page.setInputFiles("input[type=file]", [`${dir}/emma.epub`]);
+  await openBook(page, "Emma");
+  const target = "Chapter 1, passage 118.";
+  await bringIntoView(page, target); // turns through several layout windows
+  await select(page, target);
+  await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
+  const keptPage = (await page.getByTestId("page-label").textContent())!;
+  // Back across a window boundary.
+  await page.keyboard.press("Escape");
+  for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".chapter")).toHaveText("Chapter 1");
+  await expect(page.frameLocator("iframe").locator("#flow")).not.toContainText("passage 118.");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Vault" }).click();
+  await page.getByTestId("vault-item").getByRole("button", { name: target }).click();
+  await expect(page.locator(".chapter")).toHaveText("Chapter 1", { timeout: 15_000 });
+  await expect.poll(() => page.evaluate(() => window.__vellumFlash?.text)).toBe(target);
+  expect(await page.evaluate(() => window.__vellumFlash?.inView)).toBe(true);
+  await expect(page.getByTestId("page-label")).toHaveText(keptPage);
+  // Reopening from the library resumes at the same place.
+  await page.getByRole("button", { name: "‹ Library" }).click();
+  await openBook(page, "Emma");
+  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("passage 118.");
+  console.log(`LONG ${info.project.name} page=${keptPage}`);
 });

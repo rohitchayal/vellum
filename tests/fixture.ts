@@ -2,7 +2,7 @@ import { strToU8, zipSync } from "fflate";
 
 const PRIDE = `It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.`;
 
-export function makeEpub(options?: { title?: string; author?: string; chapters?: number; cover?: boolean }): Uint8Array {
+export function makeEpub(options?: { title?: string; author?: string; chapters?: number; cover?: boolean; paragraphs?: number }): Uint8Array {
   const title = options?.title || "Pride and Prejudice";
   const author = options?.author || "Jane Austen";
   const chapters = options?.chapters || 3;
@@ -15,7 +15,7 @@ export function makeEpub(options?: { title?: string; author?: string; chapters?:
   const nav: string[] = [];
   for (let i = 1; i <= chapters; i++) {
     const name = `ch${i}.xhtml`;
-    const body = Array.from({ length: 8 }, (_, n) => `<p>${PRIDE} Chapter ${i}, passage ${n + 1}.</p>`).join("");
+    const body = Array.from({ length: options?.paragraphs || 8 }, (_, n) => `<p>${PRIDE} Chapter ${i}, passage ${n + 1}.</p>`).join("");
     files[`OEBPS/${name}`] = strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter ${i}</title></head><body><h1>Chapter ${i}</h1>${body}</body></html>`);
     manifest.push(`<item id="c${i}" href="${name}" media-type="application/xhtml+xml"/>`);
     spine.push(`<itemref idref="c${i}"/>`);

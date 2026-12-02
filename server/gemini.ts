@@ -59,7 +59,7 @@ export function companionResponse(raw: unknown): Response {
           }),
         });
         if (!response.ok || !response.body) {
-          send({ error: response.status === 429 ? "The companion is busy. Try again in a moment." : "The companion could not answer just now." });
+          send({ error: response.status === 429 ? "The companion is busy. Try again in a moment." : response.status === 401 || response.status === 403 ? "The AI key was rejected. Check GEMINI_API_KEY." : "The companion could not answer just now." });
           return;
         }
         const reader = response.body.getReader();
@@ -121,7 +121,7 @@ export async function summaryResponse(raw: unknown): Promise<Response> {
         generationConfig: { temperature: 0.2, maxOutputTokens: 200, thinkingConfig: { thinkingLevel: "MINIMAL" } },
       }),
     });
-    if (!response.ok) return json({ message: "The summary could not be made just now." }, 502);
+    if (!response.ok) return json({ message: response.status === 401 || response.status === 403 ? "The AI key was rejected." : "The summary could not be made just now." }, 502);
     const body = await response.json() as GeminiChunk;
     const summary = textOf(body).trim();
     const promptTokens = body.usageMetadata?.promptTokenCount || 0;

@@ -12,9 +12,7 @@ import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import {
   layoutFrame,
-  offsetFromPage,
   offsetsOf,
-  pageFromOffset,
   pageOfRange,
   paintFlash,
   paintHighlights,
@@ -86,7 +84,7 @@ export function ReaderPage({
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
   const partsCache = useRef(new Map<number, Parts>());
-  const chunk = useRef({ spineIndex: 0, textStart: 0 });
+  const chunk = useRef({ spineIndex: 0, textStart: 0, textLength: 1, index: 0, count: 1, fullLength: 1, plainLength: 1 });
   const highlightsRef = useRef<Highlight[]>([]);
   const selectionRef = useRef<Selection | null>(null);
   const askToken = useRef(0);
@@ -252,21 +250,24 @@ export function ReaderPage({
     return parts;
   }
 
-  async function showChapter(index: number, offset: number, started = performance.now(), prefs = settings, textTarget?: number) {
+  /**
+   * Show a chapter. `offset` is the saved plain-text locator; `textTarget` is a
+   * position in the chapter's DOM text (used for Vault jumps and window turns).
+   * Long chapters are laid out one window at a time.
+   */
+  async function showChapter(index: number, offset: number, started = performance.now(), prefs = settings, textTarget?: number, lastPage = false) {
     const frame = frameRef.current;
     if (!frame) return;
     if (selectionRef.current) closeSelection();
     const html = await chapterHtml(index);
     const parts = await chapterParts(index);
     const plain = chapterPlain(html);
-    let part = parts.chunks[0];
-    if (textTarget !== undefined) {
-      part = parts.chunks.find((entry) => textTarget < entry.textStart + entry.textLength) || parts.chunks[parts.chunks.length - 1];
-    } else {
-      const ratio = plain.length ? offset / plain.length : 0;
-      part = parts.chunks[Math.min(parts.chunks.length - 1, Math.floor(ratio * parts.chunks.length))] || parts.chunks[0];
-    }
-    chunk.current = { spineIndex: index, textStart: part.textStart };
+    const fullLength = Math.max(1, parts.fullText.length);
+    const pos = textTarget ?? Math.min(fullLength - 1, Math.max(0, (plain.length ? offset / plain.length : 0) * fullLength));
+    const chunkIndex = Math.max(0, parts.chunks.findIndex((entry) => pos < entry.textStart + entry.textLength));
+    const part = lastPage && textTarget === undefined ? parts.chunks[parts.chunks.length - 1] : parts.chunks[chunkIndex] || parts.chunks[0];
+    const partIndex = parts.chunks.indexOf(part);
+    chunk.current = { spineIndex: index, textStart: part.textStart, textLength: Math.max(1, part.textLength), index: partIndex, count: parts.chunks.length, fullLength, plainLength: Math.max(1, plain.length) };
     const title = book.spine[index]?.title || `Chapter ${index + 1}`;
     setChapterTitle(title);
     setSpineIndex(index);
@@ -283,19 +284,31 @@ export function ReaderPage({
           }
           layout.current = { column: measured.column, gap: measured.gap, chars: Math.max(1, plain.length) };
           const localPages = measured.pages;
-          const nextPage = textTarget !== undefined ? 0 : pageFromOffset(offset, plain.length, localPages);
+          const within = (pos - part.textStart) / Math.max(1, part.textLength);
+          const nextPage = lastPage
+            ? localPages - 1
+            : textTarget !== undefined && textTarget <= part.textStart
+              ? 0
+              : Math.min(localPages - 1, Math.max(0, Math.floor(within * localPages)));
           showPage(frame, nextPage, measured.column, measured.gap);
           setPages(localPages);
           setPage(nextPage);
           apply(frame, index);
           setReady(true);
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };
-          if (textTarget === undefined) void remember(index, offset, title, plain.length);
+          void remember(index, offsetAt(nextPage, localPages), title, plain.length);
           resolve();
         };
         place();
       };
     });
+  }
+
+  /** The saved plain-text locator for a page of the current window. */
+  function offsetAt(target: number, total: number): number {
+    const c = chunk.current;
+    const textPos = c.textStart + (Math.max(0, target) / Math.max(1, total)) * c.textLength;
+    return Math.min(c.plainLength, Math.round((textPos / c.fullLength) * c.plainLength));
   }
 
   function repaint(frame: HTMLIFrameElement | null, index: number, rows = highlightsRef.current) {
@@ -389,9 +402,20 @@ export function ReaderPage({
     if (selectionRef.current) closeSelection();
     const started = performance.now();
     const next = page + delta;
+    const parts = partsCache.current.get(spineIndex);
+    if (next < 0 && parts && chunk.current.index > 0) {
+      await showChapter(spineIndex, 0, started, settings, parts.chunks[chunk.current.index - 1].textStart, true);
+      window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
+      return;
+    }
+    if (next >= pages && parts && chunk.current.index < chunk.current.count - 1) {
+      await showChapter(spineIndex, 0, started, settings, parts.chunks[chunk.current.index + 1].textStart);
+      window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
+      return;
+    }
     if (next < 0) {
       if (spineIndex === 0) return;
-      await showChapter(spineIndex - 1, Number.MAX_SAFE_INTEGER);
+      await showChapter(spineIndex - 1, Number.MAX_SAFE_INTEGER, started, settings, undefined, true);
       window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
       return;
     }
@@ -403,8 +427,7 @@ export function ReaderPage({
     }
     showPage(frame, next, layout.current.column, layout.current.gap);
     setPage(next);
-    const offset = offsetFromPage(next, layout.current.chars, pages);
-    void remember(spineIndex, offset, chapterTitle, layout.current.chars);
+    void remember(spineIndex, offsetAt(next, pages), chapterTitle, layout.current.chars);
     window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
   }
 
@@ -434,8 +457,7 @@ export function ReaderPage({
     showPage(frame, target, measured.column, measured.gap);
     setPages(measured.pages);
     setPage(target);
-    const plain = layout.current.chars;
-    void remember(item.spineIndex, offsetFromPage(target, plain, measured.pages), book.spine[item.spineIndex]?.title || "", plain);
+    void remember(item.spineIndex, offsetAt(target, measured.pages), book.spine[item.spineIndex]?.title || "", layout.current.chars);
     flash(frame, range, item.id, target);
   }
 
@@ -661,11 +683,11 @@ export function ReaderPage({
         <div className="settings" data-testid="settings">
           <div className="kicker">Appearance</div>
           <p>Size {settings.fontSize}</p>
-          <input type="range" min={16} max={26} value={settings.fontSize} aria-label="Type size" onChange={(event) => { const next = { ...settings, fontSize: Number(event.target.value) }; onSettings(next); void showChapter(spineIndex, offsetFromPage(page, layout.current.chars, pages), performance.now(), next); }} />
+          <input type="range" min={16} max={26} value={settings.fontSize} aria-label="Type size" onChange={(event) => { const next = { ...settings, fontSize: Number(event.target.value) }; onSettings(next); void showChapter(spineIndex, offsetAt(page, pages), performance.now(), next); }} />
           <p>Paper</p>
           <div className="swatches">
             {(["light", "sepia", "dark"] as const).map((theme) => (
-              <button key={theme} className={settings.theme === theme ? "swatch on" : "swatch"} aria-label={theme} style={{ background: theme === "light" ? "#f7f5f0" : theme === "sepia" ? "#e4c48a" : "#1a1917" }} onClick={() => { const next = { ...settings, theme }; onSettings(next); void showChapter(spineIndex, offsetFromPage(page, layout.current.chars, pages), performance.now(), next); }} />
+              <button key={theme} className={settings.theme === theme ? "swatch on" : "swatch"} aria-label={theme} style={{ background: theme === "light" ? "#f7f5f0" : theme === "sepia" ? "#e4c48a" : "#1a1917" }} onClick={() => { const next = { ...settings, theme }; onSettings(next); void showChapter(spineIndex, offsetAt(page, pages), performance.now(), next); }} />
             ))}
           </div>
         </div>
