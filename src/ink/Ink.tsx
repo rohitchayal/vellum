@@ -8,7 +8,7 @@ const PEN_KEY = "vellum:pen-seen";
 export function penSeen(): boolean {
   try { return localStorage.getItem(PEN_KEY) === "1"; } catch { return false; }
 }
-function notePen() {
+export function notePen() {
   try { localStorage.setItem(PEN_KEY, "1"); } catch { /* private mode */ }
 }
 
@@ -25,9 +25,11 @@ export const InkSession = forwardRef<InkFeed, {
   anchor: { left: number; top: number };
   existing?: Ink;
   mode?: "page" | "pad";
+  /** Started by a pen touching the page: fingers are palms from the first moment. */
+  penStarted?: boolean;
   onDone: (ink: Ink | null) => void;
   onCancel: () => void;
-}>(function InkSession({ anchor: pageAnchor, existing, mode = "page", onDone, onCancel }, ref) {
+}>(function InkSession({ anchor: pageAnchor, existing, mode = "page", penStarted = false, onDone, onCancel }, ref) {
   const pad = mode === "pad";
   // Test hook: e2e/fixes.spec.ts proves a failing session closes instead of trapping the reader.
   if ((window as unknown as { __vellumCrashInk?: boolean }).__vellumCrashInk) throw new Error("handwriting test crash");
@@ -37,7 +39,9 @@ export const InkSession = forwardRef<InkFeed, {
   const active = useRef<number | null>(null);
   const tap = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const [count, setCount] = useState(strokes.current.length);
-  const [fingers] = useState(() => pad || !penSeen());
+  // Fingers write only on a phone's card, or on a device that has never seen a pen. Once a pen
+  // touches, fingers are palms for the rest of the session.
+  const [fingers, setFingers] = useState(() => pad || (!penStarted && !penSeen()));
   // In a pad the strokes are relative to the pad's own corner.
   const [padOrigin, setPadOrigin] = useState({ left: 0, top: 0 });
   const anchor = pad ? padOrigin : pageAnchor;
@@ -157,7 +161,10 @@ export const InkSession = forwardRef<InkFeed, {
       data-testid="ink-canvas"
       onPointerDown={(event) => {
         if (active.current !== null) return;
-        if (event.pointerType === "pen") notePen();
+        if (event.pointerType === "pen" && !pad) {
+          notePen();
+          if (fingers) setFingers(false);
+        }
         if (event.pointerType === "touch" && !(fingers && (pad || nearPassage(event.clientY)))) {
           // A palm, or a finger tap away from the passage: maybe a tap to close.
           tap.current = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };

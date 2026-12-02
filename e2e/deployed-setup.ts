@@ -11,6 +11,8 @@ export default async function setup(config: FullConfig) {
   await page.getByPlaceholder("Password").fill(password);
   await page.getByRole("button", { name: "Open" }).click();
   await page.waitForURL(`${base}/`);
+  // Hold the reading bar up (it auto-hides after 3 s); the smoke steps tap it at any time.
+  await page.evaluate(() => localStorage.setItem("vellum:chrome-hold", "1"));
   await page.context().storageState({ path: "test-results/deployed-state.json" });
   await browser.close();
   void config;

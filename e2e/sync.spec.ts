@@ -29,6 +29,8 @@ async function reset(page: Page) {
 async function device(browser: Browser, kind: "ipad" | "iphone" | "desktop"): Promise<{ context: BrowserContext; page: Page }> {
   const options = kind === "ipad" ? IPAD : kind === "iphone" ? devices["iPhone 14"] : { viewport: { width: 1100, height: 800 } };
   const context = await browser.newContext({ ...options, baseURL: SERVER, serviceWorkers: "block" });
+  // Hold the reading bar up (it auto-hides after 3 s), also after a test clears local storage.
+  await context.addInitScript(() => { try { localStorage.setItem("vellum:chrome-hold", "1"); } catch { /* opaque origin */ } });
   const page = await context.newPage();
   await mockAi(page);
   return { context, page };

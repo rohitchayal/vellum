@@ -12,7 +12,7 @@ import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putH
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
-import { InkSession, InkSvg, recognise, type InkFeed } from "../ink/Ink";
+import { InkSession, InkSvg, notePen, recognise, type InkFeed } from "../ink/Ink";
 import { Boundary } from "../Boundary";
 import type { Ink } from "../../shared/ink";
 import { MAX_TURNS } from "../../shared/prompts";
@@ -799,6 +799,7 @@ export function ReaderPage({
     let penId: number | null = null;
     doc.addEventListener("pointerdown", (event) => {
       if (event.pointerType !== "pen") return;
+      notePen();
       const near = highlightNear(doc, root, event.clientX, event.clientY);
       if (!near) return;
       event.preventDefault();
@@ -1532,6 +1533,7 @@ export function ReaderPage({
             ref={inkFeed}
             anchor={inkTarget.anchor}
             mode={inkTarget.mode}
+            penStarted={Boolean(inkTarget.seed)}
             existing={highlights.find((item) => item.id === inkTarget.id)?.ink}
             onDone={(ink) => void finishInk(ink)}
             onCancel={() => setInkTarget(null)}

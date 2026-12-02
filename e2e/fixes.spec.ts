@@ -43,14 +43,23 @@ async function saveKept(page: Page) {
 
 /** Centre of the kept passage on screen (page coordinates). */
 async function keptCentre(page: Page) {
-  return page.evaluate(() => {
+  const read = () => page.evaluate(() => {
     const frame = document.querySelector("iframe")!;
     const view = frame.contentWindow as unknown as { CSS: { highlights: Map<string, Set<Range>> } };
     const range = [...(view.CSS.highlights.get("vellum") || [])][0];
-    const rect = [...range.getClientRects()][0];
     const box = frame.getBoundingClientRect();
-    return { x: box.left + rect.left + Math.min(40, rect.width / 2), y: box.top + rect.top + rect.height / 2 };
+    // The visible piece of the passage (a range can run on into the next column).
+    const rect = [...range.getClientRects()].find((r) => r.width > 4 && r.left >= 0 && r.right <= box.width && r.top >= 0 && r.bottom <= box.height)!;
+    return { x: Math.round(box.left + rect.left + Math.min(40, rect.width / 2)), y: Math.round(box.top + rect.top + rect.height / 2) };
   });
+  // Wait for the page to stop moving (a turn settles with an ease-out).
+  let last = await read();
+  for (;;) {
+    await page.waitForTimeout(150);
+    const next = await read();
+    if (next.x === last.x && next.y === last.y) return next;
+    last = next;
+  }
 }
 
 const painted = (page: Page) => page.evaluate(() => {

@@ -12,7 +12,7 @@ const touch = (name: string) => name.startsWith("ipad") || name === "webkit-ipho
 
 async function fresh(page: Page) {
   await page.goto("/");
-  await page.evaluate(() => { indexedDB.deleteDatabase("vellum"); localStorage.clear(); });
+  await page.evaluate(() => { indexedDB.deleteDatabase("vellum"); localStorage.clear(); localStorage.setItem("vellum:chrome-hold", "1"); });
   await page.reload();
   await expect(page.getByText("No books yet")).toBeVisible();
 }
