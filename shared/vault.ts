@@ -5,7 +5,11 @@
  * no Logseq code is used.
  */
 
+import type { Ink } from "./ink";
+
 export type VaultAnswer = { intent: string; label: string; text: string };
+/** A follow-up question asked under an answer, and its reply. */
+export type VaultTurn = { q: string; a: string };
 
 export type VaultItem = {
   id: string;
@@ -26,8 +30,13 @@ export type VaultItem = {
   sourceAuthor?: string;
   sourceKind?: "book" | "article";
   url?: string;
+  /** The reader's own comment (typed). #tags inside it are tags. */
   note?: string;
   answer?: VaultAnswer;
+  /** Follow-up questions under the answer, oldest first. */
+  thread?: VaultTurn[];
+  /** Handwritten note (Apple Pencil), with its recognised text. */
+  ink?: Ink;
   updatedAt?: number;
 };
 
@@ -133,6 +142,13 @@ export function groupBySource(items: VaultItem[], titles: Map<string, { title: s
   return [...map.values()].sort((a, b) => b.latest - a.latest);
 }
 
+/** #tags in a comment or handwriting text: letters, digits, - and _. Lower-cased, unique. */
+export function tagsOf(...texts: (string | undefined)[]): string[] {
+  const tags = new Set<string>();
+  for (const text of texts) for (const match of (text || "").matchAll(/(?:^|\s)#([\p{L}\p{N}_-]{1,40})/gu)) tags.add(match[1].toLowerCase());
+  return [...tags];
+}
+
 export function jumpLink(origin: string, item: Pick<VaultItem, "bookId" | "id">): string {
   return `${origin.replace(/\/$/, "")}/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`;
 }
@@ -178,6 +194,8 @@ export function sourceMarkdown(source: Source, origin: string): string {
       lines.push([`  - Note: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));
     }
     if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
+    for (const turn of item.thread || []) lines.push(`    - Q: ${norm(turn.q)}\n      A: ${norm(turn.a)}`);
+    if (item.ink?.strokes.length) lines.push(`  - Handwritten note${item.ink.text?.trim() ? `: ${norm(item.ink.text)}` : " (not transcribed)"}`);
     lines.push(`  - Saved: [[${day(item.createdAt)}]]`);
     return lines.join("\n");
   });

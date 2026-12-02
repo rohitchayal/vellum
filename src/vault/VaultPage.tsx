@@ -1,69 +1,168 @@
-import MiniSearch from "minisearch";
 import { strToU8, zipSync } from "fflate";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, type Source } from "../../shared/vault";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, type Source } from "../../shared/vault";
+import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
+import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
 
-type Doc = { id: string; text: string; note: string; answer: string; title: string; author: string; chapter: string };
+type Kind = "comment" | "answer" | "ink" | "article" | "book";
+const KINDS: { id: Kind; label: string }[] = [
+  { id: "comment", label: "Comments" },
+  { id: "answer", label: "AI answers" },
+  { id: "ink", label: "Handwriting" },
+  { id: "book", label: "Books" },
+  { id: "article", label: "Articles" },
+];
+const PAGE = 80;
+/** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
+const FIRST_HITS = 30;
 
 export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void }) {
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [kinds, setKinds] = useState<Kind[]>([]);
+  const [order, setOrder] = useState<"source" | "recent">("source");
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
+  const [inkEditing, setInkEditing] = useState("");
+  const [inkDraft, setInkDraft] = useState("");
+  const [active, setActive] = useState(0);
+  // How many rows are rendered, per view (query + filters); a new view starts small.
+  const [paging, setPaging] = useState({ view: "", count: PAGE });
   const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const started = performance.now();
     listAllHighlights().then((rows) => {
       setItems(rows);
-      window.__vellumPerf = { ...(window.__vellumPerf || {}), vaultMs: Math.round(performance.now() - started) };
+      requestAnimationFrame(() => {
+        window.__vellumPerf = { ...(window.__vellumPerf || {}), vaultMs: Math.round(performance.now() - started) };
+      });
     }).catch(() => setItems([]));
   }, []);
 
   const titles = useMemo(() => new Map(books.map((book) => [book.id, { title: book.title, author: book.author, kind: book.kind || "book", url: book.url }] as const)), [books]);
+  const byId = useMemo(() => new Map((items || []).map((item) => [item.id, item])), [items]);
 
-  const index = useMemo(() => {
-    const search = new MiniSearch<Doc>({
-      fields: ["text", "note", "answer", "title", "author", "chapter"],
-      storeFields: ["id"],
-      searchOptions: { prefix: true, fuzzy: 0.15, combineWith: "AND", boost: { text: 3, note: 2, title: 1.5 } },
-    });
-    if (items) {
-      search.addAll(items.map((item) => {
-        const known = titles.get(item.bookId);
-        return {
-          id: item.id,
-          text: item.text,
-          note: item.note || "",
-          answer: item.answer?.text || "",
-          title: known?.title || item.sourceTitle || "",
-          author: known?.author || item.sourceAuthor || "",
-          chapter: item.chapterTitle || "",
-        };
-      }));
+  // The index is built once and patched per edit, so a comment change does not re-index 2,000 entries.
+  const index = useRef(createIndex());
+  const indexed = useRef<Map<string, Highlight>>(new Map());
+  const [indexVersion, setIndexVersion] = useState(0);
+  useEffect(() => {
+    if (!items) return;
+    const started = performance.now();
+    const search = index.current;
+    const seen = new Set<string>();
+    for (const item of items) {
+      seen.add(item.id);
+      const before = indexed.current.get(item.id);
+      if (before === item) continue;
+      const known = titles.get(item.bookId);
+      const doc = docOf(item, known?.title, known?.author);
+      if (before) search.replace(doc);
+      else search.add(doc);
+      indexed.current.set(item.id, item);
     }
-    return search;
+    for (const id of [...indexed.current.keys()]) {
+      if (!seen.has(id)) {
+        search.discard(id);
+        indexed.current.delete(id);
+      }
+    }
+    window.__vellumPerf = { ...(window.__vellumPerf || {}), indexMs: Math.round(performance.now() - started) };
+    setIndexVersion((value) => value + 1);
   }, [items, titles]);
 
-  const visible = useMemo(() => {
-    if (!items) return [];
-    const q = query.trim();
-    if (!q) return items;
+  // Typing stays immediate; results follow a beat later if the device is busy (React yields to the next keystroke).
+  const deferredQuery = useDeferredValue(query);
+  const parsed = useMemo(() => parseQuery(deferredQuery), [deferredQuery]);
+
+  const results = useMemo(() => {
+    if (!items) return { list: [] as Highlight[], hits: new Map<string, Hit>() };
     const started = performance.now();
-    const hits = new Set(index.search(q).map((hit) => hit.id as string));
-    window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10 };
-    return items.filter((item) => hits.has(item.id));
-  }, [items, index, query]);
+    let list = items;
+    const hits = new Map<string, Hit>();
+    if (parsed.text) {
+      const found = search(index.current, parsed.text);
+      for (const hit of found) hits.set(hit.id, hit);
+      list = found.map((hit) => byId.get(hit.id)).filter((item): item is Highlight => Boolean(item));
+    } else if (order === "recent") {
+      list = [...items].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    }
+    if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(item.note, item.ink?.text); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
+    if (sourceFilter) list = list.filter((item) => item.bookId === sourceFilter);
+    if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
+    window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
+    return { list, hits };
+    // indexVersion: results follow index updates.
+  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion]);
 
-  const sources = useMemo(() => groupBySource(visible, titles), [visible, titles]);
+  const flat = Boolean(parsed.text) || order === "recent";
+  const view = `${deferredQuery}\u0000${sourceFilter}\u0000${kinds.join(",")}\u0000${order}`;
+  const limit = paging.view === view ? paging.count : parsed.text ? FIRST_HITS : PAGE;
+  const setLimit = (grow: (value: number) => number) => setPaging({ view, count: grow(limit) });
+  const shown = results.list.slice(0, limit);
+  const sources = useMemo(() => (flat ? [] : groupBySource(shown, titles)), [flat, shown, titles]);
   const allSources = useMemo(() => groupBySource(items || [], titles), [items, titles]);
+  // Visual order of the items on screen, for arrow-key navigation.
+  const ordered = flat ? shown : sources.flatMap((source) => source.items);
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items || []) for (const tag of tagsOf(item.note, item.ink?.text)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+  }, [items]);
 
-  async function saveNote(item: Highlight) {
-    const next = { ...item, note: draft.trim(), updatedAt: Date.now() };
+  useEffect(() => { setActive(0); }, [query, sourceFilter, kinds, order]);
+
+  // Render more as the reader scrolls (2,000 entries stay smooth).
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setLimit((value) => value + PAGE * 2);
+    }, { root: listRef.current, rootMargin: "800px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [results.list.length, limit]);
+
+  // Keyboard: / or ⌘K to search, ↑↓ to move, Enter to open, Esc to clear.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName);
+      if ((event.key === "/" && !typing) || (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))) {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (typing && event.target !== searchRef.current) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!ordered.length) return;
+        event.preventDefault();
+        setActive((value) => {
+          const next = Math.min(ordered.length - 1, Math.max(0, value + (event.key === "ArrowDown" ? 1 : -1)));
+          listRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
+          return next;
+        });
+      } else if (event.key === "Enter" && event.target === searchRef.current && ordered[active]) {
+        event.preventDefault();
+        onJump(ordered[active]);
+      } else if (event.key === "Escape" && event.target === searchRef.current) {
+        if (query) setQuery("");
+        else searchRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  async function patch(item: Highlight, change: Partial<Highlight>) {
+    const next = { ...item, ...change, updatedAt: Date.now() };
     await putHighlight(next);
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
-    setEditing("");
   }
 
   async function remove(item: Highlight) {
@@ -87,7 +186,64 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   }
 
   const total = items?.length || 0;
+  const filtering = Boolean(query.trim() || sourceFilter || kinds.length);
 
+  function renderItem(item: Highlight, position: number, withSource: boolean) {
+    const terms = results.hits.get(item.id)?.terms || [];
+    const mark = (text: string) => <Marked text={text} terms={terms} />;
+    const source = titles.get(item.bookId);
+    return (
+      <li key={item.id} data-testid="vault-item" data-index={position} className={position === active && filtering ? "active" : undefined}>
+        {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
+        <button className="quote" onClick={() => onJump(item)} title="Open at this passage">
+          <span>{mark(item.text)}</span>
+        </button>
+        <div className="meta-line">
+          <span>{item.chapterTitle}</span>
+          <span>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
+          {editing === item.id ? null : <button className="quiet" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
+          <button className="quiet" onClick={() => void remove(item)} aria-label="Remove from Vault">Remove</button>
+        </div>
+        {editing === item.id ? (
+          <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); }}>
+            <textarea autoFocus value={draft} aria-label="Comment" placeholder="Your comment — #tags work" onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
+            <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
+          </form>
+        ) : item.note ? <p className="item-note" data-testid="item-comment">{mark(item.note)}</p> : null}
+        {item.ink?.strokes.length ? (
+          <div className="item-ink" data-testid="item-ink">
+            <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
+            {inkEditing === item.id ? (
+              <form className="ink-text-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { ink: { ...item.ink!, text: inkDraft.trim(), edited: true } }).then(() => setInkEditing("")); }}>
+                <input autoFocus value={inkDraft} aria-label="Handwriting text" onChange={(event) => setInkDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setInkEditing(""); }} />
+                <button type="submit" className="quiet strong">Save</button>
+              </form>
+            ) : (
+              <p className="ink-text">
+                <span data-testid="ink-text">{item.ink.text ? mark(item.ink.text) : <em>Not transcribed</em>}</span>
+                <button className="quiet" onClick={() => { setInkEditing(item.id); setInkDraft(item.ink?.text || ""); }}>{item.ink.text ? "Correct" : "Add text"}</button>
+              </p>
+            )}
+          </div>
+        ) : null}
+        {item.answer?.text ? (
+          <details className="item-answer" open={Boolean(terms.length && (hasTerm(item.answer.text, terms) || item.thread?.some((turn) => hasTerm(`${turn.q} ${turn.a}`, terms))))}>
+            <summary>{item.answer.label}</summary>
+            <p>{mark(terms.length ? snippet(item.answer.text, terms, 320) : item.answer.text)}</p>
+            {(item.thread || []).map((turn, index) => (
+              <div className="item-turn" key={index}>
+                <p className="turn-q">{mark(turn.q)}</p>
+                <p>{mark(turn.a)}</p>
+              </div>
+            ))}
+          </details>
+        ) : null}
+      </li>
+    );
+  }
+
+  let position = 0;
   return (
     <div className="app vault" data-testid="vault">
       <header className="bar">
@@ -100,9 +256,27 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           <button className="add" onClick={exportAll} disabled={!total}>Export Markdown</button>
         </div>
       </header>
-      <div className="vault-body">
+      <div className="vault-body" ref={listRef} data-query={deferredQuery}>
         <div className="vault-search">
-          <input ref={searchRef} type="search" value={query} placeholder="Search everything you kept" aria-label="Search the Vault" onChange={(event) => setQuery(event.target.value)} />
+          <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
+          <div className="vault-filters" role="group" aria-label="Filters">
+            {allSources.length > 1 ? (
+              <select value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
+                <option value="">All sources</option>
+                {allSources.map((source) => <option key={source.id} value={source.id}>{source.title}</option>)}
+              </select>
+            ) : null}
+            {KINDS.map((kind) => (
+              <button key={kind.id} className={kinds.includes(kind.id) ? "filter on" : "filter"} aria-pressed={kinds.includes(kind.id)} onClick={() => setKinds((list) => (list.includes(kind.id) ? list.filter((value) => value !== kind.id) : [...list, kind.id]))}>{kind.label}</button>
+            ))}
+            {allTags.map(([tag]) => (
+              <button key={tag} className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} onClick={() => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}\\b`, "i"), "").trim() : `${value.trim()} #${tag}`.trim()))}>#{tag}</button>
+            ))}
+            {!parsed.text ? (
+              <button className="filter order" onClick={() => setOrder((value) => (value === "source" ? "recent" : "source"))} aria-label={order === "source" ? "Show most recent first" : "Group by source"}>{order === "source" ? "By source" : "Recent first"}</button>
+            ) : null}
+            {filtering ? <span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span> : null}
+          </div>
         </div>
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total ? (
@@ -112,8 +286,10 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
             <p className="lede">Select a passage while you read and tap Save to Vault.<br />It comes back here, linked to the exact line.</p>
           </div>
         ) : null}
-        {items && total && !sources.length ? <p className="note" data-testid="no-results">Nothing matches “{query}”.</p> : null}
-        {sources.map((source) => (
+        {items && total && !results.list.length ? <p className="note" data-testid="no-results">Nothing matches “{query || "these filters"}”.</p> : null}
+        {flat ? (
+          <ol className="passages flat">{shown.map((item) => renderItem(item, position++, true))}</ol>
+        ) : sources.map((source) => (
           <section className="source" key={source.id} data-testid="source">
             <div className="source-head">
               <div>
@@ -121,40 +297,32 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
                 <h2>{source.title}</h2>
                 <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
               </div>
-              <button className="quiet" onClick={() => exportOne(source)} aria-label={`Export ${source.title} as Markdown`}>Export</button>
+              <button className="quiet" onClick={() => exportOne(allSources.find((full) => full.id === source.id) || source)} aria-label={`Export ${source.title} as Markdown`}>Export</button>
             </div>
-            <ol className="passages">
-              {source.items.map((item) => (
-                <li key={item.id} data-testid="vault-item">
-                  <button className="quote" onClick={() => onJump(item)} title="Open at this passage">
-                    <span>{item.text}</span>
-                  </button>
-                  <div className="meta-line">
-                    <span>{item.chapterTitle}</span>
-                    <span>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
-                    {editing === item.id ? null : <button className="quiet" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit note" : "Add note"}</button>}
-                    <button className="quiet" onClick={() => void remove(item)} aria-label="Remove from Vault">Remove</button>
-                  </div>
-                  {editing === item.id ? (
-                    <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void saveNote(item); }}>
-                      <textarea autoFocus value={draft} aria-label="Note" placeholder="Your thought" onChange={(event) => setDraft(event.target.value)} />
-                      <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
-                    </form>
-                  ) : item.note ? <p className="item-note">{item.note}</p> : null}
-                  {item.answer?.text ? (
-                    <details className="item-answer">
-                      <summary>{item.answer.label}</summary>
-                      <p>{item.answer.text}</p>
-                    </details>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
+            <ol className="passages">{source.items.map((item) => renderItem(item, position++, false))}</ol>
           </section>
         ))}
+        {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
       </div>
     </div>
   );
+}
+
+function matchesKind(item: Highlight, kind: Kind, sourceKind?: string): boolean {
+  if (kind === "comment") return Boolean(item.note?.trim());
+  if (kind === "answer") return Boolean(item.answer?.text);
+  if (kind === "ink") return Boolean(item.ink?.strokes.length);
+  return (sourceKind || item.sourceKind || "book") === kind;
+}
+
+function hasTerm(text: string, terms: string[]): boolean {
+  const lower = text.toLowerCase();
+  return terms.some((term) => lower.includes(term.toLowerCase()));
+}
+
+function Marked({ text, terms }: { text: string; terms: string[] }): ReactNode {
+  if (!terms.length) return text;
+  return markParts(text, terms).map((part, index) => (part.hit ? <mark key={index}>{part.text}</mark> : part.text));
 }
 
 function hostOf(url: string) {

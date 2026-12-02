@@ -11,12 +11,14 @@ import {
   SURROUNDING_MAX,
   type CompanionRequest,
   type SummaryRequest,
+  MAX_TURNS,
 } from "../shared/prompts";
 
 /** Current regular Flash model (Gemini API model list, December 2026). Override with VELLUM_GEMINI_MODEL. */
 export const DEFAULT_MODEL = "gemini-3.8-flash";
 export const MODEL = (process.env.VELLUM_GEMINI_MODEL || DEFAULT_MODEL).trim();
-const ORIGIN = "https://generativelanguage.googleapis.com";
+/** VELLUM_GEMINI_ORIGIN points at a local fake upstream in tests (streaming checks). */
+const ORIGIN = (process.env.VELLUM_GEMINI_ORIGIN || "https://generativelanguage.googleapis.com").replace(/\/$/, "");
 /**
  * Thinking: a level name (gemini-3.8-flash supports LOW, not MINIMAL), a number
  * for a token budget (0 = no thinking), or "off" to omit the setting.
@@ -45,7 +47,7 @@ export function parseRoutes(spec: string | undefined, fallback: Route = { model:
  * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
  * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
  */
-export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL";
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL";
 const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
 export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
 
@@ -283,6 +285,9 @@ function normalize(raw: unknown): CompanionRequest | null {
     storySoFar: body.storySoFar ? String(body.storySoFar).slice(0, STORY_MAX + 200) : undefined,
     question: body.question ? String(body.question).slice(0, 500) : undefined,
     dictionary: body.dictionary ? String(body.dictionary).slice(0, 400) : undefined,
+    history: Array.isArray(body.history)
+      ? body.history.slice(-MAX_TURNS).map((turn) => ({ q: String(turn?.q || "").slice(0, 500), a: String(turn?.a || "").slice(0, 1200) })).filter((turn) => turn.q && turn.a)
+      : undefined,
   };
 }
 
@@ -307,4 +312,34 @@ function chunks(text: string): string[] {
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+const OCR_PROMPT = "This image is a handwritten note a reader wrote in the margin of a book. Transcribe the handwriting exactly as written, keeping the original words, spelling and line breaks as spaces. Output only the transcription. If nothing is legible, output nothing.";
+const OCR_MAX_BYTES = 400_000;
+
+/** Handwriting to text: one PNG of the strokes, one small multimodal call. */
+export async function ocrResponse(raw: unknown): Promise<Response> {
+  const body = raw as { image?: string } | null;
+  const image = typeof body?.image === "string" ? body.image.replace(/^data:image\/png;base64,/, "") : "";
+  if (!image || image.length > (OCR_MAX_BYTES * 4) / 3) return json({ message: "Send one PNG under 400 KB." }, 400);
+  const key = apiKey();
+  if (!key) return json({ message: "AI not configured." }, 503);
+  const route = routeFor("ocr");
+  const t0 = Date.now();
+  try {
+    const response = await callGemini(route, "generateContent", key, {
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/png", data: image } }, { text: OCR_PROMPT }] }],
+    }, 0, 200);
+    if (!response.ok) {
+      console.warn(`[ai] ocr HTTP ${response.status}: ${errorMessage(await response.clone().text().catch(() => ""))}`);
+      return json({ message: "Handwriting could not be read just now." }, 502);
+    }
+    const data = (await response.json()) as GeminiChunk;
+    const text = (data.candidates?.[0]?.content?.parts || []).filter((part) => !part.thought).map((part) => part.text || "").join("").replace(/\s+/g, " ").trim();
+    const usage: Usage = { ...usageOf(data.usageMetadata), totalMs: Date.now() - t0 };
+    log("ocr", route.model, 0, usage);
+    return json({ text, ...usage, model: route.model }, 200);
+  } catch {
+    return json({ message: "Handwriting could not be read just now." }, 502);
+  }
 }

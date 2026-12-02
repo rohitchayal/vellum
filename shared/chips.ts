@@ -7,7 +7,8 @@ export type Intent =
   | "learn"
   | "why"
   | "example"
-  | "freeform";
+  | "freeform"
+  | "followup";
 
 export type Chip = { id: Intent; label: string };
 
@@ -24,7 +25,7 @@ const PASSAGE: Chip[] = [
   { id: "example", label: "Example" },
 ];
 
-export const INTENTS: Intent[] = ["meaning", "sentence", "synonyms", "author-intent", "explain", "learn", "why", "example", "freeform"];
+export const INTENTS: Intent[] = ["meaning", "sentence", "synonyms", "author-intent", "explain", "learn", "why", "example", "freeform", "followup"];
 
 export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;

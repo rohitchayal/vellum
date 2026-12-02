@@ -22,7 +22,11 @@ export type CompanionRequest = {
   contextMode?: "window";
   /** Meaning: the offline dictionary line already shown, so the model adds only the nuance. */
   dictionary?: string;
+  /** Follow-up: earlier questions and answers about this selection (at most MAX_TURNS). */
+  history?: { q: string; a: string }[];
 };
+
+export const MAX_TURNS = 3;
 
 /** Summarise one finished chapter, once, so later taps can carry it cheaply. */
 export type SummaryRequest = {
@@ -51,6 +55,7 @@ const TASK: Record<Intent, string> = {
   why: "Say why this passage matters in the book, in under 50 words.",
   example: "Give one concrete, everyday modern example that makes the idea in the selected text clear. One or two sentences, under 50 words.",
   freeform: "Answer the reader's question about the page they are on, in under 70 words.",
+  followup: "Answer the reader's follow-up about the selected text, building on the conversation above without restating it. If they ask for it simpler or shorter, use at most two short sentences in everyday words. Otherwise under 60 words unless they ask for more.",
 };
 
 export function systemPrompt(): string {
@@ -67,6 +72,8 @@ export function systemPrompt(): string {
 export function userPrompt(input: CompanionRequest): string {
   const question = input.intent === "freeform"
     ? input.question?.trim() || "What is happening on this page?"
+    : input.intent === "followup"
+      ? `${TASK.followup}\nReader's follow-up: ${clip(input.question || "", 400)}`
     : input.intent === "meaning" && input.dictionary?.trim()
       ? `The reader already sees this dictionary line: "${clip(input.dictionary, 300)}". In one sentence under 25 words, say what the word means in this exact passage, adding only what the dictionary misses; if that dictionary sense does not fit here, give the sense that does. Do not repeat the definition.`
       : TASK[input.intent];
@@ -79,8 +86,10 @@ export function userPrompt(input: CompanionRequest): string {
   lines.push(
     `Selected text: ${clip(input.selectedText, 700) || "(the page, no particular phrase)"}`,
     `Surrounding passage (the selection is marked ⟦like this⟧): ${clip(input.surroundingText, SURROUNDING_MAX)}`,
-    `Task: ${question}`,
   );
+  const turns = (input.history || []).slice(-MAX_TURNS);
+  if (turns.length) lines.push(`Conversation so far about the selection:\n${turns.map((turn) => `Q: ${clip(turn.q, 300)}\nA: ${clip(turn.a, 700)}`).join("\n")}`);
+  lines.push(`Task: ${question}`);
   return lines.join("\n");
 }
 

@@ -2,6 +2,7 @@ import { test, expect, type Page } from "playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { makeEpub } from "../tests/fixture";
+import { ANSWER, bringIntoView, goToChapter, mockAi, openBook, select, selectionRect } from "./helpers";
 
 const dir = "e2e/fixtures";
 const shots = "/workspace/ereaders/shots";
@@ -13,7 +14,6 @@ writeFileSync(`${dir}/frank.epub`, makeEpub({ title: "Frankenstein", author: "Ma
 writeFileSync(`${dir}/emma.epub`, makeEpub({ title: "Emma", author: "Jane Austen", chapters: 2, paragraphs: 140 }));
 
 const ARTICLE = "http://127.0.0.1:4799/article.html";
-const ANSWER = "Austen opens with irony: the 'universal truth' is really what ambitious families want to believe about rich single men.";
 
 // Keep the service worker out of the way so the AI endpoints can be mocked in every engine.
 test.use({ serviceWorkers: "block" });
@@ -24,100 +24,6 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
   await expect(page.getByText("No books yet")).toBeVisible();
 });
-
-/** Pretend a key is configured and answer every chip from a fixed stream. Counts calls. */
-async function mockAi(page: Page) {
-  const calls: { intent: string; selectedText: string; surroundingText: string; storySoFar?: string; dictionary?: string }[] = [];
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true, model: "mock", companion: true } }));
-  await page.route("**/api/companion", async (route) => {
-    calls.push(route.request().postDataJSON());
-    await new Promise((resolve) => setTimeout(resolve, 350)); // a little model latency
-    const parts = ANSWER.match(/.{1,24}/g)!;
-    const body = parts.map((delta) => `data: ${JSON.stringify({ delta })}\n\n`).join("") + `data: ${JSON.stringify({ done: true, inputTokens: 1400 })}\n\n`;
-    await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
-  });
-  await page.route("**/api/summary", (route) => route.fulfill({ json: { summary: "Mrs Bennet hopes to marry a daughter to the newly arrived Mr Bingley.", inputTokens: 900 } }));
-  return calls;
-}
-
-async function openBook(page: Page, title: string) {
-  await page.getByRole("button", { name: title }).first().click();
-  await expect(page.getByTestId("reader")).toBeVisible();
-  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/, { timeout: 15_000 });
-}
-
-async function goToChapter(page: Page, name: string) {
-  await page.getByRole("button", { name: "Contents" }).click();
-  await page.getByTestId("toc").getByRole("button", { name, exact: true }).click();
-  await expect(page.locator(".chapter")).toHaveText(name);
-  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
-}
-
-/** Turn pages until the phrase is on screen, like a reader would. */
-async function bringIntoView(page: Page, phrase: string) {
-  for (let i = 0; i < 160; i++) {
-    const visible = await page.evaluate((target) => {
-      const frame = document.querySelector("iframe")!.contentDocument!;
-      const range = findRange(frame, target);
-      if (!range) return false;
-      const rect = [...range.getClientRects()].find((r) => r.width > 1)!;
-      const middle = rect.left + rect.width / 2;
-      return middle >= 0 && middle <= frame.documentElement.clientWidth;
-      function findRange(doc: Document, text: string) {
-        const walker = doc.createTreeWalker(doc.getElementById("flow")!, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode() as Text | null;
-        while (node) {
-          const at = node.data.indexOf(text);
-          if (at >= 0) {
-            const r = doc.createRange();
-            r.setStart(node, at);
-            r.setEnd(node, at + text.length);
-            return r;
-          }
-          node = walker.nextNode() as Text | null;
-        }
-        return null;
-      }
-    }, phrase);
-    if (visible) return;
-    await page.keyboard.press("ArrowRight");
-    await page.waitForTimeout(60);
-  }
-  throw new Error(`could not bring "${phrase}" into view`);
-}
-
-async function select(page: Page, phrase: string) {
-  await page.locator("iframe").first().waitFor();
-  await page.evaluate((target) => {
-    const frame = document.querySelector("iframe")!.contentDocument!;
-    const walker = frame.createTreeWalker(frame.getElementById("flow")!, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode() as Text | null;
-    while (node) {
-      const index = node.data.indexOf(target);
-      if (index >= 0) {
-        const range = frame.createRange();
-        range.setStart(node, index);
-        range.setEnd(node, index + target.length);
-        const selection = frame.getSelection()!;
-        selection.removeAllRanges();
-        selection.addRange(range);
-        frame.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-        return;
-      }
-      node = walker.nextNode() as Text | null;
-    }
-    throw new Error(`missing phrase ${target}`);
-  }, phrase);
-}
-
-async function selectionRect(page: Page) {
-  return page.evaluate(() => {
-    const frame = document.querySelector("iframe")!;
-    const range = frame.contentDocument!.getSelection()!.getRangeAt(0).getBoundingClientRect();
-    const box = frame.getBoundingClientRect();
-    return { top: box.top + range.top, bottom: box.top + range.bottom, left: box.left + range.left, right: box.left + range.right };
-  });
-}
 
 test("selecting shows a few questions; the AI answers only after a tap, inline", async ({ page }, info) => {
   const calls = await mockAi(page);
@@ -167,8 +73,8 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   // Saving keeps the answer with the quote.
   await pop.getByRole("button", { name: "Save to Vault" }).click();
   await expect(page.getByTestId("saved")).toBeVisible();
-  await page.getByLabel("Note").fill("Irony from the first line");
-  await page.getByLabel("Note").press("Enter");
+  await page.getByLabel("Comment").fill("Irony from the first line");
+  await page.getByLabel("Comment").press("Enter");
 
   // Meaning: the offline dictionary shows at once, then the AI adds the nuance in this passage.
   await select(page, "acknowledged");
@@ -215,8 +121,8 @@ test("Vault: save, search, and jump back to the exact passage after a reload", a
   await select(page, far);
   await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
   await expect(page.getByTestId("saved")).toBeVisible();
-  await page.getByLabel("Note").fill("the seventh passage, for search");
-  await page.getByLabel("Note").press("Enter");
+  await page.getByLabel("Comment").fill("the seventh passage, for search");
+  await page.getByLabel("Comment").press("Enter");
   await page.keyboard.press("Escape");
 
   // Move away, then reload the whole app.
@@ -280,7 +186,8 @@ test("Vault: save, search, and jump back to the exact passage after a reload", a
   const aligned = await page.evaluate(() => {
     const doc = document.querySelector("iframe")!.contentDocument!;
     const sc = doc.getElementById("scroller")!;
-    const stride = parseFloat(doc.getElementById("flow")!.style.columnWidth) + 28;
+    const flow = doc.getElementById("flow")!;
+    const stride = (parseFloat(flow.style.columnWidth) + parseFloat(flow.style.columnGap)) * Number(flow.dataset.spread || 1);
     return Math.abs(sc.scrollLeft / stride - Math.round(sc.scrollLeft / stride)) < 0.01;
   });
   expect(aligned).toBe(true);
@@ -362,8 +269,8 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   await openBook(page, "Pride and Prejudice");
   await select(page, "truth universally acknowledged");
   await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
-  await page.getByLabel("Note").fill("Irony");
-  await page.getByLabel("Note").press("Enter");
+  await page.getByLabel("Comment").fill("Irony");
+  await page.getByLabel("Comment").press("Enter");
   await expect(page.getByTestId("saved")).toBeVisible();
   await page.getByRole("button", { name: "‹ Library" }).click();
   await openBook(page, "Frankenstein");

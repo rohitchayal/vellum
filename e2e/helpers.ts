@@ -1,0 +1,106 @@
+import { expect, type Page } from "playwright/test";
+
+export const ANSWER = "Austen opens with irony: the 'universal truth' is really what ambitious families want to believe about rich single men.";
+
+/** Pretend a key is configured and answer every chip from a fixed stream. Counts calls. */
+export const FOLLOW_ANSWER = "Put simply: families decide a rich newcomer must want a wife, whatever he thinks.";
+
+export async function mockAi(page: Page, options: { ocr?: string } = {}) {
+  const calls: { intent: string; selectedText: string; surroundingText: string; storySoFar?: string; dictionary?: string; question?: string; history?: { q: string; a: string }[] }[] = [];
+  const ocr: { image: string }[] = [];
+  await page.route("**/api/ocr", async (route) => {
+    ocr.push(route.request().postDataJSON());
+    await route.fulfill({ json: { text: options.ocr ?? "lighthouse", inputTokens: 270, totalMs: 400 } });
+  });
+  (calls as unknown as { ocr: typeof ocr }).ocr = ocr;
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true, model: "mock", companion: true } }));
+  await page.route("**/api/companion", async (route) => {
+    calls.push(route.request().postDataJSON());
+    await new Promise((resolve) => setTimeout(resolve, 350)); // a little model latency
+    const text = (calls[calls.length - 1]?.intent === "followup") ? FOLLOW_ANSWER : ANSWER;
+    const parts = text.match(/.{1,24}/g)!;
+    const body = parts.map((delta) => `data: ${JSON.stringify({ delta })}\n\n`).join("") + `data: ${JSON.stringify({ done: true, inputTokens: 1400 })}\n\n`;
+    await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
+  });
+  await page.route("**/api/summary", (route) => route.fulfill({ json: { summary: "Mrs Bennet hopes to marry a daughter to the newly arrived Mr Bingley.", inputTokens: 900 } }));
+  return calls;
+}
+
+export async function openBook(page: Page, title: string) {
+  await page.getByRole("button", { name: title }).first().click();
+  await expect(page.getByTestId("reader")).toBeVisible();
+  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/, { timeout: 15_000 });
+}
+
+export async function goToChapter(page: Page, name: string) {
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByTestId("toc").getByRole("button", { name, exact: true }).click();
+  await expect(page.locator(".chapter")).toHaveText(name);
+  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
+}
+
+/** Turn pages until the phrase is on screen, like a reader would. */
+export async function bringIntoView(page: Page, phrase: string) {
+  for (let i = 0; i < 160; i++) {
+    const visible = await page.evaluate((target) => {
+      const frame = document.querySelector("iframe")!.contentDocument!;
+      const range = findRange(frame, target);
+      if (!range) return false;
+      const rect = [...range.getClientRects()].find((r) => r.width > 1)!;
+      const middle = rect.left + rect.width / 2;
+      return middle >= 0 && middle <= frame.documentElement.clientWidth;
+      function findRange(doc: Document, text: string) {
+        const walker = doc.createTreeWalker(doc.getElementById("flow")!, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode() as Text | null;
+        while (node) {
+          const at = node.data.indexOf(text);
+          if (at >= 0) {
+            const r = doc.createRange();
+            r.setStart(node, at);
+            r.setEnd(node, at + text.length);
+            return r;
+          }
+          node = walker.nextNode() as Text | null;
+        }
+        return null;
+      }
+    }, phrase);
+    if (visible) return;
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(60);
+  }
+  throw new Error(`could not bring "${phrase}" into view`);
+}
+
+export async function select(page: Page, phrase: string) {
+  await page.locator("iframe").first().waitFor();
+  await page.evaluate((target) => {
+    const frame = document.querySelector("iframe")!.contentDocument!;
+    const walker = frame.createTreeWalker(frame.getElementById("flow")!, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode() as Text | null;
+    while (node) {
+      const index = node.data.indexOf(target);
+      if (index >= 0) {
+        const range = frame.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + target.length);
+        const selection = frame.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        frame.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return;
+      }
+      node = walker.nextNode() as Text | null;
+    }
+    throw new Error(`missing phrase ${target}`);
+  }, phrase);
+}
+
+export async function selectionRect(page: Page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector("iframe")!;
+    const range = frame.contentDocument!.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    const box = frame.getBoundingClientRect();
+    return { top: box.top + range.top, bottom: box.top + range.bottom, left: box.left + range.left, right: box.left + range.right };
+  });
+}

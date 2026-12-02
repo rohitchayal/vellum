@@ -84,6 +84,7 @@ export async function refreshBook(id: string, setBooks: (value: BookRecord[] | (
 
 declare global {
   interface Window {
-    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number };
+    __vellumDeltas?: number[];
+    __vellumPerf?: { shellMs?: number; openMs?: number; turnMs?: number; inpMs?: number; spriteMs?: number; vaultMs?: number; searchMs?: number; indexMs?: number; results?: number; readerOpenMs?: number };
   }
 }

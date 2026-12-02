@@ -30,23 +30,55 @@ export function readerDocument(body: string, theme: ThemeName, fontPx: number, d
   </style></head><body><div id="scroller"><div id="flow">${body}</div></div></body></html>`;
 }
 
-export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: number; gap: number } {
+/** Narrowest comfortable column for a two-page spread, and the widest single column (reading measure). */
+export const SPREAD_MIN_COLUMN = 400;
+export const MAX_MEASURE = 680;
+export const SPREAD_GAP = 64;
+
+/**
+ * Lay the chapter out in columns. A "page" is what one screen shows: one column, or a
+ * two-column spread when the frame is landscape and wide enough (iPad mini landscape,
+ * desktop). A single column wider than MAX_MEASURE is centred to keep lines readable.
+ * Returned `column` is the width of one screen, so page n starts at n * (column + gap).
+ */
+export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: number; gap: number; spread: boolean } {
   const doc = frame.contentDocument;
-  if (!doc) return { pages: 1, column: 1, gap: COLUMN_GAP };
+  if (!doc) return { pages: 1, column: 1, gap: COLUMN_GAP, spread: false };
   const scroller = doc.getElementById("scroller");
   const flow = doc.getElementById("flow");
-  if (!scroller || !flow) return { pages: 1, column: 1, gap: COLUMN_GAP };
+  if (!scroller || !flow) return { pages: 1, column: 1, gap: COLUMN_GAP, spread: false };
+  const top = frame.ownerDocument.defaultView;
+  const landscape = top ? top.innerWidth > top.innerHeight : false;
+  const width = scroller.clientWidth;
+  // The flow's own side padding (4px) is part of every column's content box.
+  flow.style.paddingLeft = "";
+  flow.style.paddingRight = "";
+  const style = doc.defaultView?.getComputedStyle(flow);
+  const baseSides = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+  const spread = landscape && width - baseSides >= 2 * SPREAD_MIN_COLUMN + SPREAD_GAP;
+  const gap = spread ? SPREAD_GAP : COLUMN_GAP;
+  let sides = baseSides;
+  if (!spread && width - baseSides > MAX_MEASURE) {
+    const extra = Math.floor((width - baseSides - MAX_MEASURE) / 2);
+    const pad = (parseFloat(style?.paddingLeft || "0") || 0) + extra;
+    flow.style.paddingLeft = `${pad}px`;
+    flow.style.paddingRight = `${pad}px`;
+    sides = pad * 2;
+  }
   // The column is the flow's content box. Using the scroller's full width made
   // every page turn overshoot by the flow's side padding (visible by page 4–5).
-  const style = doc.defaultView?.getComputedStyle(flow);
-  const sides = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
-  const column = Math.max(1, scroller.clientWidth - sides);
+  const screen = Math.max(1, width - sides);
+  const perScreen = spread ? 2 : 1;
+  const column = spread ? Math.max(1, Math.floor((screen - gap) / 2)) : screen;
+  const step = column + gap;
   const height = Math.max(1, scroller.clientHeight);
   flow.style.height = `${height}px`;
   flow.style.columnWidth = `${column}px`;
-  flow.style.columnGap = `${COLUMN_GAP}px`;
+  flow.style.columnGap = `${gap}px`;
   flow.style.columnFill = "auto";
-  const pages = pageCount(flow.scrollWidth, column, COLUMN_GAP);
+  flow.dataset.spread = spread ? "2" : "1";
+  const columns = pageCount(flow.scrollWidth - (sides - baseSides), column, gap);
+  const pages = Math.max(1, Math.ceil(columns / perScreen));
   // WebKit can report a scrollWidth that stops short of the last column's start,
   // which clamps scrollLeft and leaves the last page half-turned. A spacer makes
   // every page start reachable.
@@ -59,8 +91,8 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
     scroller.style.position = "relative";
     scroller.appendChild(spacer);
   }
-  spacer.style.width = `${pages * (column + COLUMN_GAP)}px`;
-  return { pages, column, gap: COLUMN_GAP };
+  spacer.style.width = `${pages * perScreen * step}px`;
+  return { pages, column: perScreen * step - gap, gap, spread };
 }
 
 export function showPage(frame: HTMLIFrameElement, page: number, column: number, gap: number): void {

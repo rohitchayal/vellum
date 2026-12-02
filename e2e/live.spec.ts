@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { draw, wordStrokes } from "./pen";
 
 // Live Gemini runs through the real UI. Opt-in: VELLUM_LIVE=1 and a key on the server.
 // Results (answers, real token usage, latency) go to /workspace/ereaders/live-results.
@@ -224,4 +225,113 @@ test("live: an imported web article, every chip", async ({ page }, info) => {
   writeFileSync(`${OUT}/${ROUND}-${info.project.name}-article.json`, JSON.stringify({ model: health.model, url: ARTICLE_URL, taps }, null, 2));
   for (const t of taps) expect(t.answer.length, `${t.chip} answered`).toBeGreaterThan(15);
   for (const t of taps) expect(t.answer).not.toMatch(/companion could not answer|AI key was rejected|AI not configured/i);
+});
+
+/** The kept passage's last line, in page coordinates. */
+async function lineOf(page: Page, pattern: string) {
+  return page.evaluate(([f, p]) => {
+    eval(f);
+    const r = (window as unknown as { __find: (p: string) => Range | null }).__find(p)!;
+    const frame = document.querySelector("iframe") as HTMLIFrameElement;
+    const width = frame.contentDocument!.documentElement.clientWidth;
+    const rects = [...r.getClientRects()].filter((x) => x.width > 1 && x.left >= 0 && x.left < width);
+    const last = rects[rects.length - 1];
+    const box = frame.getBoundingClientRect();
+    return { left: box.left + rects[0].left, bottom: box.top + last.bottom };
+  }, [FIND, pattern] as const);
+}
+
+async function storedInk(page: Page) {
+  return page.evaluate(() => new Promise<{ text: string; ink?: { text?: string; strokes: string[] } }[]>((resolve) => {
+    const open = indexedDB.open("vellum");
+    open.onsuccess = () => {
+      const req = open.result.transaction("highlights").objectStore("highlights").getAll();
+      req.onsuccess = () => { resolve(req.result); open.result.close(); };
+    };
+  }));
+}
+
+test("live: follow-up question and handwriting OCR", async ({ page }, info) => {
+  test.setTimeout(240_000);
+  test.skip(info.project.name !== "ipad-mini", "checked once, on iPad mini");
+  const health = await (await page.request.get("/api/health")).json();
+  test.skip(!health.companion, "no key on the server");
+  await watchRequests(page);
+  await fresh(page);
+  await page.setInputFiles("input[type=file]", ["e2e/fixtures/pg1342.epub"]);
+  await page.getByRole("button", { name: "Pride and Prejudice" }).first().click();
+  await expect(page.getByTestId("page-label")).toHaveText(/Page/, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByTestId("toc").getByRole("button", { name: /CHAPTER VII\./ }).click();
+  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  const entail = words("was entailed, in default of heirs male, on a distant relation");
+  await bringIntoView(page, entail);
+
+  // Chip answer, then a typed follow-up streamed inline (3.6-flash), then Save keeps both.
+  const sel = await select(page, entail);
+  const first = await tap(page, "Pride and Prejudice", "Explain simply", sel, null, info);
+  const follow = page.getByTestId("follow-up");
+  const started = Date.now();
+  await follow.fill("simpler?");
+  await follow.press("Enter");
+  const turn = page.getByTestId("turn-answer").last();
+  await expect(turn).not.toHaveText(/^\s*$/, { timeout: 45_000 });
+  const followFirstMs = Date.now() - started;
+  await expect(page.getByTestId("turn").last().locator(".caret")).toHaveCount(0, { timeout: 60_000 });
+  const followTotalMs = Date.now() - started;
+  const followBody = (page as unknown as { __lastBody?: { intent?: string; history?: unknown[] } }).__lastBody;
+  const followAnswer = (await turn.innerText()).replace(/\s+/g, " ").trim();
+  const followMetric = (await page.evaluate(() => window.__vellumTokens || [])).filter((t) => t.kind === "tap:followup").pop();
+  await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
+  await page.getByLabel("Comment").fill("Entail = property passes to male heirs #law");
+  await page.getByLabel("Comment").press("Enter");
+  await page.screenshot({ path: `${SHOTS}/ipad_mini_live_followup.png` });
+  await page.keyboard.press("Escape");
+
+  // Two handwritten words with Apple Pencil (synthetic pen events), each read by the live OCR.
+  const ocr: { word: string; read?: string; uiTotalMs?: number; tokens?: number }[] = [];
+  const line = await lineOf(page, entail);
+  const write = async (word: string, at: { left: number; bottom: number }) => {
+    const strokes = wordStrokes(word, at.left + 8, at.bottom + 10, 36);
+    await draw(page, strokes.slice(0, 1), { type: "pen", firstInFrame: true });
+    await expect(page.getByTestId("ink-session")).toBeVisible();
+    await draw(page, strokes.slice(1), { type: "pen" });
+    await page.getByTestId("ink-done").click();
+  };
+  await write("NOTE", line);
+  await expect.poll(async () => (await storedInk(page))[0]?.ink?.text || "", { timeout: 30_000 }).not.toBe("");
+  const firstOcr = (await page.evaluate(() => window.__vellumTokens || [])).filter((t) => t.kind === "ocr").pop();
+  ocr.push({ word: "NOTE", read: (await storedInk(page))[0].ink?.text, uiTotalMs: firstOcr?.uiTotalMs, tokens: firstOcr?.tokens });
+  await page.screenshot({ path: `${SHOTS}/ipad_mini_live_handwriting.png` });
+
+  const vacant = `[^.]*${words("their minds were more vacant than their sisters")}[^.]*\\.`;
+  await bringIntoView(page, vacant);
+  await select(page, vacant);
+  await page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }).click();
+  await expect(page.getByTestId("saved")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await write("IDEA", await lineOf(page, vacant));
+  await expect.poll(async () => (await storedInk(page)).filter((row) => row.ink?.text).length, { timeout: 30_000 }).toBe(2);
+  const secondOcr = (await page.evaluate(() => window.__vellumTokens || [])).filter((t) => t.kind === "ocr").pop();
+  const rows = await storedInk(page);
+  ocr.push({ word: "IDEA", read: rows.find((row) => /vacant/.test(row.text))?.ink?.text, uiTotalMs: secondOcr?.uiTotalMs, tokens: secondOcr?.tokens });
+
+  // Searchable in the Vault by the recognised words.
+  await page.getByRole("button", { name: /Library/ }).first().click();
+  await page.getByRole("button", { name: "Vault" }).click();
+  for (const entry of ocr) {
+    await page.getByLabel("Search the Vault").fill(entry.read || "");
+    // The handwritten entry ranks first (other entries may match too, e.g. a chapter titled "A note for…").
+    await expect(page.getByTestId("vault-item").first().getByRole("img", { name: `Handwritten: ${entry.read}` })).toBeVisible();
+  }
+  await page.getByLabel("Search the Vault").fill("");
+  await page.screenshot({ path: `${SHOTS}/ipad_mini_live_vault.png` });
+
+  const result = { model: health.models, explain: { answer: first.answer, firstMs: first.uiFirstMs, model: first.model }, followup: { answer: followAnswer, uiFirstMs: followFirstMs, uiTotalMs: followTotalMs, model: followMetric?.model, inputTokens: followMetric?.tokens, outputTokens: followMetric?.outputTokens, firstTokenMs: followMetric?.firstTokenMs, intent: followBody?.intent, historyTurns: followBody?.history?.length }, ocr };
+  writeFileSync(`${OUT}/${ROUND}-${info.project.name}-notes.json`, JSON.stringify(result, null, 2));
+  console.log(`LIVE ${JSON.stringify(result)}`);
+  expect(followBody?.intent).toBe("followup");
+  expect(followAnswer.length).toBeGreaterThan(10);
+  for (const entry of ocr) expect(entry.read?.toLowerCase()).toContain(entry.word.toLowerCase());
 });

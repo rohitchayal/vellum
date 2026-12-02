@@ -162,7 +162,7 @@ p, h1, h2 { margin: 0; }
 .chapter { font-family: Newsreader, Georgia, serif; font-style: italic; flex: 1; text-align: center; }
 .reader-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .reader-body.with-panel { grid-template-columns: minmax(0, 1fr) min(400px, 38vw); }
-.frame-wrap { min-width: 0; min-height: 0; padding: 0 8vw; }
+.frame-wrap { min-width: 0; min-height: 0; padding: 0 max(24px, 4vw); }
 .frame-wrap iframe { width: 100%; height: 100%; border: 0; background: transparent; }
 .meter { flex: 1; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--read); }
@@ -329,3 +329,65 @@ p, h1, h2 { margin: 0; }
 .pop-answer .pop-dict + p { margin-top: 8px; }
 .pop-answer .pop-nuance { color: color-mix(in srgb, var(--read) 82%, transparent); }
 .pop-label { font-family: Outfit, sans-serif; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
+
+/* Save is a chip; once kept, a quiet status in the same place. */
+.pop .chip.save-chip { color: var(--read); font-weight: 540; }
+.pop .chip.save-chip.done { border-color: transparent; color: var(--muted); font-weight: 450; cursor: default; }
+.pop .chip.save-chip.done::before { content: "✓ "; }
+.pop-kept { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.pop-comment { display: block; width: 100%; resize: none; border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 15px; line-height: 1.4; color: var(--read); outline: none; min-height: 28px; -webkit-user-select: text; user-select: text; }
+.pop-comment::placeholder, .follow input::placeholder { color: var(--muted); opacity: .8; }
+.pop-kept .pop-foot { margin-top: 4px; flex-wrap: wrap; }
+
+/* Follow-ups sit under the answer they refine. */
+.turn { margin-top: 10px; }
+.turn-q { font-family: Outfit, sans-serif !important; font-size: 13px !important; color: var(--muted); }
+.turn-q::before { content: "↳ "; }
+.follow { display: flex; align-items: center; gap: 8px; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.follow input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 6px 0; font-size: 15px; color: var(--read); outline: none; -webkit-user-select: text; user-select: text; }
+
+/* Handwriting: a session over the page, and the notes drawn back beside their passage. */
+.ink-session { position: fixed; inset: 0; z-index: 40; touch-action: none; -webkit-user-select: none; user-select: none; }
+.ink-canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: #27466e; background: rgba(247, 245, 240, .04); cursor: crosshair; touch-action: none; }
+.reader[data-theme="dark"] .ink-canvas, .reader[data-theme="dark"] .ink-mark { color: #9fc0ea; }
+.ink-tools { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(20,16,12,.14); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.ink-tools button { color: var(--read); cursor: pointer; min-height: 32px; }
+.ink-tools button:disabled { opacity: .35; cursor: default; }
+.ink-tools .strong { font-weight: 600; }
+.ink-layer { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+.ink-mark { position: fixed; width: 1px; height: 1px; color: #27466e; }
+.ink-mark svg path, .ink-thumb path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.ink-notice { position: fixed; left: 50%; bottom: calc(52px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 41; padding: 8px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--muted); max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Safe areas (iPad and iPhone in standalone or with the home indicator). */
+.reader > .reader-bar { padding-left: max(22px, env(safe-area-inset-left)); padding-right: max(22px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top); height: calc(54px + env(safe-area-inset-top)); }
+.reader > .reader-foot { padding-left: max(22px, env(safe-area-inset-left)); padding-right: max(22px, env(safe-area-inset-right)); padding-bottom: env(safe-area-inset-bottom); height: calc(42px + env(safe-area-inset-bottom)); }
+@media (max-width: 800px) {
+  .reader > .reader-bar { height: auto; padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+}
+/* Touch targets on tablets and phones. */
+@media (pointer: coarse) {
+  .pop .chip { padding: 8px 13px; font-size: 14px; }
+  .reader-bar button { min-height: 36px; }
+}
+
+/* Vault search: filters, matches, keyboard focus, handwriting. */
+.vault-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; font-size: 13px; }
+.vault-filters select { height: 30px; border: 1px solid var(--line); border-radius: 999px; background: transparent; padding: 0 10px; font: inherit; color: var(--fg); max-width: 220px; }
+.filter { height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); cursor: pointer; }
+.filter.on { color: var(--fg); background: rgba(34,31,27,.07); border-color: rgba(34,31,27,.22); }
+.filter.order { margin-left: auto; border-color: transparent; }
+.result-count { color: var(--muted); margin-left: auto; }
+.vault mark { background: rgba(214,168,52,.36); color: inherit; border-radius: 2px; padding: 0 1px; }
+/* No content-visibility here: WebKit (iPadOS 18) painted kept items blank with it; the list renders progressively instead. */
+.passages li.active { box-shadow: inset 3px 0 0 rgba(160,120,60,.7); background: rgba(214,168,52,.06); }
+.item-source { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 18px; }
+.item-ink { margin: 10px 0 0 18px; }
+.ink-thumb { display: block; color: #27466e; max-width: 100%; }
+.ink-text { display: flex; gap: 12px; align-items: baseline; margin-top: 4px; font-size: 14px; color: var(--muted); }
+.ink-text span { color: var(--fg); font-family: Newsreader, Georgia, serif; font-size: 16px; }
+.ink-text-edit { display: flex; gap: 10px; margin-top: 4px; }
+.ink-text-edit input { flex: 1; border: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: 16px; padding: 4px 0; outline: none; }
+.item-turn { margin-top: 8px; padding-left: 12px; border-left: 1px solid var(--line); }
+.item-turn .turn-q { font-family: Outfit, sans-serif; font-size: 13px; color: var(--muted); }
+.more { padding: 20px 0; text-align: center; color: var(--muted); font-size: 13px; }

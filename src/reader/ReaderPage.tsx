@@ -10,6 +10,10 @@ import { openBuffer, readBytes, readText } from "../session";
 import { getHighlight, listHighlights, putBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
+import { useReveal } from "./reveal";
+import { InkSession, InkSvg, recognise, type InkFeed } from "../ink/Ink";
+import type { Ink } from "../../shared/ink";
+import { MAX_TURNS } from "../../shared/prompts";
 import {
   layoutFrame,
   offsetsOf,
@@ -26,9 +30,18 @@ import {
 
 /** A live selection. start/end are offsets in the whole chapter's text. */
 type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
-type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string };
+type Turn = { q: string; a: string; streaming: boolean; error: string };
+type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; thread?: Turn[] };
+type InkTarget = { id: string; anchor: { left: number; top: number }; seed?: { x: number; y: number; pressure: number; pointerId: number } };
+type InkMark = { id: string; left: number; top: number; ink: Ink };
 type Prepared = { key: string; context: Promise<{ surroundingText: string; story: string }> };
 type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
+
+/** Touch screens (iPad, phones): iOS draws its edit menu above a selection, so prefer below. */
+function useCoarse() {
+  const [coarse] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  return coarse;
+}
 
 function useNarrow() {
   const query = "(max-width: 800px)";
@@ -81,7 +94,13 @@ export function ReaderPage({
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [flashId, setFlashId] = useState("");
   const [popSize, setPopSize] = useState(0);
+  const [followDraft, setFollowDraft] = useState("");
+  const [inkTarget, setInkTarget] = useState<InkTarget | null>(null);
+  const [inkMarks, setInkMarks] = useState<InkMark[]>([]);
+  const [inkNotice, setInkNotice] = useState("");
+  const inkFeed = useRef<InkFeed>(null);
   const narrow = useNarrow();
+  const coarse = useCoarse();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
   const partsCache = useRef(new Map<number, Parts>());
@@ -92,8 +111,11 @@ export function ReaderPage({
   const warmedAt = useRef(0);
   const askToken = useRef(0);
   const flashTimers = useRef<number[]>([]);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const spineIndexRef = useRef(spineIndex);
+  spineIndexRef.current = spineIndex;
   highlightsRef.current = highlights;
   selectionRef.current = selection;
   const article = book.kind === "article";
@@ -190,7 +212,7 @@ export function ReaderPage({
     const centre = (selection.left + selection.right) / 2;
     const left = Math.round(Math.min(Math.max(12, centre - width / 2), vw - width - 12));
     const barBottom = Math.max(0, document.querySelector(".reader-bar")?.getBoundingClientRect().bottom ?? 0);
-    const gapBelow = narrow ? 22 : 12;
+    const gapBelow = narrow || coarse ? 22 : 12;
     const gapAbove = 12;
     const roomBelow = vh - selection.bottom - gapBelow - 12;
     const roomAbove = selection.top - gapAbove - barBottom - 8;
@@ -200,7 +222,7 @@ export function ReaderPage({
     let below: boolean;
     if (popSide.current?.key === key) below = popSide.current.below;
     else {
-      below = narrow
+      below = narrow || coarse
         ? roomBelow >= Math.min(want, 200) || roomBelow >= roomAbove
         : !(roomAbove >= want) && (roomBelow >= Math.min(want, 160) || roomBelow > roomAbove);
       popSide.current = { key, below };
@@ -210,7 +232,7 @@ export function ReaderPage({
     const shown = Math.min(height, maxHeight);
     const top = below ? Math.round(selection.bottom + gapBelow) : Math.round(Math.max(barBottom + 8, selection.top - gapAbove - shown));
     setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below && prev.maxHeight === maxHeight ? prev : { left, top: Math.max(8, top), width, below, maxHeight }));
-  }, [selection, ask, saved, narrow, popSize]);
+  }, [selection, ask, saved, narrow, coarse, popSize]);
 
   // Answers stream in and fonts settle: keep the popover clear of the selection as it grows.
   useEffect(() => {
@@ -251,6 +273,29 @@ export function ReaderPage({
     const story = await storySoFar(book, spineIndex).catch(() => "");
     return { surroundingText, story };
   }
+
+  // Handwritten notes are drawn back beside their passage on the page that shows it.
+  useEffect(() => {
+    if (!ready) return;
+    const place = () => {
+      const marks: InkMark[] = [];
+      for (const item of highlightsRef.current) {
+        if (!item.ink?.strokes.length || item.id === inkTarget?.id) continue;
+        const anchor = anchorOf(item);
+        if (anchor) marks.push({ id: item.id, left: anchor.left, top: anchor.top, ink: item.ink });
+      }
+      setInkMarks(marks);
+    };
+    const timer = window.setTimeout(place, 30);
+    window.addEventListener("resize", place);
+    return () => { window.clearTimeout(timer); window.removeEventListener("resize", place); };
+  }, [ready, page, pages, spineIndex, highlights, inkTarget, settings.fontSize]);
+
+  // The seeded pen stroke (started on the page) continues in the session.
+  useEffect(() => {
+    const seed = inkTarget?.seed;
+    if (seed) inkFeed.current?.begin(seed.x, seed.y, seed.pressure);
+  }, [inkTarget]);
 
   async function chapterHtml(index: number): Promise<string> {
     const cached = cache.current.get(index);
@@ -431,11 +476,150 @@ export function ReaderPage({
         closeSelection();
         return;
       }
+      // Tapping a kept passage opens it: comment, saved answer, handwriting.
+      const hit = highlightAt(doc, root, event.clientX, event.clientY);
+      if (hit) {
+        openKept(hit.item, hit.rects);
+        return;
+      }
       const x = event.clientX;
       const width = doc.documentElement.clientWidth;
       if (x < width * 0.28) void turn(-1);
       else if (x > width * 0.72) void turn(1);
     });
+    // Apple Pencil on or beside a kept passage starts a handwritten note there.
+    // Fingers are untouched: they still select, tap and turn pages.
+    let penId: number | null = null;
+    doc.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "pen") return;
+      const near = highlightNear(doc, root, event.clientX, event.clientY);
+      if (!near) return;
+      event.preventDefault();
+      doc.getSelection()?.removeAllRanges();
+      const box = frame.getBoundingClientRect();
+      penId = event.pointerId;
+      startInk(near.item, { left: box.left + near.rect.left, top: box.top + near.rect.top }, { x: box.left + event.clientX, y: box.top + event.clientY, pressure: event.pressure || 0.5, pointerId: event.pointerId });
+    });
+    doc.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== penId) return;
+      event.preventDefault();
+      const box = frame.getBoundingClientRect();
+      inkFeed.current?.move(box.left + event.clientX, box.top + event.clientY, event.pressure || 0.5);
+    });
+    const penUp = (event: PointerEvent) => {
+      if (event.pointerId !== penId) return;
+      penId = null;
+      inkFeed.current?.end();
+    };
+    doc.addEventListener("pointerup", penUp);
+    doc.addEventListener("pointercancel", penUp);
+  }
+
+  /** The kept passage under a point (frame coordinates), with its rects on this page. */
+  function highlightAt(doc: Document, root: HTMLElement, x: number, y: number): { item: Highlight; rects: DOMRect[] } | null {
+    const base = chunk.current.textStart;
+    for (const item of highlightsRef.current) {
+      if (item.spineIndex !== spineIndexRef.current) continue;
+      const range = rangeFromOffsets(root, item.start - base, item.end - base);
+      if (!range) continue;
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 1);
+      if (rects.some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) return { item, rects };
+    }
+    void doc;
+    return null;
+  }
+
+  /** The kept passage nearest a pen point: on it, or within a line or so above/below, or in the margin beside it. */
+  function highlightNear(doc: Document, root: HTMLElement, x: number, y: number): { item: Highlight; rect: DOMRect } | null {
+    const base = chunk.current.textStart;
+    const width = doc.documentElement.clientWidth;
+    let best: { item: Highlight; rect: DOMRect; distance: number } | null = null;
+    for (const item of highlightsRef.current) {
+      if (item.spineIndex !== spineIndexRef.current) continue;
+      const range = rangeFromOffsets(root, item.start - base, item.end - base);
+      if (!range) continue;
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.left + rect.width / 2 >= 0 && rect.left + rect.width / 2 <= width);
+      if (!rects.length) continue;
+      const top = Math.min(...rects.map((rect) => rect.top));
+      const bottom = Math.max(...rects.map((rect) => rect.bottom));
+      const left = Math.min(...rects.map((rect) => rect.left));
+      const right = Math.max(...rects.map((rect) => rect.right));
+      const dy = y < top ? top - y : y > bottom ? y - bottom : 0;
+      const dx = x < left ? left - x : x > right ? x - right : 0;
+      if (dy > 56 || dx > 160) continue;
+      const distance = dy * 2 + dx;
+      if (!best || distance < best.distance) best = { item, rect: rects[0], distance };
+    }
+    return best ? { item: best.item, rect: best.rect } : null;
+  }
+
+  function openKept(item: Highlight, rects: DOMRect[]) {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const box = frame.getBoundingClientRect();
+    askToken.current++;
+    setAsk(null);
+    setSaved(item);
+    setNoteDraft(item.note || "");
+    setSelection({
+      text: item.text,
+      start: item.start,
+      end: item.end,
+      left: box.left + Math.min(...rects.map((rect) => rect.left)),
+      right: box.left + Math.max(...rects.map((rect) => rect.right)),
+      top: box.top + Math.min(...rects.map((rect) => rect.top)),
+      bottom: box.top + Math.max(...rects.map((rect) => rect.bottom)),
+    });
+  }
+
+  function startInk(item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) {
+    askToken.current++;
+    setSelection(null);
+    setAsk((prev) => (prev?.origin === "chip" ? null : prev));
+    setInkTarget({ id: item.id, anchor, seed });
+  }
+
+  /** Where the first line of a kept passage is on screen now, if it is on this page. */
+  function anchorOf(item: Highlight): { left: number; top: number } | null {
+    const frame = frameRef.current;
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root || item.spineIndex !== spineIndexRef.current) return null;
+    const base = chunk.current.textStart;
+    const range = rangeFromOffsets(root, item.start - base, item.end - base);
+    if (!range) return null;
+    const width = frame.contentDocument!.documentElement.clientWidth;
+    const rect = [...range.getClientRects()].find((r) => r.width > 1 && r.left + r.width / 2 >= 0 && r.left + r.width / 2 <= width);
+    if (!rect) return null;
+    const box = frame.getBoundingClientRect();
+    return { left: box.left + rect.left, top: box.top + rect.top };
+  }
+
+  async function patchHighlight(id: string, patch: Partial<Highlight>) {
+    const current = highlightsRef.current.find((item) => item.id === id);
+    if (!current) return;
+    const next = { ...current, ...patch, updatedAt: Date.now() };
+    await putHighlight(next);
+    const rows = highlightsRef.current.map((item) => (item.id === id ? next : item));
+    highlightsRef.current = rows;
+    setHighlights(rows);
+    setSaved((prev) => (prev?.id === id ? next : prev));
+  }
+
+  async function finishInk(ink: Ink | null) {
+    const target = inkTarget;
+    setInkTarget(null);
+    if (!target) return;
+    await patchHighlight(target.id, { ink: ink || undefined });
+    if (!ink || aiReady === false) return;
+    setInkNotice("Reading your handwriting…");
+    const started = performance.now();
+    const result = await recognise(ink).catch(() => ({ text: "" } as { text: string; tokens?: number; totalMs?: number }));
+    window.__vellumTokens = [...(window.__vellumTokens || []), { kind: "ocr", tokens: result.tokens || 0, totalMs: result.totalMs, uiTotalMs: Math.round(performance.now() - started) }];
+    const now = highlightsRef.current.find((item) => item.id === target.id);
+    // Only if the strokes are still the ones that were read.
+    if (now?.ink && now.ink.strokes.join() === ink.strokes.join() && result.text) await patchHighlight(target.id, { ink: { ...now.ink, text: result.text } });
+    setInkNotice(result.text ? `Handwriting: “${result.text}”` : "Handwriting kept (not transcribed).");
+    window.setTimeout(() => setInkNotice(""), 3200);
   }
 
   function closeSelection() {
@@ -631,6 +815,8 @@ export function ReaderPage({
       sourceKind: article ? "article" : "book",
       url: book.url,
       answer: keepAnswer,
+      thread: keepAnswer ? keptThread(ask!) : undefined,
+      note: noteDraft.trim() || undefined,
     };
     await putHighlight(highlight);
     const next = [...highlightsRef.current, highlight];
@@ -638,13 +824,74 @@ export function ReaderPage({
     setHighlights(next);
     setSaved(highlight);
     repaint(frameRef.current, spineIndex, next);
+    // Keyboard first: the comment field takes focus (not on touch, where it would raise the keyboard uninvited).
+    if (!coarse) window.setTimeout(() => commentRef.current?.focus(), 0);
   }
+
+  async function runFollowUp(q: string) {
+    const current = ask;
+    if (!current || current.origin !== "chip" || !q.trim()) return;
+    const token = askToken.current;
+    const live = () => token === askToken.current;
+    const history = [{ q: current.label, a: answerText(current) }, ...keptThread(current)].slice(-MAX_TURNS);
+    setFollowDraft("");
+    setAsk((prev) => (prev ? { ...prev, thread: [...(prev.thread || []), { q: q.trim(), a: "", streaming: true, error: "" }] } : prev));
+    const update = (fn: (turn: Turn) => Turn) => setAsk((prev) => {
+      if (!prev?.thread?.length) return prev;
+      const thread = [...prev.thread];
+      thread[thread.length - 1] = fn(thread[thread.length - 1]);
+      return { ...prev, thread };
+    });
+    const sel = selectionRef.current;
+    const key = sel ? `${spineIndex}:${sel.start}:${sel.end}` : "";
+    const { surroundingText, story } = await (sel && prepared.current?.key === key ? prepared.current.context : buildContext(sel));
+    const tapped = performance.now();
+    let firstAiMs: number | undefined;
+    try {
+      await streamAnswer({
+        intent: "followup",
+        bookTitle: book.title,
+        bookAuthor: book.author,
+        chapterTitle,
+        selectedText: current.local ? (sel?.text || "") : sel?.text || "",
+        surroundingText,
+        storySoFar: story || undefined,
+        question: q.trim(),
+        history,
+        bookId: book.id,
+        contextMode: "window",
+      }, (delta) => {
+        if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);
+        if (live()) update((turn) => ({ ...turn, a: turn.a + delta }));
+      }, (done) => {
+        window.__vellumTokens = [...(window.__vellumTokens || []), {
+          kind: "tap:followup", tokens: done.inputTokens || done.estimatedTokens || 0, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, model: done.model, uiFirstAiMs: firstAiMs, uiTotalMs: Math.round(performance.now() - tapped),
+        }];
+      });
+      if (live()) update((turn) => ({ ...turn, streaming: false }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The companion could not answer.";
+      if (live()) update((turn) => ({ ...turn, streaming: false, error: message }));
+    }
+  }
+
+  // Whatever answer and follow-ups are showing travel with the kept passage.
+  useEffect(() => {
+    if (!saved || !ask || ask.origin !== "chip" || ask.streaming || ask.error) return;
+    if (ask.thread?.some((turn) => turn.streaming)) return;
+    const text = answerText(ask);
+    if (!text) return;
+    const thread = keptThread(ask);
+    const same = saved.answer?.text === text && saved.answer.intent === ask.intent && JSON.stringify(saved.thread || []) === JSON.stringify(thread);
+    if (!same) void updateSaved({ answer: { intent: ask.intent, label: ask.label, text }, thread: thread.length ? thread : undefined });
+  }, [ask, saved]);
 
   async function updateSaved(patch: Partial<Highlight>) {
     if (!saved) return;
     const next = { ...saved, ...patch, updatedAt: Date.now() };
     await putHighlight(next);
-    setSaved(next);
+    // The reader may have moved on to another selection while this was writing.
+    setSaved((prev) => (prev?.id === next.id ? next : prev));
     const rows = highlightsRef.current.map((item) => (item.id === next.id ? next : item));
     highlightsRef.current = rows;
     setHighlights(rows);
@@ -663,12 +910,17 @@ export function ReaderPage({
       data-testid="chips"
       role="dialog"
       aria-label="Ask about the selection"
-      onMouseDown={(event) => { if ((event.target as HTMLElement).tagName !== "INPUT") event.preventDefault(); }}
+      onMouseDown={(event) => { if (!/^(INPUT|TEXTAREA)$/.test((event.target as HTMLElement).tagName)) event.preventDefault(); }}
     >
       <div className="pop-chips">
         {chips.map((chip) => (
           <button key={chip.id} className={chipAsk?.intent === chip.id ? "chip on" : "chip"} onClick={() => void runAsk("chip", chip.id, chip.label, selection.text)}>{chip.label}</button>
         ))}
+        {saved ? (
+          <span className="chip save-chip done" data-testid="saved" role="status">Saved to Vault</span>
+        ) : (
+          <button className="chip save-chip" data-testid="save-vault" onClick={() => void saveToVault()}>Save to Vault</button>
+        )}
       </div>
       {chipAsk ? (
         <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
@@ -678,27 +930,61 @@ export function ReaderPage({
               {chipAsk.streaming && !chipAsk.answer ? (
                 <p className="typing" data-testid="typing" aria-label="Reading the passage"><i /><i /><i /></p>
               ) : chipAsk.answer || !chipAsk.local ? (
-                <p data-testid="answer" className={chipAsk.local ? "pop-nuance" : undefined}>{labelled(plainAnswer(chipAsk.answer))}{chipAsk.streaming ? <span className="caret" /> : null}</p>
+                <Streamed testId="answer" className={chipAsk.local ? "pop-nuance" : undefined} text={chipAsk.answer} streaming={chipAsk.streaming} />
               ) : null}
             </>
           )}
+          {(chipAsk.thread || []).map((turn, index) => (
+            <div className="turn" key={index} data-testid="turn">
+              <p className="turn-q">{turn.q}</p>
+              {turn.error ? <p className="pop-error">{turn.error}</p> : turn.streaming && !turn.a ? (
+                <p className="typing" aria-label="Thinking"><i /><i /><i /></p>
+              ) : <Streamed testId="turn-answer" text={turn.a} streaming={turn.streaming} />}
+            </div>
+          ))}
+          {answerDone && aiReady !== false && !chipAsk.thread?.some((turn) => turn.streaming) ? (
+            <form className="follow" onSubmit={(event) => { event.preventDefault(); void runFollowUp(followDraft); }}>
+              <input
+                data-testid="follow-up"
+                value={followDraft}
+                enterKeyHint="send"
+                placeholder={chipAsk.thread?.length ? "Ask another…" : "Ask a follow-up… e.g. simpler?"}
+                aria-label="Ask a follow-up"
+                onChange={(event) => setFollowDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setFollowDraft(""); (event.target as HTMLInputElement).blur(); } }}
+              />
+              {followDraft.trim() ? <button type="submit" className="pop-link">Ask</button> : null}
+            </form>
+          ) : null}
         </div>
       ) : null}
-      <div className="pop-foot">
-        {saved ? (
-          <>
-            <span className="pop-saved" data-testid="saved">Saved to Vault</span>
-            {answerDone && !saved.answer ? <button className="pop-link" onClick={() => void updateSaved({ answer: { intent: chipAsk!.intent, label: chipAsk!.label, text: answerText(chipAsk!) } })}>Keep answer</button> : null}
-            {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
-          </>
-        ) : (
-          <button className="pop-save" data-testid="save-vault" onClick={() => void saveToVault()}>Save to Vault</button>
-        )}
-      </div>
       {saved ? (
-        <form className="pop-note" onSubmit={(event) => { event.preventDefault(); void updateSaved({ note: noteDraft.trim() }); (event.currentTarget.querySelector("input") as HTMLInputElement | null)?.blur(); }}>
-          <input value={noteDraft} placeholder={saved.note ? "Note saved" : "Add a note"} aria-label="Note" onChange={(event) => setNoteDraft(event.target.value)} onBlur={() => { if (noteDraft.trim() && noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() }); }} />
-        </form>
+        <div className="pop-kept">
+          <textarea
+            ref={commentRef}
+            className="pop-comment"
+            data-testid="comment"
+            rows={1}
+            value={noteDraft}
+            placeholder={saved.note ? "Comment" : "Add your comment (optional) — #tags work"}
+            aria-label="Comment"
+            enterKeyHint="done"
+            onChange={(event) => { setNoteDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(120, event.target.scrollHeight)}px`; }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void updateSaved({ note: noteDraft.trim() || undefined });
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+          />
+          <div className="pop-foot">
+            {saved.ink ? <span className="pop-saved" data-testid="has-ink">Handwritten{saved.ink.text ? `: ${saved.ink.text}` : ""}</span> : null}
+            <button className="pop-link" data-testid="handwrite" onClick={() => { const anchor = anchorOf(saved); if (anchor) startInk(saved, anchor); }}>{saved.ink ? "Edit handwriting" : "Handwrite"}</button>
+            {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
+          </div>
+        </div>
       ) : null}
     </div>
   ) : null;
@@ -740,6 +1026,21 @@ export function ReaderPage({
         <div className="page-label" data-testid="page-label">{ready ? `Page ${page + 1}` : "Opening"}</div>
       </footer>
       {popover}
+      <div className="ink-layer" aria-hidden="true">
+        {inkMarks.map((mark) => (
+          <div key={mark.id} className="ink-mark" data-testid="ink-mark" style={{ left: mark.left, top: mark.top }}><InkSvg ink={mark.ink} /></div>
+        ))}
+      </div>
+      {inkTarget ? (
+        <InkSession
+          ref={inkFeed}
+          anchor={inkTarget.anchor}
+          existing={highlights.find((item) => item.id === inkTarget.id)?.ink}
+          onDone={(ink) => void finishInk(ink)}
+          onCancel={() => setInkTarget(null)}
+        />
+      ) : null}
+      {inkNotice ? <div className="ink-notice" role="status" data-testid="ink-notice">{inkNotice}</div> : null}
       {tocOpen ? (
         <nav className="drawer" data-testid="toc">
           <div className="kicker">Contents</div>
@@ -787,6 +1088,17 @@ export function ReaderPage({
   );
 }
 
+/** Finished follow-ups, as kept in the Vault. */
+function keptThread(ask: Ask): { q: string; a: string }[] {
+  return (ask.thread || []).filter((turn) => !turn.streaming && !turn.error && turn.a.trim()).map((turn) => ({ q: turn.q, a: plainAnswer(turn.a).trim() }));
+}
+
+/** An answer revealed word by word as it streams. */
+function Streamed({ text, streaming, className, testId }: { text: string; streaming: boolean; className?: string; testId?: string }) {
+  const { shown, revealing } = useReveal(text, streaming);
+  return <p data-testid={testId} className={className}>{labelled(plainAnswer(shown))}{revealing ? <span className="caret" /> : null}</p>;
+}
+
 /** What gets saved: the dictionary line, then the model's nuance. */
 function answerText(ask: Ask): string {
   return [ask.local, plainAnswer(ask.answer)].filter((part) => part?.trim()).join(" ");
@@ -821,7 +1133,13 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
       if (!line) continue;
       const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string };
       if (data.error) throw new Error(data.error);
-      if (data.delta) onDelta(data.delta);
+      if (data.delta) {
+        // Arrival times of streamed chunks (last 200), for the streaming checks.
+        const trace = (window.__vellumDeltas ||= []);
+        trace.push(Math.round(performance.now()));
+        if (trace.length > 200) trace.shift();
+        onDelta(data.delta);
+      }
       if (data.done) onDone?.(data);
     }
   }

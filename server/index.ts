@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { ArticleError, fetchArticle } from "./article";
-import { companionResponse, keySource, MODEL, routeFor, summaryResponse, warm } from "./gemini";
+import { companionResponse, keySource, MODEL, ocrResponse, routeFor, summaryResponse, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
 const RATE_LIMIT = Number(process.env.VELLUM_RATE_LIMIT) || 30;
@@ -17,7 +17,7 @@ app.get("/api/health", (c) =>
   c.json({
     ok: true,
     model: MODEL,
-    models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "freeform", "summary"].map((intent) => [intent, routeFor(intent).model])),
+    models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "followup", "freeform", "summary", "ocr"].map((intent) => [intent, routeFor(intent).model])),
     companion: keySource() !== "none",
   }),
 );
@@ -39,6 +39,13 @@ app.post("/api/companion", async (c) => {
     return c.json({ message: "The companion could not read that question." }, 400);
   }
   return companionResponse(body);
+});
+
+app.post("/api/ocr", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  const body = await c.req.json().catch(() => null);
+  return ocrResponse(body);
 });
 
 app.post("/api/summary", async (c) => {

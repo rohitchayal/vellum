@@ -1,5 +1,14 @@
 import { defineConfig, devices } from "playwright/test";
 
+const IPAD = {
+  browserName: "webkit" as const,
+  userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+  defaultBrowserType: "webkit" as const,
+};
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
@@ -17,6 +26,19 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
+      // Fake Gemini upstream and a second app server wired to it (fake key; the real key is never used here).
+      command: "node e2e/fake-gemini.mjs",
+      port: 4798,
+      reuseExistingServer: !process.env.CI,
+      timeout: 10_000,
+    },
+    {
+      command: "VELLUM_ANSWER_CACHE=0 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= VELLUM_GEMINI_ORIGIN=http://127.0.0.1:4798 PORT=4733 NODE_ENV=production node dist-server/index.js",
+      port: 4733,
+      reuseExistingServer: !process.env.CI,
+      timeout: 20_000,
+    },
+    {
       command: "python3 -m http.server 4799 --bind 127.0.0.1 --directory e2e/pages",
       port: 4799,
       reuseExistingServer: !process.env.CI,
@@ -27,5 +49,8 @@ export default defineConfig({
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
     { name: "webkit-iphone", use: { ...devices["iPhone 14"] } },
+    // iPad mini (6th gen): 744×1133 CSS px. iPadOS Safari sends a desktop-class (Macintosh) UA with touch.
+    { name: "ipad-mini", use: { ...IPAD, viewport: { width: 744, height: 1133 }, screen: { width: 744, height: 1133 } } },
+    { name: "ipad-mini-landscape", use: { ...IPAD, viewport: { width: 1133, height: 744 }, screen: { width: 1133, height: 744 } } },
   ],
 });

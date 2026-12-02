@@ -106,9 +106,43 @@ Whole-book questions later: `CompanionRequest` has `bookId` and `contextMode` ("
 - Every highlight is a Vault item (`shared/vault.ts`): quote, source (title, author, kind, URL for articles), location (spine index and href, character offsets in the chapter's text, a CFI-style string `epubcfi(/6/2n!/4,:start,:end)`, plus 48 characters of prefix and suffix context), time, optional note, optional saved AI answer.
 - Stored in IndexedDB next to books. Offsets are chapter-wide, so long chapters split into layout windows still resolve.
 - Jump back: `/read/<book>?hl=<id>` opens the book, re-finds the passage (exact offsets if they still hold the quote, otherwise the best quote match by context, whitespace tolerant), lays out the window that holds it, turns to the column that holds its first line box and flashes it with a second Custom Highlight (`vellum-flash`). The `hl` parameter is removed afterwards so a reload resumes normally.
-- Search: MiniSearch (MIT) over quote, note, saved answer, title, author and chapter, with prefix and light fuzzy matching. Indexing a few thousand items takes milliseconds.
+- Search: see "Vault search" below.
 - Export: one Markdown page per source with YAML front matter and an outline block per highlight (quote, location, link back, note, saved answer, date as a `[[YYYY-MM-DD]]` journal link). Logseq and Obsidian both read it. All sources export as a zip of `pages/*.md`. Logseq's highlight-to-block idea is borrowed; no Logseq (AGPL) code is used.
 
 ### Articles
 
 `POST /api/article` fetches a page server-side (http/https only, public addresses only, redirects re-checked, 12 s timeout, 5 MB cap), extracts the article with @mozilla/readability (Apache-2.0) on linkedom (ISC), absolutises links and images, strips anything active and returns clean HTML. The client stores it in OPFS (IndexedDB fallback) as a one-chapter "book" with `kind: "article"`, so it opens in the same reader with the same questions, Vault and jump-back, and stays readable offline.
+
+### iPad
+
+- Layout (`layoutFrame` in `src/reader/engine.ts`): one column capped at a 680 px measure and centred; a two-column spread when the window is landscape and the frame fits two 400 px columns plus a 64 px gutter (iPad mini landscape, iPad Air/Pro, desktop). A page turn moves by a whole spread. Split View widths fall back to one column.
+- Touch: selection is followed through `selectionchange` (iOS handles), the popover is placed below the selection on coarse pointers (the iOS edit menu sits above), safe-area insets pad the bars and footer.
+- Streaming: the server's SSE is checked end to end against a fake upstream on every browser, including iPad WebKit: 36 chunks arrive over ~2.1 s at the upstream's 60 ms pace (no batching), and the answer paints one word per step (`useReveal`, rAF-paced, catching up faster when a backlog builds).
+
+### Notes on a passage
+
+- Save to Vault is a chip. A saved item can carry: the quote, the answer showing when it was saved (`answer.label` names the chip), the follow-up thread (`thread: {q,a}[]`), the reader's comment (`note`, with `#tags`), and handwriting (`ink`).
+- Follow-ups use intent `followup`: the same context window, plus the last three Q/A turns (`history`), routed to gemini-3.6-flash. Live: first token 0.84 s, ~2.3k input / ~45 output tokens.
+- Handwriting (`shared/ink.ts`, `src/ink/Ink.tsx`): pen pointer events (coalesced, with pressure) start a writing surface over the page from a pen-down near a kept passage; touch is ignored there (palm rejection); mouse can write too on desktop. Each stroke is simplified (1.2 px) and stored as zigzag-delta varints in base64url at half-pixel precision with 16 pressure levels: about 0.5 KB per word. Strokes are relative to the passage's first line, so they follow reflow and are drawn back in the margin (SVG) and as a Vault thumbnail. On Done, a cropped black-on-white PNG goes to `POST /api/ocr` (gemini-3.5-flash-lite, temperature 0, ~1.1k input tokens, ~0.7 s); the text is stored only if the strokes have not changed since, and can be corrected in the Vault.
+- Limits of what tests can show: Playwright drives synthetic pen and touch events. Real Apple Pencil hover, the iOS text-selection menu and Scribble are not emulated and need a device check.
+
+### Vault search
+
+MiniSearch (MIT) indexes passage (boost 3), comment (2.5), handwriting text (2.5), tags (3), answer (1.2), follow-ups (1), title (1.5), author (1.2) and chapter (1). Queries are prefix-matched with one typo allowed in words of 5+ letters and two in 9+, words combine with AND, `#tag` tokens filter. The index is built once and patched per edit. Results show the matched words with `<mark>`, open answers that matched, and stream in 30 (search) or 80 (browse) rows at a time as you scroll. Typing uses React's deferred value so keystrokes stay immediate on slower devices.
+
+| Logseq search (Cmd-K) | Vellum Vault |
+| --- | --- |
+| Full-text over blocks (SQLite FTS5, trigram = substring) | Full text over every field of a note (MiniSearch): word-prefix, not mid-word substring |
+| Fuzzy matching (Fuse.js for pages/commands) | Typo tolerance by word length (1–2 edits) |
+| Page title search, page refs `[[…]]`, backlinks | Source title/author/chapter search; links back to the exact passage; no page refs or backlinks (graph is later) |
+| Tags / properties via queries | `#tags` in comments and handwriting; tag chips; `#tag` in the query |
+| Filters: only pages / nodes / current page / files / commands | Filters: source (book or article), type (comments, AI answers, handwriting, books, articles) |
+| Recently updated group on empty query | "Recent first" order |
+| Keyboard: Cmd-K, ↑↓, Enter, Shift+Enter → sidebar | `/` or ⌘K, ↑↓, Enter jumps to the passage, Esc clears |
+| Match highlighting, result count | `<mark>` on matches in quote, comment, answer, follow-ups and handwriting; result count |
+| Find in page; search code blocks; create page from search | Not built: find in book text, create from search, saved searches, date ranges |
+
+### Performance (2,000 entries, 15% handwritten)
+
+`e2e/perf.spec.ts` seeds 2,000 entries (1.45 MB; 304 with ink, 143 KB of strokes) and measures in the page. iPad mini WebKit emulation (viewport, UA, touch; not the A15's CPU): Vault open (click to first rows painted) ~250 ms, of which IndexedDB load 25–100 ms and indexing ~65 ms; search itself 0–3 ms; keystroke to results painted 14–48 ms; each keystroke echoes in ~20 ms; all 2,000 rows rendered by scrolling in ~1.3–1.4 s with frames at p95 ≤ 21 ms; opening the book that holds ~1,000 of them ~440 ms to the first page. With Chromium's CPU slowed 4×: Vault open ~0.7 s, keystroke echo median 37 ms, results painted ~75–150 ms.
+
