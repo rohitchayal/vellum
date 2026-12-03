@@ -14,13 +14,13 @@ export function docOf(item: VaultItem, title = "", author = ""): VaultDoc {
   return {
     id: item.id,
     text: item.text,
-    note: item.note || "",
+    note: [item.note, item.excerpt, item.url].filter(Boolean).join(" "),
     answer: item.answer?.text || "",
     thread: (item.thread || []).map((turn) => `${turn.q} ${turn.a}`).join(" "),
     ink: item.ink?.text || "",
     tags: tagsOf(item.note, item.ink?.text).join(" "),
     title: title || item.sourceTitle || "",
-    author: author || item.sourceAuthor || "",
+    author: author || item.sourceAuthor || item.attribution || "",
     chapter: item.chapterTitle || "",
   };
 }

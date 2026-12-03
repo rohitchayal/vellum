@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { gate } from "./auth";
-import { ArticleError, fetchArticle } from "./article";
+import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { Store } from "./store";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, summaryResponse, warm } from "./gemini";
@@ -82,6 +82,19 @@ app.post("/api/summary", async (c) => {
   if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
   const body = await c.req.json().catch(() => null);
   return summaryResponse(body);
+});
+
+// A link pasted into the Vault inbox: title and site only (no AI).
+app.post("/api/peek", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  const body = await c.req.json().catch(() => null) as { url?: string } | null;
+  try {
+    return c.json(await peekLink(body?.url || "", { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" }));
+  } catch (error) {
+    if (error instanceof ArticleError) return c.json({ message: error.message }, error.status as 400);
+    return c.json({ message: "That link could not be read." }, 500);
+  }
 });
 
 app.post("/api/article", async (c) => {

@@ -9,6 +9,7 @@ import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
+import { importArticle } from "./library/importArticle";
 
 function pathOf() {
   return window.location.pathname + window.location.search;
@@ -119,7 +120,19 @@ function Screens() {
   }
 
   if (pathname === "/vault") {
-    return <VaultPage books={books} onBack={() => go("/")} onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)} />;
+    return (
+      <VaultPage
+        books={books}
+        onBack={() => go("/")}
+        onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}
+        onSaveArticle={async (url) => {
+          const article = await importArticle(url);
+          setBooks((rows) => (rows?.some((row) => row.id === article.id) ? rows : [article, ...(rows || [])]));
+          return article.id;
+        }}
+        onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
+      />
+    );
   }
 
   return <LibraryPage onVault={() => go("/vault")} books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError} />;

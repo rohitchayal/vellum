@@ -2,7 +2,8 @@ import { DataSection } from "../sync/DataSection";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, type Source } from "../../shared/vault";
+import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
+import { InboxComposer } from "./Inbox";
 import { inkBounds } from "../../shared/ink";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
@@ -10,19 +11,26 @@ import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } 
 import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 
-type Kind = "comment" | "answer" | "ink" | "article" | "book";
+type Kind = "comment" | "answer" | "ink" | "article" | "book" | "inbox";
 const KINDS: { id: Kind; label: string }[] = [
   { id: "comment", label: "Comments" },
   { id: "answer", label: "AI answers" },
   { id: "ink", label: "Handwriting" },
   { id: "book", label: "Books" },
   { id: "article", label: "Articles" },
+  { id: "inbox", label: "Inbox" },
 ];
 const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void }) {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook }: { books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void; onSaveArticle?: (url: string) => Promise<string>; onOpenBook?: (id: string) => void }) {
+  // Inbox cards have no book: a link opens its page (or its saved article), a quote or idea stays here.
+  const onJump = (item: Highlight) => {
+    if (item.bookId !== INBOX_ID) return openPassage(item);
+    if (item.articleId && onOpenBook) return onOpenBook(item.articleId);
+    if (item.url) window.open(item.url, "_blank", "noopener");
+  };
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
@@ -260,9 +268,11 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     return (
       <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id} className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : ""].filter(Boolean).join(" ") || undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
-        <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
-          <span>{mark(item.text)}</span>
-        </button>
+        {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
+          <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
+            <span>{mark(item.text)}</span>
+          </button>
+        )}
         <div className="meta-line">
           <span>{item.chapterTitle}</span>
           <span>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
@@ -311,6 +321,46 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
         ) : null}
       </li>
     );
+  }
+
+  function renderInboxBody(item: Highlight, mark: (text: string) => ReactNode) {
+    if (item.kind === "link") {
+      const saved = item.articleId && books.some((book) => book.id === item.articleId);
+      return (
+        <div className="inbox-card link" data-testid="inbox-card" data-kind="link">
+          <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link">{mark(item.text)}</a>
+          {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
+          <div className="inbox-card-actions">
+            {saved ? <button type="button" className="quiet strong" data-testid="inbox-read" onClick={() => onOpenBook?.(item.articleId!)}>Read article</button> : null}
+            {!saved && onSaveArticle && item.readable !== false ? <button type="button" className="quiet" data-testid="inbox-card-article" onClick={() => void saveLinkAsArticle(item)}>{articleBusy === item.id ? "Saving…" : "Save as article"}</button> : null}
+            {articleError[item.id] ? <span className="inbox-error" role="alert">{articleError[item.id]}</span> : null}
+          </div>
+        </div>
+      );
+    }
+    if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{mark(item.text)}</p>;
+    return (
+      <blockquote className="inbox-card quote-card" data-testid="inbox-card" data-kind="quote">
+        <span>{mark(item.text)}</span>
+        {item.attribution ? <cite>— {mark(item.attribution)}</cite> : null}
+      </blockquote>
+    );
+  }
+
+  const [articleBusy, setArticleBusy] = useState("");
+  const [articleError, setArticleError] = useState<Record<string, string>>({});
+  async function saveLinkAsArticle(item: Highlight) {
+    if (!onSaveArticle || !item.url || articleBusy) return;
+    setArticleBusy(item.id);
+    setArticleError((now) => ({ ...now, [item.id]: "" }));
+    try {
+      const id = await onSaveArticle(item.url);
+      await patch(item, { articleId: id });
+    } catch (error) {
+      setArticleError((now) => ({ ...now, [item.id]: error instanceof Error ? error.message : "That page could not be saved as an article." }));
+    } finally {
+      setArticleBusy("");
+    }
   }
 
   function renderComment(note: string, mark: (text: string) => ReactNode) {
@@ -374,6 +424,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
         <div className={wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
+        <InboxComposer onAdded={(card) => setItems((rows) => [card, ...(rows || [])])} onSaveArticle={async (url) => { if (!onSaveArticle) throw new Error("Articles cannot be added here."); return onSaveArticle(url); }} />
         <div className="vault-search">
           <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
           <div className="vault-toolbar">
@@ -426,7 +477,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           <div className="empty vault-empty">
             <div className="kicker">Second brain</div>
             <h1>Nothing kept yet</h1>
-            <p className="lede">Select a passage while you read and tap Save to Vault.<br />It comes back here, linked to the exact line.</p>
+            <p className="lede">Select a passage while you read and tap Save to Vault.<br />It comes back here, linked to the exact line. Or paste a link, a quote or an idea above.</p>
           </div>
         ) : null}
         {items && total && !results.list.length ? <p className="note" data-testid="no-results">Nothing matches “{query || "these filters"}”.</p> : null}
@@ -436,7 +487,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           <section className="source" key={source.id} data-testid="source">
             <div className="source-head">
               <div>
-                <div className="kicker">{source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
+                <div className="kicker">{source.kind === "inbox" ? "Pasted and jotted" : source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
                 <h2>{source.title}</h2>
                 <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
               </div>
@@ -490,6 +541,8 @@ function matchesKind(item: Highlight, kind: Kind, sourceKind?: string): boolean 
   if (kind === "comment") return Boolean(item.note?.trim());
   if (kind === "answer") return Boolean(item.answer?.text);
   if (kind === "ink") return Boolean(item.ink?.strokes.length);
+  if (kind === "inbox") return item.bookId === INBOX_ID;
+  if (item.bookId === INBOX_ID) return false;
   return (sourceKind || item.sourceKind || "book") === kind;
 }
 

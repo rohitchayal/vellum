@@ -24,6 +24,43 @@ const TIMEOUT_MS = 12_000;
 
 /** Fetch a page server-side and keep only the readable article. */
 export async function fetchArticle(raw: string, options: { allowPrivate?: boolean } = {}): Promise<Article> {
+  const page = await fetchPage(raw, options);
+  return extractArticle(page.html, page.url);
+}
+
+export type LinkPeek = { url: string; title: string; siteName: string; excerpt: string; readable: boolean };
+
+/**
+ * A pasted link: its title, site and a line about it, and whether it can be saved as an article.
+ * A page that cannot be read still gets a card (the link and its host name), never an error.
+ */
+export async function peekLink(raw: string, options: { allowPrivate?: boolean } = {}): Promise<LinkPeek> {
+  const url = parseUrl(raw);
+  const host = url.hostname.replace(/^www\./, "");
+  let page: { html: string; url: string };
+  try {
+    page = await fetchPage(url.toString(), options);
+  } catch (error) {
+    if (error instanceof ArticleError && error.status === 400) throw error;
+    return { url: url.toString(), title: host + (url.pathname.length > 1 ? url.pathname.replace(/\/$/, "") : ""), siteName: host, excerpt: "", readable: false };
+  }
+  const { document } = parseHTML(page.html);
+  const meta = (name: string) => document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute("content")?.trim() || "";
+  const finalHost = new URL(page.url).hostname.replace(/^www\./, "");
+  let readable = false;
+  let article: Article | null = null;
+  try { article = extractArticle(page.html, page.url); readable = true; } catch { /* still a link card */ }
+  const title = (meta("og:title") || article?.title || document.querySelector("title")?.textContent?.trim() || finalHost).replace(/\s+/g, " ").slice(0, 300);
+  return {
+    url: page.url,
+    title,
+    siteName: (meta("og:site_name") || article?.siteName || finalHost).slice(0, 120),
+    excerpt: (meta("og:description") || meta("description") || article?.excerpt || "").replace(/\s+/g, " ").slice(0, 300),
+    readable,
+  };
+}
+
+async function fetchPage(raw: string, options: { allowPrivate?: boolean }): Promise<{ html: string; url: string }> {
   let url = parseUrl(raw);
   let response: Response | null = null;
   for (let hop = 0; hop < 5; hop++) {
@@ -52,7 +89,7 @@ export async function fetchArticle(raw: string, options: { allowPrivate?: boolea
   const type = response.headers.get("content-type") || "";
   if (type && !/html|xml/i.test(type)) throw new ArticleError("That link is not a web page with an article.");
   const html = await readCapped(response);
-  return extractArticle(html, url.toString());
+  return { html, url: url.toString() };
 }
 
 export function extractArticle(html: string, url: string): Article {

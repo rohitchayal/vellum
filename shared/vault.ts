@@ -28,7 +28,18 @@ export type VaultItem = {
   cfi?: string;
   sourceTitle?: string;
   sourceAuthor?: string;
-  sourceKind?: "book" | "article";
+  sourceKind?: "book" | "article" | "inbox";
+  /** Inbox cards (pasted or jotted in the Vault, not from a book): what they are. */
+  kind?: "quote" | "idea" | "link";
+  /** Who said a pasted quote (optional). */
+  attribution?: string;
+  /** A pasted link's site name and one line about it. */
+  siteName?: string;
+  excerpt?: string;
+  /** A pasted link: false when its page has no readable article (no "Save as article"). */
+  readable?: boolean;
+  /** A pasted link also saved as an article in the library. */
+  articleId?: string;
   url?: string;
   /** The reader's own comment (typed). #tags inside it are tags. */
   note?: string;
@@ -118,7 +129,10 @@ export function cfiFor(spineIndex: number, start: number, end: number): string {
   return `epubcfi(/6/${(spineIndex + 1) * 2}!/4,:${start},:${end})`;
 }
 
-export type Source = { id: string; title: string; author: string; kind: "book" | "article"; url?: string; items: VaultItem[]; latest: number };
+export type Source = { id: string; title: string; author: string; kind: "book" | "article" | "inbox"; url?: string; items: VaultItem[]; latest: number };
+
+/** Cards pasted or jotted in the Vault live under this pseudo-source (never a book). */
+export const INBOX_ID = "inbox";
 
 export function groupBySource(items: VaultItem[], titles: Map<string, { title: string; author: string; kind?: "book" | "article"; url?: string }> = new Map()): Source[] {
   const map = new Map<string, Source>();
@@ -140,7 +154,15 @@ export function groupBySource(items: VaultItem[], titles: Map<string, { title: s
     source.items.push(item);
     source.latest = Math.max(source.latest, item.updatedAt || item.createdAt);
   }
-  for (const source of map.values()) source.items.sort((a, b) => a.spineIndex - b.spineIndex || a.start - b.start);
+  for (const source of map.values()) {
+    if (source.id === INBOX_ID) {
+      source.title = "Inbox";
+      source.author = "";
+      source.kind = "inbox";
+      source.url = undefined;
+      source.items.sort((a, b) => b.createdAt - a.createdAt); // newest first, like an inbox
+    } else source.items.sort((a, b) => a.spineIndex - b.spineIndex || a.start - b.start);
+  }
   return [...map.values()].sort((a, b) => b.latest - a.latest);
 }
 
@@ -186,16 +208,22 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
     source.author ? `author: ${yaml(source.author)}` : "",
     `type: ${source.kind}`,
     source.url ? `url: ${yaml(source.url)}` : "",
-    `source: ${yaml(`${origin.replace(/\/$/, "")}/read/${encodeURIComponent(source.id)}`)}`,
+    source.kind === "inbox" ? "" : `source: ${yaml(`${origin.replace(/\/$/, "")}/read/${encodeURIComponent(source.id)}`)}`,
     "tags: [vellum]",
     "---",
     "",
   ].filter((line) => line !== "");
   const blocks = source.items.map((item) => {
-    const lines = [`- > ${norm(item.text)}`];
-    const where = [item.chapterTitle, item.cfi || cfiFor(item.spineIndex, item.start, item.end)].filter(Boolean).join(" · ");
-    lines.push(`  - Location: ${where}`);
-    lines.push(`  - [Open in Vellum](${jumpLink(origin, item)})`);
+    const inbox = item.bookId === INBOX_ID;
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : `- > ${norm(item.text)}`];
+    if (inbox) {
+      if (item.attribution) lines.push(`  - Source: ${norm(item.attribution)}`);
+      if (item.kind === "link" && item.excerpt) lines.push(`  - ${norm(item.excerpt)}`);
+    } else {
+      const where = [item.chapterTitle, item.cfi || cfiFor(item.spineIndex, item.start, item.end)].filter(Boolean).join(" · ");
+      lines.push(`  - Location: ${where}`);
+      lines.push(`  - [Open in Vellum](${jumpLink(origin, item)})`);
+    }
     if (item.note?.trim()) {
       const [first, ...rest] = item.note.trim().replace(/\r/g, "").split("\n");
       lines.push([`  - Note: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));

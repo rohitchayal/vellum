@@ -704,7 +704,7 @@ p, h1, h2 { margin: 0; }
 /* ── Connected to: backlinks through shared #tags and [[links]] ─── */
 .connected { margin: 14px 0 0 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--read) 7%, transparent); }
 .connected-label { display: block; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
-.connected ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.connected ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .passages .connected li, .passages .connected li + li { padding: 0; border: 0; background: none; border-radius: 0; }
 .connection {
   display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; margin-left: -8px; border-radius: 8px;
@@ -718,3 +718,62 @@ p, h1, h2 { margin: 0; }
 .connected-more { margin-top: 4px; font-size: 13px; }
 .passages li.focused { animation: card-focus 1.6s ease-out; }
 @keyframes card-focus { 0%, 40% { box-shadow: 0 0 0 2px color-mix(in srgb, #c08a2e 70%, transparent); background: color-mix(in srgb, var(--hl) 22%, var(--card)); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* ── Vault inbox: paste a link, a quote, or jot an idea ─── */
+.inbox { margin: 0 0 14px; }
+.inbox-closed {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 16px; border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--fg) 18%, transparent); background: color-mix(in srgb, var(--card) 70%, transparent);
+  color: var(--muted); font: inherit; font-size: 15px; text-align: left; cursor: text; touch-action: manipulation;
+}
+.inbox-closed:hover { border-color: color-mix(in srgb, #c08a2e 55%, transparent); color: var(--fg); }
+.inbox-plus { width: 26px; height: 26px; flex: none; border-radius: 8px; display: grid; place-items: center; font-size: 18px; font-weight: 500; color: color-mix(in srgb, #c08a2e 85%, var(--fg)); background: color-mix(in srgb, #c08a2e 13%, transparent); }
+.inbox.open {
+  padding: 14px; border-radius: 16px; background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); box-shadow: 0 10px 28px var(--shadow);
+}
+.inbox-field {
+  display: block; width: 100%; min-height: 64px; max-height: 220px; padding: 10px 12px; border-radius: 10px; resize: none;
+  border: 0; outline: none; background: color-mix(in srgb, var(--bg) 70%, var(--card)); color: var(--fg);
+  font-family: Newsreader, Georgia, serif; font-size: 18px; line-height: 1.45;
+}
+.inbox-field::placeholder { color: var(--muted); font-family: Outfit, sans-serif; font-size: 15px; }
+.inbox-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.inbox-kind button[role=radio] {
+  min-height: 34px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; touch-action: manipulation;
+  color: var(--muted); background: transparent; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+}
+.inbox-kind button[role=radio].on { color: var(--paper); background: var(--fg); border-color: var(--fg); }
+.inbox-by, .inbox-note {
+  flex: 1; min-width: 160px; height: 38px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 15px; outline: none; color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); background: transparent;
+}
+.inbox-note { display: block; width: 100%; margin-top: 10px; }
+.inbox-by:focus, .inbox-note:focus { border-color: color-mix(in srgb, #c08a2e 60%, transparent); }
+.inbox-link { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--hl) 14%, transparent); border: 1px solid color-mix(in srgb, #c08a2e 22%, transparent); }
+.inbox-link-site { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.inbox-link-title { margin-top: 3px; font-family: Newsreader, Georgia, serif; font-size: 19px; line-height: 1.3; color: var(--fg); overflow-wrap: anywhere; }
+.inbox-link-excerpt { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.inbox-link-loading { font-size: 14px; color: var(--muted); }
+.inbox-error { display: block; margin: 6px 0 0; font-size: 13px; color: #b4532a; }
+.inbox-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.inbox-actions .quiet { margin-right: auto; }
+.inbox-primary, .inbox-secondary { min-height: 40px; padding: 0 18px; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.inbox-primary { color: var(--paper); background: var(--fg); border: 0; }
+.inbox-secondary { color: var(--fg); background: transparent; border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent); }
+.inbox-primary:disabled, .inbox-secondary:disabled { opacity: .45; cursor: default; }
+.inbox-flash { margin: 8px 4px 0; font-size: 13px; color: color-mix(in srgb, #c08a2e 80%, var(--fg)); }
+.inbox .link-suggest { margin: 6px 0 0; }
+
+/* Inbox cards in the list. */
+.inbox-card { margin: 0; padding: 2px 0 2px 14px; border-left: 2px solid color-mix(in srgb, #c08a2e 60%, transparent); }
+.inbox-card.idea { border-left-color: color-mix(in srgb, var(--pen) 55%, transparent); font-size: 17px; line-height: 1.5; color: var(--fg); white-space: pre-wrap; }
+.inbox-card.quote-card { font-family: Newsreader, Georgia, serif; font-size: 18px; line-height: 1.5; color: var(--fg); white-space: pre-wrap; }
+.inbox-card.quote-card cite { display: block; margin-top: 6px; font-family: Outfit, sans-serif; font-style: normal; font-size: 13px; color: var(--muted); }
+.inbox-card.link { border-left-color: color-mix(in srgb, var(--fg) 25%, transparent); }
+.inbox-card-title { font-family: Newsreader, Georgia, serif; font-size: 18px; line-height: 1.35; color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+.inbox-card-title::after { content: " ↗"; font-size: .75em; color: var(--muted); }
+.inbox-card-title:hover { text-decoration: underline; text-decoration-color: color-mix(in srgb, #c08a2e 60%, transparent); text-underline-offset: 3px; }
+.inbox-card-excerpt { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.inbox-card-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.inbox-card-actions:empty { display: none; }
