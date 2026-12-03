@@ -10,6 +10,7 @@ import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
+import { ShortcutPage } from "./vault/ShortcutPage";
 
 function pathOf() {
   return window.location.pathname + window.location.search;
@@ -131,9 +132,12 @@ function Screens() {
           return article.id;
         }}
         onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
+        onShortcut={() => go("/shortcut")}
       />
     );
   }
+
+  if (pathname === "/shortcut") return <ShortcutPage onBack={() => go("/vault")} />;
 
   return <LibraryPage onVault={() => go("/vault")} books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError} />;
 }

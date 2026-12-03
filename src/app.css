@@ -777,3 +777,40 @@ p, h1, h2 { margin: 0; }
 .inbox-card-excerpt { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
 .inbox-card-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .inbox-card-actions:empty { display: none; }
+
+/* iPhone Shortcut: capture keys and setup steps */
+.shortcut-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 4px max(18px, calc((100% - 604px) / 2)) calc(60px + env(safe-area-inset-bottom)); display: grid; gap: 16px; align-content: start; }
+.sc-card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 18px 16px; box-shadow: 0 1px 2px var(--shadow); min-width: 0; }
+.sc-kicker { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: color-mix(in srgb, #c08a2e 85%, var(--fg)); }
+.sc-lede { margin: 6px 0 14px; font-family: Newsreader, Georgia, serif; font-size: 18px; line-height: 1.4; color: var(--fg); }
+.sc-label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+.sc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sc-row .inbox-by { flex: 1; min-width: 140px; min-height: 40px; }
+.sc-made { padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--hl) 16%, transparent); border: 1px solid color-mix(in srgb, #c08a2e 30%, transparent); }
+.sc-made-head { margin: 0 0 10px; font-size: 14.5px; color: var(--fg); }
+.sc-token { display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--read); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.sc-hint { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.sc-hint code, .sc-steps code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.sc-note { margin: 10px 0 0; font-size: 13.5px; color: color-mix(in srgb, #c08a2e 80%, var(--fg)); }
+.sc-keys { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.sc-key, .sc-empty { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sc-empty { color: var(--muted); font-size: 14px; }
+.sc-key-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.sc-key-name { font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-key-meta { font-size: 12.5px; color: var(--muted); }
+.sc-confirm { display: flex; align-items: center; gap: 10px; }
+.sc-revoke { min-height: 34px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 13.5px; color: #b4532a; background: transparent; border: 1px solid color-mix(in srgb, #b4532a 35%, transparent); cursor: pointer; touch-action: manipulation; }
+.sc-revoke.on { color: #fff; background: #b4532a; border-color: #b4532a; }
+.sc-steps { margin: 10px 0 0; padding-left: 22px; display: grid; gap: 10px; font-size: 15px; line-height: 1.5; color: var(--read); }
+.sc-steps b { font-weight: 600; color: var(--fg); }
+.sc-copyline { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-width: 0; }
+.sc-copyline code { font-size: 12px; flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.inbox-card.image { margin: 0; padding: 2px 0 2px 14px; }
+.inbox-image-link { display: block; max-width: 420px; }
+.inbox-card.image img { display: block; max-width: 100%; max-height: 360px; border-radius: 12px; border: 1px solid var(--line); object-fit: contain; background: var(--panel); }
+.inbox-image-cap { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.inbox-image-off { display: none; }
+.inbox-card.image.broken img { display: none; }
+.inbox-card.image.broken .inbox-image-off { display: inline; }
+.shortcut-page > .bar { box-sizing: border-box; width: 100%; max-width: 640px; margin-left: auto; margin-right: auto; padding-left: 18px; padding-right: 18px; }
+html[data-theme="dark"] .inbox-card.image img, html[data-theme="black"] .inbox-card.image img { filter: brightness(.9); }

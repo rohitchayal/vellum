@@ -70,7 +70,7 @@ export function mountSync(app: Hono, store: Store | null) {
   // Tests only: never set in production.
   if (process.env.VELLUM_TEST_RESET === "1") {
     app.post("/api/__reset", (c) => {
-      store.db.exec("DELETE FROM records; DELETE FROM files; UPDATE meta SET value = '0' WHERE key = 'seq'");
+      store.db.exec("DELETE FROM records; DELETE FROM files; DELETE FROM capture_tokens; UPDATE meta SET value = '0' WHERE key = 'seq'");
       store.newEpoch();
       return c.json({ ok: true });
     });

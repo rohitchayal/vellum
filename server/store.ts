@@ -38,6 +38,8 @@ export class Store {
        CREATE TABLE files (book_id TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (book_id, name)) WITHOUT ROWID;
        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
        INSERT INTO meta VALUES ('seq', '0');`,
+      // Capture keys for the iOS Shortcut: only a hash of each secret is kept; a key can be revoked.
+      `CREATE TABLE capture_tokens (id TEXT PRIMARY KEY, label TEXT NOT NULL, hash TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, uses INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER) WITHOUT ROWID;`,
     ];
     for (let i = version; i < steps.length; i++) {
       this.db.exec("BEGIN IMMEDIATE");

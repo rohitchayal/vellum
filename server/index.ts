@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { gate } from "./auth";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
+import { mountCapture } from "./capture";
 import { Store } from "./store";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, summaryResponse, warm } from "./gemini";
 
@@ -37,6 +38,7 @@ function underDailyCap(): boolean {
 const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris time.";
 
 mountSync(app, store);
+mountCapture(app, store);
 
 app.get("/api/health", (c) =>
   c.json({

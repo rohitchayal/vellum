@@ -30,7 +30,12 @@ export type VaultItem = {
   sourceAuthor?: string;
   sourceKind?: "book" | "article" | "inbox";
   /** Inbox cards (pasted or jotted in the Vault, not from a book): what they are. */
-  kind?: "quote" | "idea" | "link";
+  kind?: "quote" | "idea" | "link" | "image";
+  /** An image card: its file name under the card id in the file store, e.g. "image.jpg". */
+  image?: string;
+  imageMime?: string;
+  /** Sent from outside the app (the capture key's label, e.g. "iPhone"). */
+  capturedFrom?: string;
   /** Who said a pasted quote (optional). */
   attribution?: string;
   /** A pasted link's site name and one line about it. */
@@ -215,7 +220,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
   ].filter((line) => line !== "");
   const blocks = source.items.map((item) => {
     const inbox = item.bookId === INBOX_ID;
-    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : `- > ${norm(item.text)}`];
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(item.text)}`];
     if (inbox) {
       if (item.attribution) lines.push(`  - Source: ${norm(item.attribution)}`);
       if (item.kind === "link" && item.excerpt) lines.push(`  - ${norm(item.excerpt)}`);

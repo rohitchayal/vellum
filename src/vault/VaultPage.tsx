@@ -24,7 +24,7 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook }: { books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void; onSaveArticle?: (url: string) => Promise<string>; onOpenBook?: (id: string) => void }) {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut }: { onShortcut?: () => void; books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void; onSaveArticle?: (url: string) => Promise<string>; onOpenBook?: (id: string) => void }) {
   // Inbox cards have no book: a link opens its page (or its saved article), a quote or idea stays here.
   const onJump = (item: Highlight) => {
     if (item.bookId !== INBOX_ID) return openPassage(item);
@@ -338,6 +338,17 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
       );
     }
+    if (item.kind === "image" && item.image) {
+      const src = `/api/files/${encodeURIComponent(item.id)}/${encodeURIComponent(item.image)}`;
+      return (
+        <figure className="inbox-card image" data-testid="inbox-card" data-kind="image">
+          <a href={src} target="_blank" rel="noopener noreferrer" className="inbox-image-link">
+            <img src={src} alt={item.note ? `Image: ${item.note}` : "Shared image"} loading="lazy" decoding="async" onError={(event) => event.currentTarget.parentElement?.parentElement?.classList.add("broken")} />
+          </a>
+          <figcaption className="inbox-image-cap">{item.capturedFrom ? `Shared from ${item.capturedFrom}` : "Shared image"}<span className="inbox-image-off"> · opens on iPhone and iPad</span></figcaption>
+        </figure>
+      );
+    }
     if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{mark(item.text)}</p>;
     return (
       <blockquote className="inbox-card quote-card" data-testid="inbox-card" data-kind="quote">
@@ -417,6 +428,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <div className="tools">
           <button className="add quiet-add" onClick={() => setDataOpen((value) => !value)} aria-expanded={dataOpen} data-testid="vault-data">Backup</button>
+          {onShortcut ? <button className="add quiet-add" onClick={onShortcut} data-testid="vault-shortcut">iPhone Shortcut</button> : null}
           <button className="add" onClick={exportAll} disabled={!total}>Export Markdown</button>
         </div>
       </header>

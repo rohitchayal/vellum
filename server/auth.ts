@@ -104,6 +104,8 @@ export const gate: MiddlewareHandler = async (c, next) => {
   }
   if (path === "/login") return c.html(page(), 200);
   if (OPEN.has(path)) return next();
+  // The iOS Shortcut: no session cookie; the route itself checks a per-device capture key (Bearer).
+  if (path === "/api/capture" && c.req.method === "POST") return next();
   const wantsPage = c.req.method === "GET" && (c.req.header("accept") || "").includes("text/html");
   return wantsPage ? c.html(page(), 401) : c.json({ message: "Sign in required." }, 401);
 };

@@ -18,7 +18,7 @@ export function classify(raw: string, pasted = false): Pasted | null {
   return { kind: "idea", text };
 }
 
-export type InboxInput = { kind: "quote" | "idea" | "link"; text: string; note?: string; attribution?: string; url?: string; siteName?: string; excerpt?: string; readable?: boolean };
+export type InboxInput = { kind: "quote" | "idea" | "link" | "image"; text: string; note?: string; attribution?: string; url?: string; siteName?: string; excerpt?: string; readable?: boolean };
 
 /** A Vault card for the inbox (synced like any highlight; it has no book, so it never opens the reader). */
 export function inboxCard(input: InboxInput, id: string, now = Date.now()): VaultItem {
@@ -29,7 +29,7 @@ export function inboxCard(input: InboxInput, id: string, now = Date.now()): Vaul
     start: 0,
     end: 0,
     text: input.text.trim(),
-    chapterTitle: input.kind === "link" ? input.siteName || "Link" : input.kind === "quote" ? "Quote" : "Idea",
+    chapterTitle: input.kind === "link" ? input.siteName || "Link" : input.kind === "quote" ? "Quote" : input.kind === "image" ? "Image" : "Idea",
     createdAt: now,
     updatedAt: now,
     sourceTitle: "Inbox",
