@@ -45,7 +45,7 @@ export function parseQuery(query: string): { text: string; tags: string[] } {
   const text = query.replace(/(^|\s)#([\p{L}\p{N}_-]+)/gu, (_match, lead: string, tag: string) => {
     tags.push(tag.toLowerCase());
     return lead;
-  }).trim();
+  }).replace(/(^|\s)#(?=\s|$)/g, "$1").trim();
   return { text, tags };
 }
 

@@ -147,7 +147,14 @@ export function ReaderPage({
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
-  const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean; maxHeight: number } | null>(null);
+  const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean; maxHeight: number; sheet?: boolean } | null>(null);
+  // Writing a comment: the box grows (a bottom sheet on touch screens, a bigger floating box on a laptop), and the
+  // page slides up when the passage would sit behind it.
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [shift, setShift] = useState(0);
+  const shiftRef = useRef(0);
+  const noteTimer = useRef(0);
+  const noteLive = useRef<{ saved: Highlight | null; draft: string }>({ saved: null, draft: "" });
   const [panel, setPanel] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -376,6 +383,7 @@ export function ReaderPage({
   const popSide = useRef<{ key: string; below: boolean } | null>(null);
   useLayoutEffect(() => {
     if (!selection) {
+      if (shiftRef.current) { shiftRef.current = 0; setShift(0); }
       setPopPos(null);
       setPopSize(0); // a stale size equal to the next one would never re-place the popover
       popSide.current = null;
@@ -389,7 +397,7 @@ export function ReaderPage({
     const menuBox = Boolean(saved && keptMode === "menu");
     const width = menuBox
       ? Math.min(280, vw - pad * 2)
-      : Math.min(vw - pad * 2, ask?.origin === "chip" ? (phone ? 400 : 460) : (phone ? Math.min(340, vw - pad * 2) : (narrow ? 380 : 360)));
+      : Math.min(vw - pad * 2, ask?.origin === "chip" ? (phone ? 400 : 460) : (phone ? Math.min(340, vw - pad * 2) : (saved ? Math.min(vw - pad * 2, coarse ? 460 : 540) : (narrow ? 380 : 360))));
     // Re-measure the highlight from its offsets so wrapped lines are included
     // (the first report can miss a second line box on a tablet spread).
     let selTop = selection.top, selBottom = selection.bottom, selLeft = selection.left, selRight = selection.right;
@@ -411,11 +419,27 @@ export function ReaderPage({
         }
       }
     }
+    // Measured with the page slid up; work in the page's own place.
+    selTop += shiftRef.current;
+    selBottom += shiftRef.current;
     const centre = (selLeft + selRight) / 2;
-    const left = Math.round(Math.min(Math.max(pad, centre - width / 2), vw - width - pad));
     const barBottom = Math.max(0, document.querySelector(".reader-bar.shown")?.getBoundingClientRect().bottom
       ?? document.querySelector(".safe-top")?.getBoundingClientRect().bottom
       ?? 0);
+    // Writing a comment on a touch screen: a bottom sheet (about 70% of the screen on a phone, 60% on a tablet), the
+    // passage kept in view above it.
+    if (noteOpen && saved && !menuBox && (phone || coarse)) {
+      const sheetHeight = Math.round(vh * (phone ? 0.7 : 0.6));
+      const sheetWidth = phone ? vw : Math.min(vw, 680);
+      const sheetTop = vh - sheetHeight;
+      const room = Math.max(0, selTop - Math.max(barBottom, 0) - 8);
+      const slide = Math.round(Math.min(Math.max(0, selBottom + 14 - sheetTop), room));
+      if (slide !== shiftRef.current) { shiftRef.current = slide; setShift(slide); }
+      setPopPos((prev) => (prev && prev.sheet && prev.left === Math.round((vw - sheetWidth) / 2) && prev.top === sheetTop && prev.width === sheetWidth && prev.maxHeight === sheetHeight ? prev : { left: Math.round((vw - sheetWidth) / 2), top: sheetTop, width: sheetWidth, below: true, maxHeight: sheetHeight, sheet: true }));
+      return;
+    }
+    if (shiftRef.current) { shiftRef.current = 0; setShift(0); }
+    const left = Math.round(Math.min(Math.max(pad, centre - width / 2), vw - width - pad));
     const gap = Math.max(10, Math.min(16, Math.round(vw * 0.022)));
     const roomBelow = vh - selBottom - gap - 12;
     const roomAbove = selTop - gap - barBottom - 8;
@@ -438,7 +462,7 @@ export function ReaderPage({
       else top = Math.round(Math.max(barBottom + 8, selTop - gap - shown));
     }
     setPopPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === width && prev.below === below && prev.maxHeight === maxHeight ? prev : { left, top, width, below, maxHeight }));
-  }, [selection, ask, saved, narrow, coarse, popSize, phone, keyboard, keptMode]);
+  }, [selection, ask, saved, narrow, coarse, popSize, phone, keyboard, keptMode, noteOpen]);
 
   // Answers stream in and fonts settle: keep the popover clear of the selection as it grows.
   useEffect(() => {
@@ -1155,6 +1179,15 @@ export function ReaderPage({
   }
 
   function closeSelection() {
+    // A comment typed but not yet saved is kept, never lost to a tap elsewhere.
+    const pending = noteLive.current;
+    if (pending.saved && highlightsRef.current.some((item) => item.id === pending.saved!.id) && pending.draft.trim() !== (pending.saved.note || "")) {
+      const next = { ...pending.saved, note: pending.draft.trim() || undefined, updatedAt: Date.now() };
+      void putHighlight(next);
+      highlightsRef.current = highlightsRef.current.map((item) => (item.id === next.id ? next : item));
+      setHighlights(highlightsRef.current);
+    }
+    setNoteOpen(false);
     askToken.current++;
     setSelection(null);
     setAsk((prev) => (prev?.origin === "chip" ? null : prev));
@@ -1212,9 +1245,11 @@ export function ReaderPage({
     const before = book.spine.slice(0, index).reduce((sum, item) => sum + item.chars, 0);
     const total = book.spine.reduce((sum, item) => sum + item.chars, 0) || 1;
     const progress = bookFraction(before, chars, offset, total);
-    const next = { ...book, progress, locator: { spineIndex: index, charOffset: offset, chapterTitle: title } };
+    // Reading on from a book you marked unread puts it back under Reading.
+    const resume = book.read === false && Math.abs(progress - book.progress) > 0.001 ? { read: undefined } : {};
+    const next = { ...book, progress, locator: { spineIndex: index, charOffset: offset, chapterTitle: title }, ...resume };
     onBook(next);
-    await patchBook(book.id, { progress, locator: next.locator });
+    await patchBook(book.id, { progress, locator: next.locator, ...resume });
   }
 
   /** Open the chapter that holds a kept passage, turn to its page, and flash it. */
@@ -1499,6 +1534,25 @@ export function ReaderPage({
     }, 250);
   }
 
+  // A click or tap anywhere outside the box (the page margins, the bars, empty space) closes it, like Escape does.
+  useEffect(() => {
+    if (!selection) return;
+    const opened = performance.now();
+    const away = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      // The box is still fading in (and measured mid-animation); a press that early is aimed at it.
+      if (performance.now() - opened < 400) return;
+      if (!target || popRef.current?.contains(target)) return;
+      // iOS can report the press at a point the box covers while the target is the bar underneath: use the position too.
+      const box = popRef.current?.getBoundingClientRect();
+      if (box && event.clientX >= box.left - 2 && event.clientX <= box.right + 2 && event.clientY >= box.top - 2 && event.clientY <= box.bottom + 2) return;
+      if (target.closest?.(".toast, .ink-tools, .ink-session, .panel, .sheet, .sheet-backdrop")) return;
+      live.current.closeSelection();
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [Boolean(selection)]);
+
   // A keyboard after Save to Vault: typing goes straight into the comment, no tap needed.
   useEffect(() => {
     if (!saved || keptMode !== "open") return;
@@ -1517,6 +1571,7 @@ export function ReaderPage({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [saved, keptMode]);
 
+  noteLive.current = { saved, draft: noteDraft };
   const chips: Chip[] = selection ? chipsFor(selection.text) : [];
   const chipAsk = ask?.origin === "chip" ? ask : null;
   const panelAsk = ask?.origin === "panel" ? ask : null;
@@ -1529,8 +1584,8 @@ export function ReaderPage({
   const popover = selection && (chips.length || menu) ? (
     <div
       ref={popRef}
-      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}`}
-      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight }}
+      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? " note-sheet" : ""}${saved && !menu ? " kept" : ""}`}
+      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight, height: popPos?.sheet ? popPos.maxHeight : undefined }}
       data-testid="chips"
       role="dialog"
       aria-label={menu ? "Kept passage" : "Ask about the selection"}
@@ -1652,9 +1707,14 @@ export function ReaderPage({
                 event.currentTarget.blur();
               }
             }}
-            onBlur={() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+            onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
+            onBlur={() => { window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
           />
           <div className="pop-foot">
+            <span className="pop-hint" data-testid="note-status" role="status">
+              {saved.note && saved.note === noteDraft.trim() ? "✓ Comment saved to Vault" : coarse ? "" : "Enter saves · Shift+Enter for a new line"}
+            </span>
+            <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); })}>Done</button>
             {saved.ink ? <span className="pop-saved" data-testid="has-ink">Handwritten{saved.ink.text ? `: ${saved.ink.text}` : ""}</span> : null}
             <button className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
             {onVault ? <button type="button" className="pop-link" {...activate(onVault)}>Open Vault</button> : null}
@@ -1754,7 +1814,7 @@ export function ReaderPage({
         </div>
       </header>
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
-        <div className="frame-wrap">
+        <div className="frame-wrap" style={shift ? { transform: `translateY(-${shift}px)` } : undefined} data-shift={shift || undefined}>
           <iframe ref={frameRef} title={book.title} data-testid="page" sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
           {!ready ? <div className="opening-status" data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>
@@ -1784,7 +1844,7 @@ export function ReaderPage({
           />
         </Boundary>
       ) : null}
-      {toast && !inkTarget ? (
+      {toast && !inkTarget && !popPos?.sheet ? (
         <div
           className="toast"
           role="status"

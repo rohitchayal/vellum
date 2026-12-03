@@ -1,5 +1,5 @@
 import { hashColor } from "../spine/color";
-import { getBook, patchBook, putBook, sha256, type BookRecord } from "../storage/db";
+import { getBookRaw, patchBook, putBook, sha256, type BookRecord } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
 
 type ArticlePayload = { url: string; title: string; byline: string; siteName: string; excerpt: string; html: string; chars: number; message?: string };
@@ -45,8 +45,8 @@ async function fetchArticlePayload(url: string): Promise<ArticlePayload> {
 export async function importArticle(rawUrl: string): Promise<BookRecord> {
   const url = normalizeUrl(rawUrl);
   const id = `a-${await sha256(new TextEncoder().encode(url).buffer as ArrayBuffer)}`;
-  const existing = await getBook(id);
-  if (existing) return existing;
+  const existing = await getBookRaw(id);
+  if (existing && !existing.deleted) return existing;
   const body = await fetchArticlePayload(url);
   const title = body.title || new URL(url).hostname;
   const html = buildArticleHtml({ ...body, title, url: body.url || url });

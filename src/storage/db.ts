@@ -21,6 +21,10 @@ export type BookRecord = {
   kind?: "book" | "article";
   url?: string;
   siteName?: string;
+  /** Marked read (true) or unread (false) by hand; unset means "decided by how far you got". */
+  read?: boolean;
+  /** Tombstone: removed from the library. Kept (small) so the removal reaches the other devices; Vault passages stay. */
+  deleted?: boolean;
 };
 
 /** A highlight is a Vault item: quote, source, location, note, saved answer. */
@@ -207,11 +211,54 @@ export async function enqueueEverything(): Promise<number> {
 
 export async function listBooks(): Promise<BookRecord[]> {
   const all = await (await db()).getAll("books");
-  return all.sort((a, b) => b.addedAt - a.addedAt);
+  return all.filter((book) => !book.deleted).sort((a, b) => b.addedAt - a.addedAt);
+}
+
+/** Every record, removed ones included (sync and clean-up need to see them). */
+export async function listAllBooks(): Promise<BookRecord[]> {
+  return (await db()).getAll("books");
 }
 
 export async function getBook(id: string): Promise<BookRecord | undefined> {
+  const row = await (await db()).get("books", id);
+  return row && !row.deleted ? row : undefined;
+}
+
+/** Including a removed one (adding the same file again brings it back). */
+export async function getBookRaw(id: string): Promise<BookRecord | undefined> {
   return (await db()).get("books", id);
+}
+
+/**
+ * Remove a book or article from the library. The record stays as a small tombstone (title, author, kind, link) so the
+ * removal syncs and the Vault can still name the source; its passages are kept, stamped with the source's name.
+ */
+export async function removeBook(id: string): Promise<BookRecord | undefined> {
+  const database = await db();
+  const book = (await database.get("books", id)) as BookRecord | undefined;
+  if (!book || book.deleted) return book;
+  const marks = (await database.getAllFromIndex("highlights", "bookId", id)).filter((row) => !row.deleted);
+  for (const row of marks) {
+    if (row.sourceTitle && row.sourceAuthor !== undefined && row.sourceKind) continue;
+    await putHighlight({ ...row, sourceTitle: row.sourceTitle || book.title, sourceAuthor: row.sourceAuthor ?? book.author, sourceKind: row.sourceKind || book.kind || "book", url: row.url || book.url, updatedAt: Date.now() });
+  }
+  const next: BookRecord = { ...book, deleted: true, spine: [], toc: [], locator: undefined, read: undefined };
+  const tx = database.transaction(["books", "outbox"], "readwrite");
+  await tx.objectStore("books").put(next, id);
+  await queueFields(tx.objectStore("outbox") as never, "book", id, diffFields(book as never, next as never, stamp()));
+  // Anything still waiting to upload this book's files is moot.
+  for (const key of await tx.objectStore("outbox").getAllKeys()) if (String(key).startsWith(`file:${id}/`)) await tx.objectStore("outbox").delete(key);
+  await tx.done;
+  wrote();
+  return next;
+}
+
+/** Drop a book's local blob copies (the OPFS copies are removed by storage/files). */
+export async function deleteBlobsOf(id: string): Promise<void> {
+  const database = await db();
+  const tx = database.transaction("blobs", "readwrite");
+  for (const key of await tx.store.getAllKeys()) if (String(key).startsWith(`${id}/`)) await tx.store.delete(key);
+  await tx.done;
 }
 
 export async function putBook(book: BookRecord): Promise<void> {

@@ -52,6 +52,16 @@ export function mountSync(app: Hono, store: Store | null) {
     return new Response(body, { headers: { "content-type": "application/octet-stream", "content-length": String(info.size), etag, "cache-control": "private, no-cache", "x-sha256": info.sha256 } });
   });
 
+  // Free the files of a book that was removed from the library. Refused (409) while the book is still there.
+  app.delete("/api/files/:bookId", (c) => {
+    try {
+      return c.json(store.deleteBookFiles(c.req.param("bookId")));
+    } catch (error) {
+      if (error instanceof StoreError) return c.json({ message: error.message }, error.status as 400);
+      throw error;
+    }
+  });
+
   app.get("/api/files", (c) => c.json({ files: store.listFiles() }));
 
   // The whole store as JSON: every record (tombstones included) and the file list. For off-box copies and restores.

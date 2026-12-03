@@ -1,13 +1,13 @@
 import { parseBuffer } from "../session";
 import { colorFromBlob, hashColor, isCloth } from "../spine/color";
-import { getBook, putBook, sha256, type BookRecord } from "../storage/db";
+import { getBookRaw, putBook, sha256, type BookRecord } from "../storage/db";
 import { saveBytes } from "../storage/files";
 
 export async function importBook(file: File): Promise<BookRecord> {
   const buffer = await file.arrayBuffer();
   const id = await sha256(buffer);
-  const existing = await getBook(id);
-  if (existing) return existing;
+  const existing = await getBookRaw(id);
+  if (existing && !existing.deleted) return existing;
   const parsed = await parseBuffer(buffer);
   let colors = hashColor(parsed.title);
   if (parsed.cover) {

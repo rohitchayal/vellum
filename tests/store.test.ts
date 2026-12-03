@@ -238,3 +238,29 @@ describe("backups", () => {
     s.close();
   });
 });
+
+describe("removing a book from the library", () => {
+  it("frees the files only once the book is marked removed, and keeps the records and shared bytes", () => {
+    const root = tmp();
+    const s = new Store(root);
+    const bytes = new TextEncoder().encode("shared book bytes");
+    s.putFile("book-a", "book.epub", bytes);
+    s.putFile("book-b", "book.epub", bytes);
+    s.apply([{ kind: "book", id: "book-a", f: { title: ["A", 1] } }, { kind: "book", id: "book-b", f: { title: ["B", 1] } }]);
+    expect(() => s.deleteBookFiles("book-a")).toThrow(/still in the library/);
+    s.apply([{ kind: "book", id: "book-a", f: { deleted: [true, 5] } }]);
+    expect(s.deleteBookFiles("book-a")).toEqual({ files: 1 });
+    expect(s.fileInfo("book-a", "book.epub")).toBeNull();
+    // The other book still has the same bytes.
+    expect(s.fileInfo("book-b", "book.epub")).not.toBeNull();
+    expect(s.counts().book).toBe(2);
+    // Repeating is harmless; a book put back (deleted cleared) is protected again.
+    expect(s.deleteBookFiles("book-a")).toEqual({ files: 0 });
+    s.apply([{ kind: "book", id: "book-a", f: { deleted: [null, 9] } }]);
+    expect(() => s.deleteBookFiles("book-a")).toThrow();
+    s.apply([{ kind: "book", id: "book-b", f: { deleted: [true, 10] } }]);
+    s.deleteBookFiles("book-b");
+    expect(s.listFiles()).toEqual([]);
+    expect(readdirSync(join(root, "books")).flatMap((d) => readdirSync(join(root, "books", d))).length).toBe(0);
+  });
+});

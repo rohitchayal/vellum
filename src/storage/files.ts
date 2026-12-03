@@ -1,4 +1,4 @@
-import { getBlob, putBlob, queueFile } from "./db";
+import { deleteBlobsOf, getBlob, putBlob, queueFile } from "./db";
 import { downloadFile, remoteEnabled, whenProbed } from "../sync/remote";
 
 async function directory() {
@@ -65,3 +65,12 @@ export async function hasLocalBytes(id: string, name: string): Promise<boolean> 
 }
 
 export { remoteEnabled };
+
+/** Delete a book's files from this device (not the server). Quiet when there is nothing to delete. */
+export async function removeLocalFiles(id: string): Promise<void> {
+  try {
+    const dir = await directory();
+    await dir.removeEntry(id, { recursive: true });
+  } catch { /* nothing stored there */ }
+  await deleteBlobsOf(id).catch(() => undefined);
+}

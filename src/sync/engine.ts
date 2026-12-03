@@ -1,7 +1,7 @@
-import { clearSent, applyRemote, enqueueEverything, getMeta, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
-import { hasLocalBytes, loadLocalBytes } from "../storage/files";
+import { clearSent, applyRemote, enqueueEverything, getMeta, listAllBooks, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
+import { hasLocalBytes, loadLocalBytes, removeLocalFiles } from "../storage/files";
 import { contentNames } from "../library/importArticle";
-import { HttpError, listRemoteFiles, request, setEnabled, uploadFile } from "./remote";
+import { HttpError, deleteRemoteFiles, listRemoteFiles, request, setEnabled, uploadFile } from "./remote";
 import type { Change, SyncRecord } from "../../shared/sync";
 
 /**
@@ -98,6 +98,24 @@ async function backfillMissingFiles() {
   }
 }
 
+/**
+ * Books removed from the library (here or on another device): free their files on this device and, once the removal
+ * has reached the server, on the server too. Safe to repeat, and it catches up after being offline.
+ */
+async function reapRemovedBooks() {
+  const gone = (await listAllBooks()).filter((book) => book.deleted);
+  if (!gone.length) return;
+  const remote = new Set((await listRemoteFiles()).map((file) => file.book_id));
+  const pending = new Set((await outboxItems()).flatMap((item) => (item.type === "record" && item.kind === "book" ? [item.id] : [])));
+  for (const book of gone) {
+    for (const name of ["book.epub", "cover", "article.html"]) {
+      if (await hasLocalBytes(book.id, name)) { await removeLocalFiles(book.id); break; }
+    }
+    // Only once the server has the removal (a tombstone still waiting in the outbox must go first).
+    if (remote.has(book.id) && !pending.has(book.id)) await deleteRemoteFiles(book.id);
+  }
+}
+
 async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
   let batch: Extract<OutboxItem, { type: "record" }>[] = [];
   let size = 0;
@@ -175,6 +193,7 @@ async function cycle() {
       await pushFiles(items.filter((item): item is Extract<OutboxItem, { type: "file" }> => item.type === "file"));
       await pushRecords(items.filter((item): item is Extract<OutboxItem, { type: "record" }> => item.type === "record"));
       await pull();
+      await reapRemovedBooks();
     } while (again);
     failures = 0;
     lastError = null;

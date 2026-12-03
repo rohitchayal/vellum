@@ -165,6 +165,24 @@ export class Store {
     return this.db.prepare("SELECT book_id, name, sha256, size FROM files ORDER BY book_id, name").all() as never;
   }
 
+  /** Whether the book's record carries the removed marker (set by the app when someone deletes it from the library). */
+  isBookRemoved(bookId: string): boolean {
+    const row = this.db.prepare("SELECT f FROM records WHERE kind = 'book' AND id = ?").get(bookId) as { f: string } | undefined;
+    return row ? (JSON.parse(row.f) as Fields).deleted?.[0] === true : false;
+  }
+
+  /** Free a removed book's files (rows and any bytes no other book shares). The records stay: the removal and the Vault passages sync as usual. */
+  deleteBookFiles(bookId: string): { files: number } {
+    if (!ID_NAME.test(bookId)) throw new StoreError("Bad book id.", 400);
+    if (!this.isBookRemoved(bookId)) throw new StoreError("That book is still in the library.", 409);
+    const shas = (this.db.prepare("SELECT sha256 FROM files WHERE book_id = ?").all(bookId) as { sha256: string }[]).map((row) => row.sha256);
+    const files = Number(this.db.prepare("DELETE FROM files WHERE book_id = ?").run(bookId).changes);
+    for (const sha of new Set(shas)) {
+      if (!this.db.prepare("SELECT 1 FROM files WHERE sha256 = ?").get(sha)) rmSync(this.blobPath(sha), { force: true });
+    }
+    return { files };
+  }
+
   /** Admin only: remove everything about one book (records, file rows, and blobs no other book uses). Back up first. */
   purgeBook(bookId: string): { records: number; files: number } {
     this.db.exec("BEGIN IMMEDIATE");

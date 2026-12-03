@@ -63,3 +63,9 @@ export async function listRemoteFiles(): Promise<RemoteFile[]> {
     return [];
   }
 }
+
+/** Ask the server to free a removed book's files. It refuses unless the book is already removed there. */
+export async function deleteRemoteFiles(bookId: string): Promise<void> {
+  const response = await request(`/api/files/${encodeURIComponent(bookId)}`, { method: "DELETE", timeout: 30_000 });
+  if (!response.ok && response.status !== 404) throw new HttpError(response.status, `delete failed (${response.status})`);
+}

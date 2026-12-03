@@ -4,7 +4,7 @@ import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, type Source } from "../../shared/vault";
 import { InkSvg } from "../ink/Ink";
-import { deleteHighlight, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
+import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book";
@@ -32,6 +32,8 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   const [inkEditing, setInkEditing] = useState("");
   const [inkDraft, setInkDraft] = useState("");
   const [active, setActive] = useState(0);
+  // The highlighted row only follows the arrow keys; a plain filter or search never leaves a row tinted.
+  const [keyboard, setKeyboard] = useState(false);
   // How many rows are rendered, per view (query + filters); a new view starts small.
   const [paging, setPaging] = useState({ view: "", count: PAGE });
   const searchRef = useRef<HTMLInputElement>(null);
@@ -56,6 +58,17 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     window.addEventListener("vellum:synced", onSynced);
     return () => window.removeEventListener("vellum:synced", onSynced);
   }, []);
+
+  // Books taken out of the library: their passages stay here, marked as removed.
+  const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const load = () => void listAllBooks().then((rows) => setRemovedIds(new Set(rows.filter((row) => row.deleted).map((row) => row.id))));
+    load();
+    const onSynced = (event: Event) => { if ((event as CustomEvent).detail?.books) load(); };
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
+  }, [books]);
+  const wide = useWide();
 
   const titles = useMemo(() => new Map(books.map((book) => [book.id, { title: book.title, author: book.author, kind: book.kind || "book", url: book.url }] as const)), [books]);
   const byId = useMemo(() => new Map((items || []).map((item) => [item.id, item])), [items]);
@@ -125,10 +138,10 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of items || []) for (const tag of tagsOf(item.note, item.ink?.text)) counts.set(tag, (counts.get(tag) || 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
   }, [items]);
 
-  useEffect(() => { setActive(0); }, [query, sourceFilter, kinds, order]);
+  useEffect(() => { setActive(0); setKeyboard(false); }, [query, sourceFilter, kinds, order]);
 
   // Render more as the reader scrolls (2,000 entries stay smooth).
   useEffect(() => {
@@ -155,6 +168,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!ordered.length) return;
         event.preventDefault();
+        setKeyboard(true);
         setActive((value) => {
           const next = Math.min(ordered.length - 1, Math.max(0, value + (event.key === "ArrowDown" ? 1 : -1)));
           listRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
@@ -206,9 +220,9 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     const mark = (text: string) => <Marked text={text} terms={terms} />;
     const source = titles.get(item.bookId);
     return (
-      <li key={item.id} data-testid="vault-item" data-index={position} className={position === active && filtering ? "active" : undefined}>
+      <li key={item.id} data-testid="vault-item" data-index={position} className={position === active && filtering && keyboard ? "active" : undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
-        <button className="quote" onClick={() => onJump(item)} title="Open at this passage">
+        <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
           <span>{mark(item.text)}</span>
         </button>
         <div className="meta-line">
@@ -256,6 +270,15 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     );
   }
 
+  const toggleTag = (tag: string) => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}(?=\\s|$)`, "i"), " ").replace(/\s+/g, " ").trim() : `${value.trim()} #${tag}`.trim()));
+  const tagChips = (
+    <div className="filter-pills" role="group" aria-label="Tags">
+      {allTags.map(([tag]) => (
+        <button key={tag} type="button" className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} aria-pressed={parsed.tags.includes(tag)} data-testid="tag-chip" onClick={() => toggleTag(tag)}>#{tag}</button>
+      ))}
+    </div>
+  );
+
   let position = 0;
   return (
     <div className="app vault" data-testid="vault">
@@ -272,6 +295,8 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
       </header>
       {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
+        <div className={wide ? "vault-grid wide" : "vault-grid"}>
+        <div className="vault-main">
         <div className="vault-search">
           <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
           <div className="vault-toolbar">
@@ -296,38 +321,29 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
             ) : null}
             {filtering ? <span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span> : null}
           </div>
-          {filtersOpen ? (
-            <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">
-              <div className="filter-group">
-                <span className="filter-label" id="vault-type-label">Type</span>
-                <div className="filter-pills" role="group" aria-labelledby="vault-type-label">
-                  {KINDS.map((kind) => (
-                    <button key={kind.id} type="button" className={kinds.includes(kind.id) ? "filter on" : "filter"} aria-pressed={kinds.includes(kind.id)} onClick={() => setKinds((list) => (list.includes(kind.id) ? list.filter((value) => value !== kind.id) : [...list, kind.id]))}>{kind.label}</button>
-                  ))}
-                </div>
-              </div>
-              {allSources.length > 1 ? (
-                <div className="filter-group">
-                  <label className="filter-label" htmlFor="vault-source">Source</label>
-                  <select id="vault-source" value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
-                    <option value="">All sources</option>
-                    {allSources.map((source) => <option key={source.id} value={source.id}>{source.title}</option>)}
-                  </select>
-                </div>
-              ) : null}
-              {allTags.length ? (
-                <div className="filter-group">
-                  <span className="filter-label">Tags</span>
-                  <div className="filter-pills" role="group" aria-label="Tags">
-                    {allTags.map(([tag]) => (
-                      <button key={tag} type="button" className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} onClick={() => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}\\b`, "i"), "").trim() : `${value.trim()} #${tag}`.trim()))}>#{tag}</button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
         </div>
+        {filtersOpen ? (
+          <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">
+            <div className="filter-group">
+              <span className="filter-label" id="vault-type-label">Type</span>
+              <div className="filter-pills" role="group" aria-labelledby="vault-type-label">
+                {KINDS.map((kind) => (
+                  <button key={kind.id} type="button" className={kinds.includes(kind.id) ? "filter on" : "filter"} aria-pressed={kinds.includes(kind.id)} onClick={() => setKinds((list) => (list.includes(kind.id) ? list.filter((value) => value !== kind.id) : [...list, kind.id]))}>{kind.label}</button>
+                ))}
+              </div>
+            </div>
+            {!wide && allSources.length > 1 ? (
+              <div className="filter-group">
+                <label className="filter-label" htmlFor="vault-source">Source</label>
+                <select id="vault-source" value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
+                  <option value="">All sources</option>
+                  {allSources.map((source) => <option key={source.id} value={source.id}>{source.title}</option>)}
+                </select>
+              </div>
+            ) : null}
+            {!wide && allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
+          </div>
+        ) : null}
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total ? (
           <div className="empty vault-empty">
@@ -343,7 +359,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           <section className="source" key={source.id} data-testid="source">
             <div className="source-head">
               <div>
-                <div className="kicker">{source.kind === "article" ? "Article" : "Book"}</div>
+                <div className="kicker">{source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
                 <h2>{source.title}</h2>
                 <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
               </div>
@@ -353,9 +369,44 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           </section>
         ))}
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
+        </div>
+        {wide ? (
+          <aside className="vault-side" data-testid="vault-side" aria-label="Sources and tags">
+            {allSources.length ? (
+              <div className="filter-group">
+                <span className="filter-label">Sources</span>
+                <ul className="side-sources">
+                  <li><button type="button" className={sourceFilter ? "side-source" : "side-source on"} aria-pressed={!sourceFilter} onClick={() => setSourceFilter("")}><span>All sources</span><i>{total}</i></button></li>
+                  {allSources.map((source) => (
+                    <li key={source.id}>
+                      <button type="button" className={sourceFilter === source.id ? "side-source on" : "side-source"} aria-pressed={sourceFilter === source.id} data-testid="side-source" onClick={() => setSourceFilter(sourceFilter === source.id ? "" : source.id)}>
+                        <span>{source.title}{removedIds.has(source.id) ? <em> · removed</em> : null}</span><i>{source.items.length}</i>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
+          </aside>
+        ) : null}
+        </div>
       </div>
     </div>
   );
+}
+
+/** A wide window shows the Sources and Tags sidebar next to the list. */
+function useWide(): boolean {
+  const query = "(min-width: 1000px)";
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const on = () => setWide(media.matches);
+    media.addEventListener("change", on);
+    return () => media.removeEventListener("change", on);
+  }, []);
+  return wide;
 }
 
 function matchesKind(item: Highlight, kind: Kind, sourceKind?: string): boolean {
