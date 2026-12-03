@@ -13,7 +13,10 @@ import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolve
 import { tidyDocument } from "./tidy";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
+import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
+import { FigureViewer, type FigureTarget } from "../figures/FigureViewer";
+import { inkedUrl, MIN_FIGURE } from "../figures/compose";
+import { figureId, type FigureInk } from "../../shared/figures";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
@@ -229,7 +232,7 @@ export function ReaderPage({
   const dismissedAt = useRef(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -242,6 +245,10 @@ export function ReaderPage({
   const keyboard = useKeyboardInset();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
+  // Ink on figures: the book's inked figures, the picture paths behind this session's blob URLs, and the one being drawn on.
+  const figuresRef = useRef(new Map<string, FigureInk>());
+  const assetOf = useRef(new Map<string, string>());
+  const [figure, setFigure] = useState<(FigureTarget & { spineIndex: number; asset: string; n: number }) | null>(null);
   const partsCache = useRef(new Map<number, Parts>());
   const chunk = useRef({ spineIndex: 0, textStart: 0, textLength: 1, index: 0, count: 1, fullLength: 1, plainLength: 1 });
   const highlightsRef = useRef<Highlight[]>([]);
@@ -405,6 +412,8 @@ export function ReaderPage({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      // The figure viewer has the keyboard (Escape, undo) while it is open.
+      if (document.querySelector(".figview")) return;
       if (event.key === "Escape" && brightOpen) {
         event.preventDefault();
         setBrightOpen(false);
@@ -573,6 +582,21 @@ export function ReaderPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, book.id]);
 
+  // Ink on figures: loaded once, refreshed when another device draws.
+  useEffect(() => {
+    let gone = false;
+    const load = async () => {
+      const rows = await listFigureInk(book.id).catch(() => [] as FigureInk[]);
+      if (gone) return;
+      figuresRef.current = new Map(rows.map((row) => [row.id, row]));
+      decorateFigures(frameRef.current, spineIndexRef.current);
+    };
+    void load();
+    window.addEventListener("vellum:figures", load);
+    return () => { gone = true; window.removeEventListener("vellum:figures", load); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.id]);
+
   // A highlight made (or deleted, or edited) on another device shows up here without reopening the book.
   useEffect(() => {
     if (!ready) return;
@@ -636,7 +660,9 @@ export function ReaderPage({
         const path = resolveAsset(item.href, href);
         const bytes = await readBytes(book.id, path);
         const blob = new Blob([bytes.slice().buffer], { type: mimeOf(path) });
-        map.set(href, URL.createObjectURL(blob));
+        const url = URL.createObjectURL(blob);
+        map.set(href, url);
+        assetOf.current.set(url, path);
       } catch { /* decorative assets can fail quietly */ }
     }));
     const html = rewriteHrefs(body, map);
@@ -836,10 +862,82 @@ export function ReaderPage({
     paintHighlights(frame, ranges);
   }
 
+  /**
+   * Mark the pictures on this page that can be drawn on, and show any ink on them. Ink is drawn into the picture itself
+   * (an image of the same size), so it pages and scrolls with the figure and the layout never moves.
+   */
+  function decorateFigures(frame: HTMLIFrameElement | null, index: number) {
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root || article) return;
+    const before = new Map<string, number>();
+    // Occurrences in the chapter's earlier windows count, so a picture's number is the same however the chapter is split.
+    const parts = partsCache.current.get(index);
+    const seen = new Map<string, number>();
+    for (const img of root.querySelectorAll("img")) {
+      const src = img.dataset.src0 || img.getAttribute("src") || "";
+      const asset = assetOf.current.get(src);
+      if (!asset) continue;
+      if (!before.has(src) && parts) {
+        let count = 0;
+        for (let i = 0; i < chunk.current.index; i++) count += (parts.chunks[i]?.html.split(src).length || 1) - 1;
+        before.set(src, count);
+      }
+      const n = (before.get(src) || 0) + (seen.get(src) || 0);
+      seen.set(src, (seen.get(src) || 0) + 1);
+      const id = figureId(book.id, index, asset, n);
+      img.dataset.src0 = src;
+      img.dataset.fig = id;
+      img.dataset.asset = asset;
+      img.dataset.n = String(n);
+      const ink = figuresRef.current.get(id);
+      if (ink && ink.strokes.length && !ink.deleted) {
+        img.dataset.inked = "1";
+        void inkedUrl(src, ink).then((url) => { if (img.dataset.fig === id && figuresRef.current.get(id) === ink) img.src = url; }).catch(() => undefined);
+      } else if (img.dataset.inked) {
+        delete img.dataset.inked;
+        img.src = src;
+      }
+    }
+  }
+
+  /** The drawable picture at a point in the frame, if any. */
+  function figureAt(doc: Document, x: number, y: number): HTMLImageElement | null {
+    const hit = doc.elementFromPoint(x, y);
+    if (!(hit instanceof doc.defaultView!.HTMLImageElement) || !hit.dataset.fig) return null;
+    const rect = hit.getBoundingClientRect();
+    return rect.width >= MIN_FIGURE && rect.height >= MIN_FIGURE ? hit : null;
+  }
+
+  function openFigure(img: HTMLImageElement) {
+    const id = img.dataset.fig!;
+    const src = img.dataset.src0 || img.src;
+    const rect = img.getBoundingClientRect();
+    const existing = figuresRef.current.get(id);
+    const w = existing?.w || img.naturalWidth || Math.round(rect.width);
+    const h = existing?.h || img.naturalHeight || Math.round(rect.height);
+    const caption = img.closest("figure")?.querySelector("figcaption")?.textContent?.trim() || img.getAttribute("alt")?.trim() || "";
+    setFigure({ id, src, w, h, strokes: existing && !existing.deleted ? existing.strokes : [], label: caption.slice(0, 80) || "Figure", spineIndex: spineIndexRef.current, asset: img.dataset.asset || "", n: Number(img.dataset.n || 0) });
+  }
+
+  async function closeFigure(strokes: FigureTarget["strokes"]) {
+    const open = figure;
+    setFigure(null);
+    if (!open) return;
+    const existing = figuresRef.current.get(open.id);
+    const same = JSON.stringify(existing && !existing.deleted ? existing.strokes : []) === JSON.stringify(strokes);
+    if (same) return;
+    const now = Date.now();
+    const next: FigureInk = { id: open.id, bookId: book.id, spineIndex: open.spineIndex, asset: open.asset, n: open.n, w: open.w, h: open.h, strokes, createdAt: existing?.createdAt || now, updatedAt: now };
+    figuresRef.current.set(open.id, next);
+    decorateFigures(frameRef.current, spineIndexRef.current);
+    await putFigureInk(next);
+  }
+
   function apply(frame: HTMLIFrameElement, index: number) {
     const root = frame.contentDocument?.getElementById("flow");
     if (!root) return;
     repaint(frame, index);
+    decorateFigures(frame, index);
     const doc = frame.contentDocument;
     if (!doc) return;
     let last = "";
@@ -1032,6 +1130,12 @@ export function ReaderPage({
         live.current.openKept(hit.item, hit.rects);
         return;
       }
+      // A figure opens to be drawn on; the screen's outer edges still turn the page.
+      const pic = figureAt(doc, x, y);
+      if (pic && (scrolling || (x >= width() * 0.12 && x <= width() * 0.88))) {
+        live.current.openFigure(pic);
+        return;
+      }
       // Articles scroll; a tap anywhere only brings the bar back (or sends it away).
       if (!scrolling && x < width() * 0.28) void live.current.turn(-1);
       else if (!scrolling && x > width() * 0.72) void live.current.turn(1);
@@ -1084,6 +1188,15 @@ export function ReaderPage({
     doc.addEventListener("pointerdown", (event) => {
       if (event.pointerType !== "pen") return;
       notePen();
+      // The Pencil on a figure opens it to draw on.
+      const pic = figureAt(doc, event.clientX, event.clientY);
+      if (pic && !live.current.hasSelection()) {
+        event.preventDefault();
+        doc.getSelection()?.removeAllRanges();
+        tapHandled = performance.now();
+        live.current.openFigure(pic);
+        return;
+      }
       const near = highlightNear(doc, root, event.clientX, event.clientY);
       if (!near) return;
       event.preventDefault();
@@ -1899,6 +2012,7 @@ export function ReaderPage({
     setChrome,
     scrolled: onArticleScroll,
     follow: (href, label) => void followLink(href, label),
+    openFigure,
     overPop: (x, y) => {
       const frame = frameRef.current;
       if (!frame) return false;
@@ -1988,6 +2102,11 @@ export function ReaderPage({
             onDone={(ink) => void finishInk(ink)}
             onCancel={() => setInkTarget(null)}
           />
+        </Boundary>
+      ) : null}
+      {figure ? (
+        <Boundary name="figure" onError={() => { setFigure(null); setInkNotice("Drawing closed after an error."); window.setTimeout(() => setInkNotice(""), 3200); }}>
+          <FigureViewer target={figure} onDone={(strokes) => void closeFigure(strokes)} />
         </Boundary>
       ) : null}
       {toast && !inkTarget && !popPos?.sheet ? (

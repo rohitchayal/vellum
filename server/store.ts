@@ -13,7 +13,7 @@ import { FIELD_NAME, FILE_NAME, ID_NAME, isKind, mergeFields, type Change, type 
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
 export const MAX_FIELD_BYTES = 4 * 1024 * 1024;
 
-export type Counts = { book: number; highlight: number; settings: number; files: number; seq: number };
+export type Counts = { book: number; highlight: number; settings: number; figureInk: number; files: number; seq: number };
 
 export class Store {
   readonly db: DatabaseSync;
@@ -76,6 +76,7 @@ export class Store {
       book: by("book"),
       highlight: by("highlight"),
       settings: by("settings"),
+      figureInk: by("figure-ink"),
       files: Number((this.db.prepare("SELECT COUNT(*) n FROM files").get() as { n: number }).n),
       seq: this.seq(),
     };
@@ -191,10 +192,10 @@ export class Store {
     let records = 0;
     const blobs: string[] = [];
     try {
-      const items = this.db.prepare("SELECT id, f FROM records WHERE kind = 'highlight'").all() as { id: string; f: string }[];
+      const items = this.db.prepare("SELECT kind, id, f FROM records WHERE kind IN ('highlight', 'figure-ink')").all() as { kind: string; id: string; f: string }[];
       for (const row of items) {
         if ((JSON.parse(row.f) as Fields).bookId?.[0] === bookId) {
-          this.db.prepare("DELETE FROM records WHERE kind = 'highlight' AND id = ?").run(row.id);
+          this.db.prepare("DELETE FROM records WHERE kind = ? AND id = ?").run(row.kind, row.id);
           records++;
         }
       }

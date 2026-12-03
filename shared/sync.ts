@@ -8,8 +8,9 @@
  * `null` is "this field is gone". A deleted entry is the field `deleted: true` (a tombstone), never a removed row.
  */
 
-export type Kind = "book" | "highlight" | "settings";
-export const KINDS: Kind[] = ["book", "highlight", "settings"];
+/** `figure-ink`: Pencil/finger ink drawn on one figure of a book (one record per figure). */
+export type Kind = "book" | "highlight" | "settings" | "figure-ink";
+export const KINDS: Kind[] = ["book", "highlight", "settings", "figure-ink"];
 
 export type FieldWrite = [value: unknown, t: number];
 export type Fields = Record<string, FieldWrite>;

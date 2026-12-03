@@ -43,6 +43,9 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     svg.vfig{width:100%;height:calc(100vh - 40px);}
     #flow.vsolo img.vfig{max-height:calc(100vh - 40px);}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
+    /* Figures can be drawn on (tap); one that carries ink has a faint gold outline. */
+    img[data-fig]{cursor:zoom-in;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+    img[data-inked]{outline:1.5px solid rgba(192,138,46,.42);outline-offset:4px;border-radius:2px;}
     .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
   </style><script>
     /* From the first paint, before the reader attaches its own handlers: a link in a book never navigates this frame. */

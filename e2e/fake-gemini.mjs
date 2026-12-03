@@ -15,6 +15,8 @@ let lastScan = null;
 let scanCount = 0;
 // Voice notes (feature 6): a fixed transcript, with a tag and a link as the prompt asks for them.
 const TRANSCRIPT = "Margins are where the book argues back. #attention\n\nCompare this with [[The Quiet Art of Attention]] later.";
+// The walkthrough screenshots set a transcript that fits their demo book (POST /__voice-text; an empty body resets).
+let transcript = TRANSCRIPT;
 let lastVoice = null;
 let voiceCount = 0;
 
@@ -25,6 +27,7 @@ createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => { body += chunk; });
   req.on("end", () => {
+    if (req.url === "/__voice-text") { transcript = body || TRANSCRIPT; res.writeHead(204); res.end(); return; }
     if (req.url.includes(":streamGenerateContent")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       let i = 0;
@@ -45,7 +48,7 @@ createServer((req, res) => {
       voiceCount += 1;
       lastVoice = { count: voiceCount, mimeType: part.inlineData.mimeType, bytes: Buffer.from(part.inlineData.data, "base64").length, key: req.headers["x-goog-api-key"] === "fake-test-key" };
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: TRANSCRIPT }] } }], usageMetadata: { promptTokenCount: 96 + 3 * 32, candidatesTokenCount: 24 } }));
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: transcript }] } }], usageMetadata: { promptTokenCount: 96 + 3 * 32, candidatesTokenCount: 24 } }));
       return;
     }
     if (body.includes("VELLUM_SCAN")) {
