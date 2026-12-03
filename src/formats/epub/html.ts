@@ -66,3 +66,10 @@ export function resolveAsset(chapterHref: string, src: string): string {
   const dir = chapterHref.split("/").slice(0, -1).join("/");
   return resolvePath(dir, src.split("#")[0]);
 }
+
+const MIME: Record<string, string> = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", css: "text/css", mp3: "audio/mpeg", mp4: "video/mp4" };
+
+/** A Blob needs its type: WebKit will not draw an <img> from an untyped blob when the file is an SVG. */
+export function mimeOf(path: string): string {
+  return MIME[(path.split(".").pop() || "").toLowerCase()] || "";
+}

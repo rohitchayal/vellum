@@ -5,7 +5,7 @@ import { bookFraction } from "../../shared/pages";
 import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
-import { assetHrefs, chapterPlain, extractBody, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
+import { assetHrefs, chapterPlain, extractBody, mimeOf, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
@@ -526,8 +526,9 @@ export function ReaderPage({
     const map = new Map<string, string>();
     await Promise.all(hrefs.map(async (href) => {
       try {
-        const bytes = await readBytes(book.id, resolveAsset(item.href, href));
-        const blob = new Blob([bytes.slice().buffer]);
+        const path = resolveAsset(item.href, href);
+        const bytes = await readBytes(book.id, path);
+        const blob = new Blob([bytes.slice().buffer], { type: mimeOf(path) });
         map.set(href, URL.createObjectURL(blob));
       } catch { /* decorative assets can fail quietly */ }
     }));

@@ -145,3 +145,12 @@ describe("per-chip model routing", () => {
     expect(parseRoutes("example=m-x", { model: "m", thinking: "LOW" })("example")).toEqual({ model: "m-x", thinking: "LOW" });
   });
 });
+
+import { mimeOf } from "../src/formats/epub/html";
+describe("epub asset types", () => {
+  it("gives blobs a type, SVG above all", () => {
+    expect(mimeOf("OEBPS/Images/Fig.SVG")).toBe("image/svg+xml");
+    expect(mimeOf("a/b.jpeg")).toBe("image/jpeg");
+    expect(mimeOf("noext")).toBe("");
+  });
+});
