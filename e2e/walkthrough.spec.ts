@@ -24,6 +24,9 @@ async function synced(page: Page) {
   await expect(page.getByTestId("sync-status").first()).toHaveAttribute("data-pending", "0", { timeout: 20_000 });
 }
 async function shot(page: Page, name: string, options: { mask?: Locator[] } = {}) {
+  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId("vault-notice")).toHaveCount(0, { timeout: 15_000 });
+  if (await page.getByTestId("sync-status").count()) await expect(page.getByTestId("sync-status").first()).toHaveAttribute("data-pending", "0", { timeout: 10_000 }).catch(() => {});
   await page.waitForTimeout(450);
   await page.screenshot({ path: `${OUT}/${name}.png`, mask: options.mask, maskColor: "#e9dfcf" });
 }
@@ -68,7 +71,10 @@ async function selectWords(page: Page, words: string) {
 }
 async function keep(page: Page, words: string) {
   await selectWords(page, words);
-  await tap(page, page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }));
+  const save = page.getByTestId("chips").getByRole("button", { name: "Save to Vault" });
+  await expect(save).toBeVisible();
+  await page.waitForTimeout(600); // the pop settles where it will stay
+  await tap(page, save);
   await expect(page.getByTestId("saved")).toBeVisible();
 }
 async function fakeIosRecorder(page: Page) {
@@ -101,6 +107,28 @@ async function fakeIosRecorder(page: Page) {
     }
     w.MediaRecorder = FakeRecorder;
   }, M4A);
+}
+/** The Vault scrolls inside its own box; bring a card just below the sticky search bar (or back to the top). */
+async function reveal(locator: Locator) {
+  await locator.evaluate((el) => {
+    // Cards above the one on show would peek out around the sticky bar; keep the frame clean.
+    for (const card of document.querySelectorAll<HTMLElement>("[data-testid=vault-item]")) {
+      if (card !== el && card.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) card.style.visibility = "hidden";
+    }
+    let scroller: HTMLElement | null = el.parentElement;
+    while (scroller && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement;
+    const box = scroller || (document.scrollingElement as HTMLElement);
+    const bar = document.querySelector(".vault-search") as HTMLElement | null;
+    const top = (scroller ? scroller.getBoundingClientRect().top : 0) + (bar?.offsetHeight || 0) + 6;
+    box.scrollTop += el.getBoundingClientRect().top - top;
+  });
+}
+async function toTop(page: Page) {
+  await page.evaluate(() => {
+    for (const node of document.querySelectorAll<HTMLElement>("*")) if (node.scrollTop > 0) node.scrollTop = 0;
+    window.scrollTo(0, 0);
+  });
+  await page.waitForTimeout(200);
 }
 async function paste(field: Locator, text: string) {
   await field.evaluate((node) => node.dispatchEvent(new Event("paste", { bubbles: true })));
@@ -137,7 +165,7 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await chapter(page, /^Chapter I\.$/i);
 
   // A first passage, with a comment and tags.
-  await keep(page, "It is a truth universally acknowledged");
+  await keep(page, "a single man in possession of a good fortune must be in want of a wife.");
   await tap(page, page.getByTestId("comment"));
   await page.waitForTimeout(400);
   await page.keyboard.type("The irony starts in the very first line. #irony #marriage");
@@ -153,29 +181,15 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const card = page.getByTestId("resume");
   await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 10_000 });
   await expect(card).toContainText(/on Mac\?/);
   await shot(page, "1-progress-sync_iphone_continue-from-mac");
   await tap(page, card.getByTestId("resume-go"));
   await expect(card).toHaveCount(0);
   await page.waitForTimeout(800);
 
-  // 2 · #tags and [[links]] are suggested while writing a comment.
-  await keep(page, "Happiness in marriage is entirely a matter of chance.");
-  await tap(page, page.getByTestId("comment"));
-  await page.waitForTimeout(400);
-  await page.keyboard.type("Charlotte's realism, the opposite of Mrs Bennet's schemes. #marr");
-  const list = page.getByTestId("link-suggest");
-  await expect(list.getByTestId("suggestion").first()).toContainText("marriage");
-  await tap(page, list.getByTestId("suggestion").first());
-  await page.keyboard.type("Compare [[truth");
-  await expect(list.locator("[data-kind=card]").first()).toBeVisible();
-  await shot(page, "2-tags-links_iphone_suggestions-while-writing");
-  await tap(page, list.locator("[data-kind=card]").first());
-  await tap(page, page.getByTestId("note-done"));
-  await expect(page.getByTestId("chips")).toHaveCount(0);
-
   // 6 · A voice note on the same passage: tap the mic, speak, stop. Kept and transcribed.
-  await selectWords(page, "Happiness in marriage is entirely");
+  await keep(page, "Happiness in marriage is entirely a matter of chance.");
   await expect(page.getByTestId("voice-record")).toBeVisible();
   await tap(page, page.getByTestId("voice-record"));
   await expect(page.getByTestId("recording")).toHaveAttribute("data-state", "recording");
@@ -185,27 +199,40 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await expect(page.getByTestId("pop-voice-text")).toContainText("Charlotte isn't cynical", { timeout: 15_000 });
   await synced(page);
 
+  // 2 · #tags and [[links]] are suggested while writing a comment.
+  await tap(page, page.getByTestId("comment"));
+  await page.waitForTimeout(400);
+  await page.keyboard.type("Charlotte's realism, the opposite of Mrs Bennet's schemes. #marr");
+  const list = page.getByTestId("link-suggest");
+  await expect(list.getByTestId("suggestion").first()).toContainText("marriage");
+  await tap(page, list.getByTestId("suggestion").first());
+  await page.keyboard.type("Compare [[single man");
+  await expect(list.locator("[data-kind=card]").first()).toBeVisible();
+  await shot(page, "2-tags-links_iphone_suggestions-while-writing");
+  await tap(page, list.locator("[data-kind=card]").first());
+  await tap(page, page.getByTestId("note-done"));
+  await expect(page.getByTestId("chips")).toHaveCount(0);
+
   // The Vault: tags, links and "Connected to"; the voice note plays, its transcript is searchable and editable.
   await tap(page, page.getByRole("button", { name: "Library", exact: true }));
   await tap(page, page.getByRole("button", { name: "Vault" }));
   await expect(page.getByTestId("vault")).toBeVisible();
   const truth = page.getByTestId("vault-item").filter({ hasText: "The irony starts" });
   await expect(truth.getByTestId("connected")).toBeVisible();
-  await truth.scrollIntoViewIfNeeded();
-  await page.evaluate(() => { const el = [...document.querySelectorAll("[data-testid=vault-item]")].find((n) => n.textContent?.includes("The irony starts")) as HTMLElement; el.scrollIntoView({ block: "start" }); document.scrollingElement!.scrollTop -= 0; });
+  await reveal(truth);
   await shot(page, "2-tags-links_iphone_vault-connected-to");
   const charlotte = page.getByTestId("vault-item").filter({ hasText: "Charlotte's realism" });
   await expect(charlotte.getByTestId("voice-transcript")).toContainText("Charlotte isn't cynical");
-  await charlotte.getByTestId("voice-block").evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await reveal(charlotte);
   await shot(page, "6-voice-notes_iphone_vault-player-and-transcript");
 
   // 3 · The paste box: a quote with who said it, an idea, and a link kept as an article.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.evaluate(() => { const s = document.querySelector("[data-testid=vault]") as HTMLElement; s.scrollTop = 0; });
+  await toTop(page);
   const field = page.getByTestId("inbox-field");
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, "“Attention is the rarest and purest form of generosity.” — Simone Weil");
   await expect(page.getByTestId("inbox-by")).toHaveValue("Simone Weil");
+  await shot(page, "3-paste-inbox_iphone_quote-with-author-split-out");
   await tap(page, page.getByTestId("inbox-note"));
   await page.keyboard.type("Why close reading feels like kindness #attention");
   await tap(page, page.getByTestId("inbox-add"));
@@ -217,15 +244,14 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, ARTICLE);
   await expect(page.getByTestId("inbox-link-title")).toHaveText("The Quiet Art of Attention", { timeout: 15_000 });
-  await shot(page, "3-paste-inbox_iphone_link-preview");
   await tap(page, page.getByTestId("inbox-article"));
   await expect(page.getByTestId("inbox-flash")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
   await page.waitForTimeout(800);
-  await page.getByRole("heading", { name: "Inbox" }).evaluate((node) => node.scrollIntoView({ block: "start" }));
+  await reveal(page.getByTestId("source").filter({ hasText: "Pasted and jotted" }));
   await shot(page, "3-paste-inbox_iphone_inbox-cards");
 
   // 5 · A page photo becomes a quote card with its source; the photo is kept.
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await toTop(page);
   const chooser = page.waitForEvent("filechooser");
   await tap(page, page.getByTestId("inbox-photo"));
   await (await chooser).setFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: PHOTO });
@@ -239,12 +265,11 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await expect(sheet).toBeHidden();
   const quote = page.getByTestId("vault-item").filter({ has: page.locator(".quote-photo") });
   await expect.poll(() => quote.locator(".quote-photo img").evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(900);
-  await quote.evaluate((node) => node.scrollIntoView({ block: "start" }));
-  await page.evaluate(() => window.scrollBy(0, -12));
+  await reveal(quote);
   await shot(page, "5-photo-to-quote_iphone_quote-card");
 
   // 4 · The iPhone Shortcut page: a revocable capture key for this phone (the key itself is masked).
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await toTop(page);
   await tap(page, page.getByTestId("vault-shortcut"));
   await expect(page.getByTestId("shortcut-page")).toBeVisible();
   await tap(page, page.getByTestId("sc-label"));
