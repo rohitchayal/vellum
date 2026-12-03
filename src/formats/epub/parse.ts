@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 
 export type SpineItem = { href: string; title: string; chars: number };
-export type TocItem = { title: string; href: string; spineIndex: number };
+export type TocItem = { title: string; href: string; spineIndex: number; anchor?: string };
 
 export type ParsedBook = {
   title: string;
@@ -12,18 +12,22 @@ export type ParsedBook = {
   toc: TocItem[];
   cover?: { path: string; mime: string; bytes: Uint8Array };
   encrypted: boolean;
+  /** Chapters the package lists that are not in the file (empty for a sound book). */
+  missing?: string[];
+  /** Whether any chapter draws a picture (a book of pictures has no text to count). */
+  pictures?: boolean;
 };
 
 type Files = Map<string, Uint8Array>;
 
 export class EpubError extends Error {}
 
-export function parseEpubBytes(data: Uint8Array): { book: ParsedBook; files: Files } {
+export function parseEpubBytes(data: Uint8Array, options: { strict?: boolean } = {}): { book: ParsedBook; files: Files } {
   let raw: Record<string, Uint8Array>;
   try {
     raw = unzipSync(data);
   } catch {
-    throw new EpubError("This file is not a readable EPUB.");
+    throw new EpubError("This isn't a valid EPUB: the file couldn't be unpacked. It may be damaged or only partly downloaded.");
   }
   const files: Files = new Map();
   for (const [path, bytes] of Object.entries(raw)) {
@@ -32,8 +36,31 @@ export function parseEpubBytes(data: Uint8Array): { book: ParsedBook; files: Fil
   if (files.has("meta-inf/encryption.xml")) {
     throw new EpubError("This EPUB is locked and can’t be opened.");
   }
-  const book = parseFiles(files);
+  let book: ParsedBook;
+  try {
+    book = parseFiles(files);
+  } catch (error) {
+    if (error instanceof EpubError) throw error;
+    throw new EpubError("This EPUB couldn't be read: its contents are damaged.");
+  }
+  if (options.strict) assertReadable(book);
   return { book, files };
+}
+
+/**
+ * Upload check: a book that cannot be read is turned away with a clear reason. Ugly books (no
+ * table of contents, odd markup, dead links, huge images) are fine and are left to the reader.
+ */
+export function assertReadable(book: ParsedBook): void {
+  const missing = book.missing || [];
+  if (missing.length) {
+    const names = missing.slice(0, 2).map((name) => name.split("/").pop()).join(", ");
+    const more = missing.length > 2 ? ` and ${missing.length - 2} more` : "";
+    throw new EpubError(`This book can't be added: ${missing.length === 1 ? "1 of its" : `${missing.length} of its`} ${book.spine.length} chapters ${missing.length === 1 ? "is" : "are"} missing from the file (${names}${more}). The EPUB looks damaged; try downloading it again or exporting it again.`);
+  }
+  if (book.wordCount === 0 && !book.pictures) {
+    throw new EpubError("This book can't be added: its chapters are empty, so there is nothing to read.");
+  }
 }
 
 export function parseFiles(files: Files): ParsedBook {
@@ -79,21 +106,26 @@ function parseOpf(opf: string, opfDir: string, files: Files): ParsedBook {
   if (!spineIds.length) throw new EpubError("This EPUB has no reading order.");
 
   const spine: SpineItem[] = [];
+  const missing: string[] = [];
+  let pictures = false;
   for (const id of spineIds) {
     const item = manifest.get(id);
     if (!item) continue;
     if (item.mime && !/html|xml/i.test(item.mime)) continue;
-    const html = text(files, item.href) || "";
-    const plain = toPlain(html);
+    const html = text(files, item.href);
+    // A chapter the package lists but the file does not hold (or holds as nothing at all) cannot be read.
+    if (html === null || html.trim() === "") missing.push(item.href);
+    const plain = toPlain(html || "");
+    if (/<(img|image|svg)\b/i.test(html || "")) pictures = true;
     spine.push({ href: item.href, title: "", chars: plain.length });
   }
   if (!spine.length) throw new EpubError("This EPUB has no chapters.");
 
   const tocRaw = readToc(opf, manifest, files, opfDir);
-  const toc: TocItem[] = tocRaw.map((item) => ({
-    ...item,
-    spineIndex: matchSpine(spine, item.href),
-  }));
+  // An entry that points at nothing in the reading order would only open the first chapter; it is left out.
+  const toc: TocItem[] = tocRaw
+    .map((item) => ({ ...item, spineIndex: matchSpine(spine, item.href) }))
+    .filter((item) => item.spineIndex >= 0);
   spine.forEach((item, index) => {
     item.title = toc.find((entry) => entry.spineIndex === index)?.title || `Chapter ${index + 1}`;
   });
@@ -101,7 +133,7 @@ function parseOpf(opf: string, opfDir: string, files: Files): ParsedBook {
   const cover = findCover(opf, manifest, files);
   const wordCount = spine.reduce((sum, item) => sum + Math.round(item.chars / 5), 0);
 
-  return { title: clean(title), author: clean(creator), language, wordCount, spine, toc, cover, encrypted: false };
+  return { title: clean(title), author: clean(creator), language, wordCount, spine, toc, cover, encrypted: false, missing, pictures };
 }
 
 function readToc(
@@ -109,7 +141,7 @@ function readToc(
   manifest: Map<string, { href: string; mime: string; props: string }>,
   files: Files,
   opfDir: string,
-): { title: string; href: string }[] {
+): { title: string; href: string; anchor?: string }[] {
   const nav = [...manifest.values()].find((item) => /\bnav\b/.test(item.props));
   if (nav) {
     const html = text(files, nav.href) || "";
@@ -121,26 +153,31 @@ function readToc(
   if (!ncx) return [];
   const xml = text(files, ncx.href) || "";
   const dir = ncx.href.split("/").slice(0, -1).join("/");
-  const points: { title: string; href: string }[] = [];
+  const points: { title: string; href: string; anchor?: string }[] = [];
   const re = /<navPoint\b[\s\S]*?<\/navPoint>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
     const label = m[0].match(/<text[^>]*>([\s\S]*?)<\/text>/i)?.[1]?.replace(/<[^>]+>/g, "").trim();
     const src = m[0].match(/<content\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
-    if (label && src) points.push({ title: clean(label), href: resolvePath(dir, src.split("#")[0]) });
+    if (label && src) points.push({ title: clean(label), href: resolvePath(dir, src.split("#")[0]), anchor: fragmentOf(src) });
   }
   if (!points.length) return anchors(xml, opfDir);
   return points;
 }
 
-function anchors(html: string, dir: string): { title: string; href: string }[] {
-  const out: { title: string; href: string }[] = [];
+function fragmentOf(href: string): string | undefined {
+  const at = href.indexOf("#");
+  return at >= 0 && href.length > at + 1 ? decode(href.slice(at + 1)) : undefined;
+}
+
+function anchors(html: string, dir: string): { title: string; href: string; anchor?: string }[] {
+  const out: { title: string; href: string; anchor?: string }[] = [];
   const re = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
     const title = clean(m[2].replace(/<[^>]+>/g, ""));
     const href = m[1].split("#")[0];
-    if (title && href) out.push({ title, href: resolvePath(dir, href) });
+    if (title && href) out.push({ title, href: resolvePath(dir, href), anchor: fragmentOf(m[1]) });
   }
   return out;
 }
@@ -168,7 +205,7 @@ function matchSpine(spine: SpineItem[], href: string): number {
   const exact = spine.findIndex((item) => item.href === target);
   if (exact >= 0) return exact;
   const loose = spine.findIndex((item) => item.href.endsWith("/" + base) || item.href === base);
-  return loose >= 0 ? loose : 0;
+  return loose;
 }
 
 export function resolvePath(dir: string, href: string): string {

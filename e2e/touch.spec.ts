@@ -39,6 +39,8 @@ async function openOverflowArticle(page: Page) {
   await page.getByLabel("Article link").fill(ARTICLE);
   await page.getByTestId("link-form").getByRole("button", { name: "Open" }).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 15_000 });
+  // The text is in the frame a moment before its columns are measured; tests read the finished layout.
+  await expect(page.getByTestId("page-label")).not.toHaveText("Opening", { timeout: 15_000 });
 }
 
 async function articleMetrics(page: Page) {

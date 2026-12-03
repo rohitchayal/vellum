@@ -10,7 +10,7 @@ self.onmessage = (event: MessageEvent<Message>) => {
   const message = event.data;
   try {
     if (message.type === "parse") {
-      const { book } = parseEpubBytes(new Uint8Array(message.buffer!));
+      const { book } = parseEpubBytes(new Uint8Array(message.buffer!), { strict: true });
       const cover = book.cover ? { mime: book.cover.mime, bytes: book.cover.bytes } : undefined;
       const result: Omit<ParsedBook, "cover"> & { cover?: { mime: string; bytes: Uint8Array } } = { ...book, cover };
       post(message.id, true, result);

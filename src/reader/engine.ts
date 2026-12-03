@@ -20,7 +20,7 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     h1,h2,h3{font-weight:560;line-height:1.2;margin:.2em 0 .6em;text-align:start;hyphens:manual;-webkit-hyphens:manual;}
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
-    a{color:inherit;}
+    a{color:inherit;-webkit-touch-callout:none;}
     img,svg,video,iframe,table,pre{max-width:100%;height:auto;} pre,code{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto;}
     table{display:block;overflow-x:auto;}
     ${scroll
@@ -28,10 +28,27 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
       ? "html,body{overflow-x:clip;overscroll-behavior-x:none;} #scroller{overflow-x:clip;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overscroll-behavior-x:none;touch-action:pan-y;} #flow{height:auto;padding-bottom:40vh;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;}"
       // Books: horizontal page swipes are ours; vertical pans and pinch stay with the browser.
       : "html,body,#scroller{touch-action:pan-y pinch-zoom;}"}
-    ${dropCap ? "#flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
+    ${dropCap ? "#flow p.dropcap::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
+    /* Smart layout: see tidy.ts. */
+    .vblank{margin:0 !important;padding:0 !important;height:0;min-height:0;overflow:hidden;border:0;}
+    .vtoc,blockquote.vtoc,ul.vtoc,ol.vtoc,li.vtoc{margin-left:0 !important;margin-right:0 !important;padding-left:0 !important;padding-right:0 !important;text-indent:0 !important;list-style:none;text-align:start;}
+    .vtoc{margin-bottom:.55em !important;}
+    ul,ol{margin:0 0 .9em;padding-left:1.4em;} li{margin:0 0 .3em;}
+    p,li,blockquote,dd,dt,div{text-indent:0;}
+    .vcenter{text-align:center !important;} .vtitle{text-align:center !important;font-size:1.25em;font-weight:560;margin:.5em 0 .6em !important;}
+    img,svg,figure,table,tr,pre{break-inside:avoid;page-break-inside:avoid;-webkit-column-break-inside:avoid;}
+    h1,h2,h3,h4{break-after:avoid;page-break-after:avoid;-webkit-column-break-after:avoid;}
+    img,svg{max-height:calc(100vh - 40px);object-fit:contain;}
+    img.vfig,svg.vfig{display:block;margin:0 auto .9em;width:auto;max-width:100%;}
+    svg.vfig{width:100%;height:calc(100vh - 40px);}
+    #flow.vsolo img.vfig{max-height:calc(100vh - 40px);}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     .byline{font-size:.78em;letter-spacing:.04em;opacity:.7;margin:-.2em 0 1.4em;}
-  </style><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}"${scroll ? ' data-scroll="1"' : ""}>${body}</div></div></body></html>`;
+  </style><script>
+    /* From the first paint, before the reader attaches its own handlers: a link in a book never navigates this frame. */
+    addEventListener("click",function(e){var n=e.target;while(n&&n.nodeType===1){var t=n.localName;if((t==="a"||t==="area")&&(n.hasAttribute("href")||n.hasAttribute("xlink:href"))){e.preventDefault();return;}n=n.parentNode;}},true);
+    addEventListener("submit",function(e){e.preventDefault();},true);
+  </script><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}"${scroll ? ' data-scroll="1"' : ""}>${body}</div></div></body></html>`;
 }
 
 /** Swap the frame's appearance in place. Returns true when line breaks may have changed. */

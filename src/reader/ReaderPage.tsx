@@ -5,7 +5,8 @@ import { bookFraction } from "../../shared/pages";
 import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
-import { assetHrefs, chapterPlain, extractBody, mimeOf, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
+import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
+import { tidyDocument } from "./tidy";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
@@ -51,6 +52,17 @@ type InkTarget = { id: string; anchor: { left: number; top: number }; seed?: { x
 type Toast = { id: number; text: string; undo?: () => void };
 type InkMark = { id: string; left: number; top: number; ink: Ink };
 type Prepared = { key: string; context: Promise<{ surroundingText: string; story: string }> };
+/** The link under an event target or point, if any: its raw href and its visible words. */
+function linkOf(target: EventTarget | Element | null): { href: string; label: string } | null {
+  const el = (target as Element | null)?.closest?.("a,area") || null;
+  if (!el) return null;
+  const href = el.getAttribute("href") ?? el.getAttribute("xlink:href");
+  if (href === null) return null;
+  return { href, label: (el.textContent || "").replace(/\s+/g, " ").trim() };
+}
+
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
 
 /** Touch screens (iPad, phones): iOS draws its edit menu above a selection, so prefer below. */
@@ -166,7 +178,7 @@ export function ReaderPage({
   const [scrolled, setScrolled] = useState(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -508,7 +520,9 @@ export function ReaderPage({
     if (seed) inkFeed.current?.begin(seed.x, seed.y, seed.pressure);
   }, [inkTarget]);
 
-  async function chapterHtml(index: number): Promise<string> {
+  const pendingAnchor = useRef<string | null>(null);
+
+  async function chapterHtml(index: number, prefetch = true): Promise<string> {
     const cached = cache.current.get(index);
     if (cached) return cached;
     const item = book.spine[index];
@@ -521,7 +535,7 @@ export function ReaderPage({
       return html;
     }
     const raw = await readText(book.id, item.href);
-    const body = sanitize(extractBody(raw));
+    const body = normalizeMarkup(sanitize(extractBody(raw)));
     const hrefs = assetHrefs(body);
     const map = new Map<string, string>();
     await Promise.all(hrefs.map(async (href) => {
@@ -534,11 +548,7 @@ export function ReaderPage({
     }));
     const html = rewriteHrefs(body, map);
     cache.current.set(index, html);
-    if (!cache.current.has(index + 1) && book.spine[index + 1]) {
-      readText(book.id, book.spine[index + 1].href).then((next) => {
-        if (!cache.current.has(index + 1)) cache.current.set(index + 1, sanitize(extractBody(next)));
-      }).catch(() => undefined);
-    }
+    if (prefetch && !cache.current.has(index + 1) && book.spine[index + 1]) void chapterHtml(index + 1, false).catch(() => undefined);
     return html;
   }
 
@@ -612,6 +622,17 @@ export function ReaderPage({
             const range = root ? rangeFromOffsets(root, local, local + 1) : null;
             if (range && pos > 0) at = pageOfRange(frame, range, measured.column, measured.gap, localPages);
           }
+          const wanted = pendingAnchor.current;
+          pendingAnchor.current = null;
+          if (wanted && !article) {
+            const doc = frame.contentDocument;
+            const el = doc?.getElementById(wanted) || doc?.getElementsByName(wanted)[0];
+            if (doc && el) {
+              const range = doc.createRange();
+              range.selectNode(el);
+              at = pageOfRange(frame, range, measured.column, measured.gap, localPages);
+            }
+          }
           const nextPageFinal = at;
           showPage(frame, nextPageFinal, measured.column, measured.gap);
           setPages(localPages);
@@ -623,10 +644,83 @@ export function ReaderPage({
           resolve();
         };
         // Measure with the final fonts (a swap after measuring would shift every page).
+        if (frame.contentDocument) tidyDocument(frame.contentDocument, { first: partIndex === 0, title, article });
         applyPrefs(frame, prefsRef.current);
         void fontsSettled(frame, prefsRef.current, 1500).then(place);
       };
     });
+  }
+
+
+  /** Which spine item a link's file path means (percent-escapes and case are forgiven; a bare file name is enough when unique). */
+  function spineIndexFor(path: string): number {
+    const norm = (value: string) => { let v = value; try { v = decodeURIComponent(v); } catch { /* keep as written */ } return v.replace(/^\/+/, "").toLowerCase(); };
+    const want = norm(path);
+    const exact = book.spine.findIndex((item) => norm(item.href) === want);
+    if (exact >= 0) return exact;
+    const base = want.split("/").pop();
+    const hits = book.spine.map((item, i) => (norm(item.href).split("/").pop() === base ? i : -1)).filter((i) => i >= 0);
+    return hits.length === 1 ? hits[0] : -1;
+  }
+
+  /** Text position (in the chapter's text) of the element a link's #fragment names, or of the heading a dead link's words match. */
+  function anchorOffset(parts: Parts, id: string, label: string): number {
+    if (id) {
+      const re = new RegExp(`<[a-zA-Z][^>]*\\s(?:id|name)\\s*=\\s*["']${escapeRe(id)}["']`, "i");
+      for (const part of parts.chunks) {
+        const hit = re.exec(part.html);
+        if (hit) return part.textStart + textOfHtml(part.html.slice(0, hit.index)).length;
+      }
+      return -1;
+    }
+    const words = label.replace(/^[\d.\s]+/, "").trim();
+    if (words.length < 3) return -1;
+    const re = new RegExp(`>\\s*(?:\\d+[.)]?\\s*)?${escapeRe(words).replace(/\s+/g, "\\s+")}\\s*<`, "i");
+    for (const part of parts.chunks) {
+      // Words inside links (the contents list itself) are not the heading.
+      const masked = part.html.replace(/<a\b[\s\S]*?<\/a>/gi, (m) => " ".repeat(m.length));
+      const hit = re.exec(masked);
+      if (hit) return part.textStart + textOfHtml(part.html.slice(0, hit.index + 1)).length;
+    }
+    return -1;
+  }
+
+  async function goToAnchor(index: number, id: string, label = "") {
+    const started = performance.now();
+    if (!id && !label) { await showChapter(index, 0, started); return; }
+    const parts = await chapterParts(index);
+    const at = anchorOffset(parts, id, label);
+    if (!id && at < 0) return; // a dead link whose words match nothing stays put
+    pendingAnchor.current = id || null;
+    await showChapter(index, 0, started, settings, at >= 0 ? at : undefined);
+  }
+
+  /** Every link in a book ends up here. Nothing is ever navigated by the browser itself. */
+  async function followLink(raw: string, label = "") {
+    const href = raw.trim();
+    if (/^(?:https?:|mailto:|tel:)/i.test(href) || href.startsWith("//")) {
+      window.open(href.startsWith("//") ? `https:${href}` : href, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return;
+    const hash = href.indexOf("#");
+    const path = hash >= 0 ? href.slice(0, hash) : href;
+    let id = hash >= 0 ? href.slice(hash + 1) : "";
+    try { id = decodeURIComponent(id); } catch { /* keep as written */ }
+    const here = spineIndexRef.current;
+    if (article) {
+      if (!path && id) {
+        const el = frameRef.current?.contentDocument?.getElementById(id) || frameRef.current?.contentDocument?.getElementsByName(id)[0];
+        el?.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
+      return;
+    }
+    let target = here;
+    if (path) {
+      target = spineIndexFor(resolveAsset(book.spine[here]?.href || "", path));
+      if (target < 0) { showToast("That link points outside this book."); return; }
+    } else if (!id && !label) return;
+    await goToAnchor(target, id, path ? "" : id ? "" : label);
   }
 
   /** The saved plain-text locator for a page of the current window. */
@@ -822,6 +916,13 @@ export function ReaderPage({
         live.current.closeSelection();
         return;
       }
+      // A link is followed inside the reader, wherever on the page it sits (even in a page-turn zone).
+      const link = linkOf(doc.elementFromPoint(x, y));
+      if (link) {
+        linkHandled = performance.now();
+        live.current.follow(link.href, link.label);
+        return;
+      }
       const hit = highlightAt(doc, root, x, y);
       if (hit) {
         live.current.openKept(hit.item, hit.rects);
@@ -832,6 +933,24 @@ export function ReaderPage({
       else if (!scrolling && x > width() * 0.72) void live.current.turn(1);
       else live.current.toggleChrome();
     };
+    // Nothing in a book navigates, downloads or opens a window by itself: every link click is taken here
+    // and handed to the reader, which keeps internal links inside the book and opens web links in a new tab.
+    let linkHandled = -1e9;
+    doc.addEventListener("click", (event) => {
+      const link = linkOf(event.target);
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if ((tapHandled > 0 && performance.now() - tapHandled < 600) || performance.now() - linkHandled < 600 || selecting()) return;
+      linkHandled = performance.now();
+      live.current.follow(link.href, link.label);
+    }, true);
+    for (const type of ["auxclick", "contextmenu", "dragstart", "submit", "mousedown"] as const) {
+      doc.addEventListener(type, (event) => {
+        if (type === "mousedown" && !(event as MouseEvent).button) return;
+        if (type === "submit" || linkOf(event.target)) event.preventDefault();
+      }, true);
+    }
     doc.addEventListener("click", (event) => {
       if (performance.now() - tapHandled < 600) return;
       tapAt(event.clientX, event.clientY);
@@ -1577,6 +1696,7 @@ export function ReaderPage({
     toggleChrome: () => setChrome((on) => !on),
     setChrome,
     scrolled: onArticleScroll,
+    follow: (href, label) => void followLink(href, label),
     overPop: (x, y) => {
       const pop = popRef.current;
       const frame = frameRef.current;
@@ -1635,7 +1755,7 @@ export function ReaderPage({
       </header>
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
         <div className="frame-wrap">
-          <iframe ref={frameRef} title={book.title} data-testid="page" />
+          <iframe ref={frameRef} title={book.title} data-testid="page" sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
           {!ready ? <div className="opening-status" data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
@@ -1687,7 +1807,7 @@ export function ReaderPage({
         <nav className="drawer" data-testid="toc">
           <div className="kicker">Contents</div>
           {(book.toc.length ? book.toc : book.spine.map((item, index) => ({ title: item.title, href: item.href, spineIndex: index }))).map((item) => (
-            <button key={`${item.spineIndex}-${item.title}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); void showChapter(item.spineIndex, 0); }}>{item.title}</button>
+            <button key={`${item.spineIndex}-${item.title}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); const frag = (item as { anchor?: string }).anchor || ""; void goToAnchor(item.spineIndex, frag); }}>{item.title}</button>
           ))}
         </nav>
       ) : null}
