@@ -47,7 +47,7 @@ export function parseRoutes(spec: string | undefined, fallback: Route = { model:
  * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
  * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
  */
-export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL";
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL";
 const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
 export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
 
@@ -341,5 +341,60 @@ export async function ocrResponse(raw: unknown): Promise<Response> {
     return json({ text, ...usage, model: route.model }, 200);
   } catch {
     return json({ message: "Handwriting could not be read just now." }, 502);
+  }
+}
+
+/** Page and screenshot text: what a photo of a book page or a screenshot says, and the book if it shows. */
+const SCAN_PROMPT = [
+  "VELLUM_SCAN. This image is a photo of a printed book page, or a screenshot (an e-reader, an article, a social post, a document).",
+  "Transcribe the main body text exactly, in reading order. Keep paragraph breaks as blank lines; join lines that wrap inside a paragraph and undo end-of-line hyphenation.",
+  "Leave out running headers and footers, page numbers, app chrome (battery, clock, buttons, menus) and text from a facing page that is cut off.",
+  "If the image shows which book or work it is from (a running header, a title, an e-reader's book name) give its title and author; never guess from the content alone.",
+  'Reply with JSON only: {"text": string, "title": string, "author": string, "kind": "book" | "screenshot" | "other"}. Use "" when unknown. If there is no readable text, text is "".',
+].join(" ");
+export const SCAN_MAX_BYTES = 7 * 1024 * 1024;
+export const SCAN_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
+export type ScanResult = { text: string; title: string; author: string; kind: string };
+
+/** Only Vellum's own key is used for scans (never a shell-wide GEMINI_API_KEY). */
+export function scanKey(): string | undefined {
+  return process.env.VELLUM_GEMINI_API_KEY?.trim() || undefined;
+}
+
+export function parseScan(raw: string): ScanResult {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(cleaned);
+  } catch {
+    data = { text: cleaned };
+  }
+  const str = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r/g, "").trim().slice(0, max) : "");
+  const text = str(data.text, 20_000).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  const unknown = (value: string) => (/^(unknown|n\/a|none|null)$/i.test(value) ? "" : value);
+  return { text, title: unknown(str(data.title, 200)), author: unknown(str(data.author, 120)), kind: ["book", "screenshot", "other"].includes(String(data.kind)) ? String(data.kind) : "other" };
+}
+
+export async function scanImage(bytes: Uint8Array, mime: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!SCAN_TYPES.has(mime)) return { status: 415, body: { message: "That kind of image cannot be read (JPEG, PNG, WebP or HEIC)." } };
+  if (bytes.length > SCAN_MAX_BYTES) return { status: 413, body: { message: "That image is too large to read (7 MB at most)." } };
+  const key = scanKey();
+  if (!key) return { status: 503, body: { message: "AI not configured." } };
+  const route = routeFor("scan");
+  const t0 = Date.now();
+  try {
+    const response = await callGemini(route, "generateContent", key, {
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: Buffer.from(bytes).toString("base64") } }, { text: SCAN_PROMPT }] }],
+    }, 0, 3000);
+    if (!response.ok) {
+      console.warn(`[ai] scan HTTP ${response.status}: ${errorMessage(await response.clone().text().catch(() => ""))}`);
+      return { status: 502, body: { message: "The text could not be read just now. Try again in a moment." } };
+    }
+    const data = (await response.json()) as GeminiChunk;
+    const usage: Usage = { ...usageOf(data.usageMetadata), totalMs: Date.now() - t0 };
+    log("scan", route.model, 0, usage);
+    return { status: 200, body: { ...parseScan(textOf(data)), ...usage, model: route.model } };
+  } catch {
+    return { status: 502, body: { message: "The text could not be read just now. Try again in a moment." } };
   }
 }

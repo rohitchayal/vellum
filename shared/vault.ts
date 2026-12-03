@@ -34,6 +34,12 @@ export type VaultItem = {
   /** An image card: its file name under the card id in the file store, e.g. "image.jpg". */
   image?: string;
   imageMime?: string;
+  /** A JPEG copy for browsers that cannot show the original (a HEIC photo), made on an iPhone or iPad. */
+  preview?: string;
+  /** What the image says (read once, on tap); kept so the passage can be picked again without another call. */
+  scan?: { text: string; title: string; author: string; kind: string };
+  /** The book or work a quote is from (e.g. read off a page photo's running header). */
+  work?: string;
   /** Sent from outside the app (the capture key's label, e.g. "iPhone"). */
   capturedFrom?: string;
   /** Who said a pasted quote (optional). */
@@ -222,7 +228,9 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
     const inbox = item.bookId === INBOX_ID;
     const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(item.text)}`];
     if (inbox) {
-      if (item.attribution) lines.push(`  - Source: ${norm(item.attribution)}`);
+      const source = [item.attribution, item.work ? `*${norm(item.work)}*` : ""].filter(Boolean).join(", ");
+      if (source) lines.push(`  - Source: ${norm(source)}`);
+      if (item.image && item.kind === "quote") lines.push("  - From a photo (kept in Vellum)");
       if (item.kind === "link" && item.excerpt) lines.push(`  - ${norm(item.excerpt)}`);
     } else {
       const where = [item.chapterTitle, item.cfi || cfiFor(item.spineIndex, item.start, item.end)].filter(Boolean).join(" · ");

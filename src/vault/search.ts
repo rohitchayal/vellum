@@ -19,7 +19,7 @@ export function docOf(item: VaultItem, title = "", author = ""): VaultDoc {
     thread: (item.thread || []).map((turn) => `${turn.q} ${turn.a}`).join(" "),
     ink: item.ink?.text || "",
     tags: tagsOf(item.note, item.ink?.text).join(" "),
-    title: title || item.sourceTitle || "",
+    title: title || item.sourceTitle || item.work || "",
     author: author || item.sourceAuthor || item.attribution || "",
     chapter: item.chapterTitle || "",
   };

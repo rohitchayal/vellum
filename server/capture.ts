@@ -82,6 +82,8 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
   return { text, as: c.req.query("as") || undefined, note: c.req.query("note") || undefined };
 }
 
+export const MIME_OF: Record<string, string> = { jpg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif" };
+
 function extOf(mime: string): string | null {
   if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
   if (mime === "image/png") return "png";
@@ -90,6 +92,54 @@ function extOf(mime: string): string | null {
   if (mime === "image/webp") return "webp";
   if (mime === "image/gif") return "gif";
   return null;
+}
+
+/** One shared or pasted thing becomes an Inbox card (and its image file), written like a synced edit. */
+export async function keepIncoming(store: Store, incoming: Incoming, from?: string): Promise<{ status: number; body: Record<string, unknown> }> {
+
+  const id = newCardId();
+  const now = Date.now();
+  const note = incoming.note?.trim().slice(0, 4000) || undefined;
+  let input: InboxInput | null = null;
+  let extra: Record<string, unknown> = {};
+
+  if (incoming.image && incoming.image.bytes.length) {
+    if (incoming.image.bytes.length > MAX_IMAGE) return { status: 413, body: { message: "That image is too large (15 MB at most)." } };
+    const ext = extOf(incoming.image.mime);
+    if (!ext) return { status: 415, body: { message: "That kind of image cannot be kept (JPEG, PNG, HEIC, WebP or GIF)." } };
+    const name = `image.${ext}`;
+    store.putFile(id, name, incoming.image.bytes);
+    input = { kind: "image", text: "", note };
+    extra = { image: name, imageMime: MIME_OF[ext] };
+  } else {
+    const raw = (incoming.url || incoming.text || "").trim().slice(0, MAX_TEXT);
+    if (!raw) return { status: 400, body: { message: "Nothing came through. Share a link, some text or an image." } };
+    // Shared text was selected somewhere else, so it reads as a quote; "as": "idea" (e.g. a dictated Shortcut) keeps it as a thought.
+    // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
+    const urls = raw.match(/https?:\/\/[^\s<>"]+/gi) || [];
+    const lone = !incoming.url && urls.length === 1 && raw.length - urls[0].length <= 200 ? urls[0].replace(/[).,;!?]+$/, "") : "";
+    const guess = incoming.url || lone ? classify(incoming.url || lone) : classify(raw, incoming.as !== "idea");
+    if (!guess) return { status: 400, body: { message: "Nothing came through." } };
+    if (guess.kind === "link") {
+      try {
+        const peek = await peekLink(guess.url, { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
+        input = { kind: "link", text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
+      } catch {
+        input = { kind: "link", text: guess.url, url: guess.url, readable: false, note };
+      }
+    } else if (guess.kind === "quote") {
+      input = { kind: "quote", text: guess.text, attribution: guess.attribution, note };
+    } else {
+      input = { kind: "idea", text: guess.text, note };
+    }
+  }
+
+  const card = { ...inboxCard(input, id, now), ...extra, ...(from ? { capturedFrom: from } : {}) };
+  const f: Fields = {};
+  for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
+  store.apply([{ kind: "highlight", id, f }], now);
+  const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "quote" ? "Quote kept" : "Idea kept";
+  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), message: `${what} · in your Vault inbox` } };
 }
 
 export function mountCapture(app: Hono, store: Store | null) {
@@ -114,6 +164,16 @@ export function mountCapture(app: Hono, store: Store | null) {
     return changed ? c.json({ ok: true }) : c.json({ message: "No such key." }, 404);
   });
 
+  // An image pasted or picked in the Vault inbox (behind the login, unlike /api/capture).
+  app.post("/api/inbox/image", async (c) => {
+    if (!store) return c.json({ message: "Images need the cloud store." }, 503);
+    if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 64 * 1024) return c.json({ message: "That image is too large (15 MB at most)." }, 413);
+    const incoming = await readIncoming(c);
+    if (!incoming?.image) return c.json({ message: "Send one image." }, 400);
+    const kept = await keepIncoming(store, incoming);
+    return c.json(kept.body, kept.status as 201);
+  });
+
   app.post("/api/capture", async (c) => {
     if (!store) return c.json({ message: "Capture needs the cloud store." }, 503);
     const ip = c.req.header("x-forwarded-for") || "local";
@@ -124,50 +184,8 @@ export function mountCapture(app: Hono, store: Store | null) {
     if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 64 * 1024) return c.json({ message: "That is too large to keep (15 MB at most)." }, 413);
     const incoming = await readIncoming(c);
     if (!incoming) return c.json({ message: "Nothing came through. Share a link, some text or an image." }, 400);
-
-    const id = newCardId();
-    const now = Date.now();
-    const note = incoming.note?.trim().slice(0, 4000) || undefined;
-    let input: InboxInput | null = null;
-    let extra: Record<string, unknown> = {};
-
-    if (incoming.image && incoming.image.bytes.length) {
-      if (incoming.image.bytes.length > MAX_IMAGE) return c.json({ message: "That image is too large (15 MB at most)." }, 413);
-      const ext = extOf(incoming.image.mime);
-      if (!ext) return c.json({ message: "That kind of image cannot be kept (JPEG, PNG, HEIC, WebP or GIF)." }, 415);
-      const name = `image.${ext}`;
-      store.putFile(id, name, incoming.image.bytes);
-      input = { kind: "image", text: "", note };
-      extra = { image: name, imageMime: incoming.image.mime };
-    } else {
-      const raw = (incoming.url || incoming.text || "").trim().slice(0, MAX_TEXT);
-      if (!raw) return c.json({ message: "Nothing came through. Share a link, some text or an image." }, 400);
-      // Shared text was selected somewhere else, so it reads as a quote; "as": "idea" (e.g. a dictated Shortcut) keeps it as a thought.
-      // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
-      const urls = raw.match(/https?:\/\/[^\s<>"]+/gi) || [];
-      const lone = !incoming.url && urls.length === 1 && raw.length - urls[0].length <= 200 ? urls[0].replace(/[).,;!?]+$/, "") : "";
-      const guess = incoming.url || lone ? classify(incoming.url || lone) : classify(raw, incoming.as !== "idea");
-      if (!guess) return c.json({ message: "Nothing came through." }, 400);
-      if (guess.kind === "link") {
-        try {
-          const peek = await peekLink(guess.url, { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
-          input = { kind: "link", text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
-        } catch {
-          input = { kind: "link", text: guess.url, url: guess.url, readable: false, note };
-        }
-      } else if (guess.kind === "quote") {
-        input = { kind: "quote", text: guess.text, attribution: guess.attribution, note };
-      } else {
-        input = { kind: "idea", text: guess.text, note };
-      }
-    }
-
-    const card = { ...inboxCard(input, id, now), ...extra, capturedFrom: row.label };
-    const f: Fields = {};
-    for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
-    store.apply([{ kind: "highlight", id, f }], now);
-    store.db.prepare("UPDATE capture_tokens SET last_used_at = ?, uses = uses + 1 WHERE id = ?").run(now, row.id);
-    const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "quote" ? "Quote kept" : "Idea kept";
-    return c.json({ ok: true, id, kind: input.kind, message: `${what} · in your Vault inbox` }, 201);
+    const kept = await keepIncoming(store, incoming, row.label);
+    if (kept.status === 201) store.db.prepare("UPDATE capture_tokens SET last_used_at = ?, uses = uses + 1 WHERE id = ?").run(Date.now(), row.id);
+    return c.json(kept.body, kept.status as 201);
   });
 }

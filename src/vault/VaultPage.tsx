@@ -4,6 +4,8 @@ import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
 import { InboxComposer } from "./Inbox";
+import { ScanSheet } from "./ScanSheet";
+import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
@@ -339,25 +341,54 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       );
     }
     if (item.kind === "image" && item.image) {
-      const src = `/api/files/${encodeURIComponent(item.id)}/${encodeURIComponent(item.image)}`;
       return (
         <figure className="inbox-card image" data-testid="inbox-card" data-kind="image">
-          <a href={src} target="_blank" rel="noopener noreferrer" className="inbox-image-link">
-            <img src={src} alt={item.note ? `Image: ${item.note}` : "Shared image"} loading="lazy" decoding="async" onError={(event) => event.currentTarget.parentElement?.parentElement?.classList.add("broken")} />
-          </a>
-          <figcaption className="inbox-image-cap">{item.capturedFrom ? `Shared from ${item.capturedFrom}` : "Shared image"}<span className="inbox-image-off"> · opens on iPhone and iPad</span></figcaption>
+          {renderPhoto(item, "inbox-image-link")}
+          <figcaption className="inbox-image-cap">
+            <button type="button" className="scan-read" data-testid="scan-read" onClick={() => setScanning(item)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 9h8M8 12h8M8 15h5" /></svg>
+              {item.scan ? "Pick the passage" : "Read text"}
+            </button>
+            <span>{item.capturedFrom ? `Shared from ${item.capturedFrom}` : "Image"}</span>
+          </figcaption>
         </figure>
       );
     }
     if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{mark(item.text)}</p>;
+    const source = [item.attribution, item.work].filter(Boolean) as string[];
     return (
-      <blockquote className="inbox-card quote-card" data-testid="inbox-card" data-kind="quote">
-        <span>{mark(item.text)}</span>
-        {item.attribution ? <cite>— {mark(item.attribution)}</cite> : null}
-      </blockquote>
+      <div className={item.image ? "inbox-quote-row with-photo" : "inbox-quote-row"}>
+        <blockquote className="inbox-card quote-card" data-testid="inbox-card" data-kind="quote">
+          <span>{mark(item.text)}</span>
+          {source.length ? <cite data-testid="quote-source">— {item.attribution ? mark(item.attribution) : null}{item.attribution && item.work ? ", " : null}{item.work ? <i>{mark(item.work)}</i> : null}</cite> : null}
+          {item.image ? <button type="button" className="quiet scan-again" data-testid="scan-again" onClick={() => setScanning(item)}>Pick again</button> : null}
+        </blockquote>
+        {item.image ? renderPhoto(item, "quote-photo") : null}
+      </div>
     );
   }
 
+  /** The kept image (a HEIC original shows on Apple devices; there it also leaves a JPEG copy for the others). */
+  function renderPhoto(item: Highlight, className: string) {
+    const src = shownImage(item);
+    return (
+      <a href={src} target="_blank" rel="noopener noreferrer" className={className} data-testid="card-photo">
+        <img
+          src={src}
+          alt={item.kind === "quote" ? "The original photo" : item.note ? `Image: ${item.note}` : "Shared image"}
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) => { if (isHeic(item.imageMime) && !item.preview && !previewing.current.has(item.id)) { previewing.current.add(item.id); const img = event.currentTarget; void uploadPreview(item, img).then((name) => { if (name) void patch(item, { preview: name }); }); } }}
+          onError={(event) => event.currentTarget.closest("a")?.classList.add("broken")}
+        />
+        <span className="photo-off">{isHeic(item.imageMime) ? (className === "quote-photo" ? "HEIC photo · shows on iPhone and iPad" : "HEIC photo · open Vellum on an iPhone or iPad once to show it here") : "Image not available offline"}</span>
+      </a>
+    );
+  }
+
+  const [scanning, setScanning] = useState<Highlight | null>(null);
+  const [notice, setNotice] = useState("");
+  const previewing = useRef(new Set<string>());
   const [articleBusy, setArticleBusy] = useState("");
   const [articleError, setArticleError] = useState<Record<string, string>>({});
   async function saveLinkAsArticle(item: Highlight) {
@@ -433,10 +464,25 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
       </header>
       {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
+      {scanning ? (
+        <ScanSheet
+          key={scanning.id}
+          item={items?.find((row) => row.id === scanning.id) || scanning}
+          onClose={() => { setScanning(null); void listAllHighlights().then((rows) => setItems(rows)); }}
+          onSaved={(card, message) => {
+            setScanning(null);
+            linkWorldChanged();
+            setItems((rows) => rows?.map((row) => (row.id === card.id ? card : row)) || rows);
+            setNotice(message);
+            window.setTimeout(() => setNotice(""), 2600);
+          }}
+        />
+      ) : null}
+      {notice ? <p className="vault-notice" role="status" data-testid="vault-notice">{notice}</p> : null}
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
         <div className={wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
-        <InboxComposer onAdded={(card) => setItems((rows) => [card, ...(rows || [])])} onSaveArticle={async (url) => { if (!onSaveArticle) throw new Error("Articles cannot be added here."); return onSaveArticle(url); }} />
+        <InboxComposer onRead={(card) => setScanning(card)} onAdded={(card) => setItems((rows) => [card, ...(rows || []).filter((row) => row.id !== card.id)])} onSaveArticle={async (url) => { if (!onSaveArticle) throw new Error("Articles cannot be added here."); return onSaveArticle(url); }} />
         <div className="vault-search">
           <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
           <div className="vault-toolbar">

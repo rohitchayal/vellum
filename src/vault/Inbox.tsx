@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { classify, inboxCard, type Pasted } from "../../shared/inbox";
 import { putHighlight, type Highlight } from "../storage/db";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
+import { keepImage } from "./images";
 
 export type Peek = { url: string; title: string; siteName: string; excerpt: string; readable: boolean };
 
@@ -24,8 +25,11 @@ const newId = () => `n-${Date.now().toString(36)}${Math.random().toString(36).sl
  * Paste anything into the Vault: a link (its title is fetched; it can become an article), a quote, or an idea.
  * Each becomes a Vault card under Inbox. Nothing here calls the AI.
  */
-export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string> }) {
+export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void }) {
   const [open, setOpen] = useState(false);
+  const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
+  const [photoError, setPhotoError] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [pasted, setPasted] = useState(false);
   const [kind, setKind] = useState<"quote" | "idea" | null>(null); // the reader's own choice wins over the guess
@@ -61,6 +65,31 @@ export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: High
     if (guess?.kind === "quote" && guess.attribution && !attribution) setAttribution(guess.attribution);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guess?.kind === "quote" ? guess.attribution : ""]);
+
+  function choosePhoto(file: File | undefined | null) {
+    if (!file || !/^image\//.test(file.type || "image/heic") ) return;
+    if (photo) URL.revokeObjectURL(photo.url);
+    flushSync(() => { setPhoto({ file, url: URL.createObjectURL(file) }); setPhotoError(""); setOpen(true); });
+  }
+
+  async function addPhoto(read: boolean) {
+    if (!photo || busy) return;
+    setBusy(read ? "read" : "photo");
+    setPhotoError("");
+    try {
+      const kept = await keepImage(photo.file, note);
+      const card = { ...inboxCard({ kind: "image", text: "", note }, kept.id), image: kept.image, imageMime: kept.mime } as Highlight;
+      await putHighlight(card);
+      onAdded(card);
+      URL.revokeObjectURL(photo.url);
+      setPhoto(null);
+      reset(read ? "" : "Image kept");
+      if (read) onRead?.(card);
+    } catch (error) {
+      setBusy("");
+      setPhotoError(error instanceof Error ? error.message : "The image could not be kept.");
+    }
+  }
 
   function reset(message: string) {
     setText(""); setPasted(false); setKind(null); setAttribution(""); setNote(""); setPeek(null); setBusy("");
@@ -102,6 +131,35 @@ export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: High
     await keep(card, asArticle ? "Saved as an article and kept" : "Link kept");
   }
 
+  if (photo) {
+    return (
+      <div className="inbox open" data-testid="inbox">
+        <div className="inbox-photo-preview">
+          <img src={photo.url} alt="The image to keep" data-testid="inbox-photo-preview" onError={(event) => { event.currentTarget.replaceWith(Object.assign(document.createElement("div"), { className: "inbox-photo-name", textContent: photo.file.name || "Photo" })); }} />
+        </div>
+        <input
+          ref={noteRef}
+          className="inbox-note"
+          data-testid="inbox-note"
+          aria-label="Comment"
+          placeholder="Comment — #tags and [[links]] work"
+          value={note}
+          onChange={(event) => { setNote(event.target.value); suggest.refresh(event.target.value, event.target.selectionStart ?? undefined); }}
+          onSelect={() => suggest.refresh()}
+          onBlur={() => suggest.close()}
+          onKeyDown={(event) => { if (suggest.onKeyDown(event)) return; if (event.key === "Enter") { event.preventDefault(); void addPhoto(false); } }}
+        />
+        {suggest.list}
+        {photoError ? <p className="inbox-error" role="alert" data-testid="inbox-photo-error">{photoError}</p> : null}
+        <div className="inbox-actions">
+          <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(photo.url); setPhoto(null); setOpen(false); setNote(""); setPhotoError(""); }}>Cancel</button>
+          <button type="button" className="inbox-secondary" data-testid="inbox-photo-keep" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{busy === "photo" ? "Keeping…" : "Keep image"}</button>
+          {onRead ? <button type="button" className="inbox-primary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Read text"}</button> : null}
+        </div>
+      </div>
+    );
+  }
+
   if (!open && !text) {
     return (
       <div className="inbox">
@@ -109,6 +167,10 @@ export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: High
           <span className="inbox-plus" aria-hidden="true">+</span>
           <span>Paste a link, a quote, or jot an idea</span>
         </button>
+        <button type="button" className="inbox-photo" data-testid="inbox-photo" aria-label="Add a photo or screenshot" title="Add a photo or screenshot" onClick={() => picker.current?.click()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>
+        </button>
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
         {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
       </div>
     );
@@ -126,7 +188,11 @@ export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: High
         placeholder="Paste a link, a quote, or jot an idea"
         rows={2}
         value={text}
-        onPaste={() => setPasted(true)}
+        onPaste={(event) => {
+          const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith("image/"));
+          if (file) { event.preventDefault(); choosePhoto(file); return; }
+          setPasted(true);
+        }}
         onChange={(event) => { setText(event.target.value); if (!event.target.value.trim()) { setPasted(false); setKind(null); } event.target.style.height = "auto"; event.target.style.height = `${Math.min(220, event.target.scrollHeight)}px`; }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (link) void addLink(false); else void addText(); }
@@ -174,6 +240,8 @@ export function InboxComposer({ onAdded, onSaveArticle }: { onAdded: (card: High
       ) : null}
       <div className="inbox-actions">
         <button type="button" className="quiet" onClick={() => { setText(""); setOpen(false); setPeek(null); setKind(null); setNote(""); setAttribution(""); }}>Cancel</button>
+        {!text ? <button type="button" className="quiet" data-testid="inbox-photo-open" onClick={() => picker.current?.click()}>Image…</button> : null}
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
         {link ? (
           <>
             {peek?.data?.readable ? <button type="button" className="inbox-secondary" data-testid="inbox-article" disabled={Boolean(busy)} onClick={() => void addLink(true)}>{busy === "article" ? "Saving…" : "Save as article"}</button> : null}
