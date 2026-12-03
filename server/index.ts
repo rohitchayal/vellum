@@ -9,7 +9,7 @@ import { MIME_OF, mountCapture } from "./capture";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
-import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, summaryResponse, warm } from "./gemini";
+import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, summaryResponse, transcribeAudio, VOICE_MAX_BYTES, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
 const RATE_LIMIT = Number(process.env.VELLUM_RATE_LIMIT) || 30;
@@ -102,6 +102,33 @@ app.post("/api/scan", async (c) => {
   if (!info) return c.json({ message: "That image is not on the server yet. Try again after it syncs." }, 404);
   const ext = name.split(".").pop()!.toLowerCase();
   const result = await scanImage(new Uint8Array(readFileSync(info.path)), MIME_OF[ext] || "");
+  return c.json(result.body, result.status as 200);
+});
+
+// A voice note: the recording is kept in the file store (when there is one) and transcribed on the server.
+// The client also queues the file through sync, so a recording made offline still reaches the server later.
+app.post("/api/transcribe", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
+  const id = c.req.query("id") || "";
+  const name = c.req.query("name") || "";
+  if (!ID_NAME.test(id) || !FILE_NAME.test(name) || !/^voice-[a-z0-9]+\.(m4a|webm|ogg|aac|mp3|wav)$/.test(name)) return c.json({ message: "Which recording?" }, 400);
+  if (Number(c.req.header("content-length") || 0) > VOICE_MAX_BYTES + 64 * 1024) return c.json({ message: "That recording is too long." }, 413);
+  let bytes = new Uint8Array(await c.req.arrayBuffer());
+  const mime = c.req.header("content-type") || "";
+  if (store) {
+    if (bytes.length) {
+      if (bytes.length > VOICE_MAX_BYTES) return c.json({ message: "That recording is too long." }, 413);
+      store.putFile(id, name, bytes);
+    } else {
+      // Sent before: read it back from the store.
+      const info = store.fileInfo(id, name);
+      if (!info) return c.json({ message: "That recording is not on the server yet." }, 404);
+      bytes = new Uint8Array(readFileSync(info.path));
+    }
+  }
+  const result = await transcribeAudio(bytes, mime);
   return c.json(result.body, result.status as 200);
 });
 

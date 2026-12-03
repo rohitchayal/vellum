@@ -23,6 +23,9 @@ import type { Ink } from "../../shared/ink";
 import { MAX_TURNS } from "../../shared/prompts";
 import { reflows, type ReadingPrefs } from "./prefs";
 import { SettingsPanel } from "./SettingsPanel";
+import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
+import { keepRecording, transcribe } from "../voice/notes";
+import { useRecorder, type Recording } from "../voice/useRecorder";
 import { Dimmer, setDisplay, useDisplay } from "../display";
 import {
   layoutFrame,
@@ -150,6 +153,32 @@ export function ReaderPage({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
+  // Voice notes on a kept passage. The bar floats over the reader, so the recording survives the pop closing;
+  // it is attached to the passage it was started on.
+  const recTarget = useRef<string>("");
+  const savedRef = useRef<Highlight | null>(null);
+  savedRef.current = saved;
+  const rec = useRecorder((recording) => void attachVoice(recording));
+  async function attachVoice(recording: Recording) {
+    const id = recTarget.current;
+    if (!id) return;
+    const voice = await keepRecording(id, recording.blob, recording.ms);
+    const latest = await getHighlight(id);
+    if (!latest) return;
+    const next = { ...latest, voice, updatedAt: Date.now() };
+    await putHighlight(next);
+    setSaved((prev) => (prev?.id === id ? next : prev));
+    void transcribe(id);
+  }
+  useEffect(() => {
+    const onVoice = (event: Event) => {
+      const id = (event as CustomEvent).detail?.id;
+      if (!id || savedRef.current?.id !== id) return;
+      void getHighlight(id).then((row) => { if (row) { setSaved((prev) => (prev?.id === id ? row : prev)); linkWorldChanged(); } });
+    };
+    window.addEventListener("vellum:voice", onVoice);
+    return () => window.removeEventListener("vellum:voice", onVoice);
+  }, []);
   const [noteDraft, setNoteDraft] = useState("");
   const [popPos, setPopPos] = useState<{ left: number; top: number; width: number; below: boolean; maxHeight: number; sheet?: boolean } | null>(null);
   // Writing a comment: the box grows (a bottom sheet on touch screens, a bigger floating box on a laptop), and the
@@ -1639,7 +1668,7 @@ export function ReaderPage({
       // iOS can report the press at a point the box covers while the target is the bar underneath: use the position too.
       const box = popRef.current?.getBoundingClientRect();
       if (box && event.clientX >= box.left - 2 && event.clientX <= box.right + 2 && event.clientY >= box.top - 2 && event.clientY <= box.bottom + 2) return;
-      if (target.closest?.(".toast, .ink-tools, .ink-session, .panel, .sheet, .sheet-backdrop")) return;
+      if (target.closest?.(".toast, .ink-tools, .ink-session, .panel, .sheet, .sheet-backdrop, .reader-rec")) return;
       live.current.closeSelection();
     };
     document.addEventListener("pointerdown", away, true);
@@ -1817,10 +1846,17 @@ export function ReaderPage({
             />
             <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); })}>Done</button>
           </div>
+          {saved.voice ? (
+            <div className="pop-voice" data-testid="pop-voice">
+              <VoicePlayer cardId={saved.id} voice={saved.voice} compact />
+              <span className="pop-voice-text" data-testid="pop-voice-text">{saved.voice.state === "transcribing" && !saved.voice.transcript ? "Transcribing…" : saved.voice.state === "failed" && !saved.voice.transcript ? "Not transcribed yet · open the Vault to retry" : saved.voice.transcript.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, name: string, label?: string) => label || name)}</span>
+            </div>
+          ) : null}
           <div className="pop-foot">
             {saved.ink ? <span className="pop-ink" data-testid="has-ink">{saved.ink.text || "Handwritten"}</span> : <span className="pop-ink-slot" aria-hidden="true" />}
             <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span>
             <div className="pop-actions">
+              {!saved.voice ? <button type="button" className="pop-icon" data-testid="voice-record" aria-label="Record a voice note" title="Record a voice note" disabled={rec.state === "recording" || rec.state === "asking"} {...activate(() => { recTarget.current = saved.id; void rec.start(); })}>{micIcon}</button> : null}
               <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
               {onVault ? <button type="button" className="pop-icon" data-testid="open-vault" aria-label="Open Vault" title="Open Vault" {...activate(onVault)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8h8.2A1.8 1.8 0 0 1 16 5.6v10.6H6.2A1.7 1.7 0 0 1 4.5 14.5V5.5A1.7 1.7 0 0 1 6.2 3.8Z" /><path d="M4.5 14.6A1.7 1.7 0 0 1 6.2 13H16" /></svg></button> : null}
             </div>
@@ -1864,19 +1900,23 @@ export function ReaderPage({
     scrolled: onArticleScroll,
     follow: (href, label) => void followLink(href, label),
     overPop: (x, y) => {
-      const pop = popRef.current;
       const frame = frameRef.current;
-      if (!pop || !frame) return false;
+      if (!frame) return false;
       const box = frame.getBoundingClientRect();
-      const r = pop.getBoundingClientRect();
       const vx = box.left + x;
       const vy = box.top + y;
-      return vx >= r.left && vx <= r.right && vy >= r.top && vy <= r.bottom;
+      // The pop, and the floating voice-recording bar: touches on either never reach the page under them.
+      return [popRef.current, document.querySelector(".reader-rec")].some((node) => {
+        if (!node) return false;
+        const r = node.getBoundingClientRect();
+        return vx >= r.left && vx <= r.right && vy >= r.top && vy <= r.bottom;
+      });
     },
   };
 
   return (
     <div className="reader" data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
+      {rec.state !== "idle" ? <div className="reader-rec" onPointerDown={(event) => event.stopPropagation()}><RecordingBar rec={rec} bind={activate} /></div> : null}
       {!highlightsOpen ? <Dimmer /> : null}
       <div className="safe-top" aria-hidden="true" />
       {!chrome && !article ? <div className="running-head" aria-hidden="true">{chapterTitle}</div> : null}

@@ -47,7 +47,7 @@ export function parseRoutes(spec: string | undefined, fallback: Route = { model:
  * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
  * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
  */
-export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL";
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL,transcribe=gemini-3.5-flash-lite:MINIMAL";
 const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
 export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
 
@@ -396,5 +396,44 @@ export async function scanImage(bytes: Uint8Array, mime: string): Promise<{ stat
     return { status: 200, body: { ...parseScan(textOf(data)), ...usage, model: route.model } };
   } catch {
     return { status: 502, body: { message: "The text could not be read just now. Try again in a moment." } };
+  }
+}
+
+/** Voice notes: speech to text, verbatim, in the speaker's language. */
+const TRANSCRIBE_PROMPT = [
+  "VELLUM_TRANSCRIBE. This is a short voice note a reader recorded about a book or an idea.",
+  "Transcribe the speech verbatim in the language spoken, with natural punctuation and paragraph breaks (blank lines) where the speaker changes thought. Drop filler sounds (um, uh) but keep every word that carries meaning.",
+  'If the speaker says "hashtag" followed by a word or phrase, write it as a tag: #word (lowercase, no spaces; join words with -). If the speaker says "link to" or "link" followed by a title, write it as [[Title]].',
+  "Output only the transcript, no preamble. If there is no speech, output nothing.",
+].join(" ");
+export const VOICE_MAX_BYTES = 12 * 1024 * 1024;
+/** What Gemini is told the audio is (iPhone records MP4/AAC, which Gemini lists as audio/m4a). */
+export const VOICE_TYPES: Record<string, string> = { "audio/mp4": "audio/m4a", "audio/m4a": "audio/m4a", "audio/x-m4a": "audio/m4a", "audio/aac": "audio/aac", "audio/webm": "audio/webm", "audio/ogg": "audio/ogg", "audio/mpeg": "audio/mp3", "audio/wav": "audio/wav" };
+
+export async function transcribeAudio(bytes: Uint8Array, mime: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const base = mime.split(";")[0].trim().toLowerCase();
+  const sendAs = VOICE_TYPES[base];
+  if (!sendAs) return { status: 415, body: { message: "That kind of recording cannot be transcribed." } };
+  if (!bytes.length) return { status: 400, body: { message: "The recording is empty." } };
+  if (bytes.length > VOICE_MAX_BYTES) return { status: 413, body: { message: "That recording is too long to transcribe (about 10 minutes at most)." } };
+  const key = scanKey();
+  if (!key) return { status: 503, body: { message: "AI not configured." } };
+  const route = routeFor("transcribe");
+  const t0 = Date.now();
+  try {
+    const response = await callGemini(route, "generateContent", key, {
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: sendAs, data: Buffer.from(bytes).toString("base64") } }, { text: TRANSCRIBE_PROMPT }] }],
+    }, 0, 4096);
+    if (!response.ok) {
+      console.warn(`[ai] transcribe HTTP ${response.status}: ${errorMessage(await response.clone().text().catch(() => ""))}`);
+      return { status: 502, body: { message: "The note could not be transcribed just now. The recording is kept; try again in a moment." } };
+    }
+    const data = (await response.json()) as GeminiChunk;
+    const transcript = textOf(data).replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 20_000);
+    const usage: Usage = { ...usageOf(data.usageMetadata), totalMs: Date.now() - t0 };
+    log("transcribe", route.model, 0, usage);
+    return { status: 200, body: { transcript, ...usage, model: route.model } };
+  } catch {
+    return { status: 502, body: { message: "The note could not be transcribed just now. The recording is kept; try again in a moment." } };
   }
 }

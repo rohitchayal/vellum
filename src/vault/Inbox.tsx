@@ -4,6 +4,9 @@ import { classify, inboxCard, type Pasted } from "../../shared/inbox";
 import { putHighlight, type Highlight } from "../storage/db";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { keepImage } from "./images";
+import { RecordingBar, micIcon } from "../voice/Voice";
+import { keepRecording, transcribe } from "../voice/notes";
+import { useRecorder, type Recording } from "../voice/useRecorder";
 
 export type Peek = { url: string; title: string; siteName: string; excerpt: string; readable: boolean };
 
@@ -30,6 +33,23 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [photoError, setPhotoError] = useState("");
   const picker = useRef<HTMLInputElement>(null);
+  const rec = useRecorder((recording) => void addVoice(recording));
+
+  async function addVoice(recording: Recording) {
+    const id = newId();
+    try {
+      const voice = await keepRecording(id, recording.blob, recording.ms);
+      const card = { ...inboxCard({ kind: "voice", text: "" }, id), voice } as Highlight;
+      await putHighlight(card);
+      linkWorldChanged();
+      onAdded(card);
+      setFlash("Voice note kept · transcribing");
+      window.setTimeout(() => setFlash(""), 2600);
+      void transcribe(id);
+    } catch {
+      setFlash("The recording could not be kept on this device.");
+    }
+  }
   const [text, setText] = useState("");
   const [pasted, setPasted] = useState(false);
   const [kind, setKind] = useState<"quote" | "idea" | null>(null); // the reader's own choice wins over the guess
@@ -131,6 +151,14 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
     await keep(card, asArticle ? "Saved as an article and kept" : "Link kept");
   }
 
+  if (rec.state !== "idle") {
+    return (
+      <div className="inbox open recording" data-testid="inbox">
+        <RecordingBar rec={rec} />
+      </div>
+    );
+  }
+
   if (photo) {
     return (
       <div className="inbox open" data-testid="inbox">
@@ -167,6 +195,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
           <span className="inbox-plus" aria-hidden="true">+</span>
           <span>Paste a link, a quote, or jot an idea</span>
         </button>
+        <button type="button" className="inbox-photo inbox-mic" data-testid="inbox-mic" aria-label="Record a voice note" title="Record a voice note" onClick={() => void rec.start()}>{micIcon}</button>
         <button type="button" className="inbox-photo" data-testid="inbox-photo" aria-label="Add a photo or screenshot" title="Add a photo or screenshot" onClick={() => picker.current?.click()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>
         </button>

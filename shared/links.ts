@@ -4,7 +4,7 @@
  */
 import { tagsOf } from "./vault";
 
-export type LinkCard = { id: string; text: string; note?: string; ink?: { text?: string }; sourceTitle?: string; createdAt: number; updatedAt?: number; deleted?: boolean };
+export type LinkCard = { id: string; text: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; sourceTitle?: string; createdAt: number; updatedAt?: number; deleted?: boolean };
 export type Trigger = { kind: "tag" | "link"; start: number; end: number; query: string };
 export type Suggestion = { kind: "tag" | "card" | "concept"; value: string; label: string; detail?: string; id?: string };
 
@@ -65,11 +65,11 @@ export type LinkWorld = { tags: { tag: string; count: number }[]; cards: { id: s
 export function linkWorld(items: LinkCard[]): LinkWorld {
   const live = items.filter((item) => !item.deleted);
   const counts = new Map<string, number>();
-  for (const item of live) for (const tag of tagsOf(item.note, item.ink?.text)) counts.set(tag, (counts.get(tag) || 0) + 1);
+  for (const item of live) for (const tag of tagsOf(item.note, item.ink?.text, item.voice?.transcript)) counts.set(tag, (counts.get(tag) || 0) + 1);
   const cards = live.map((item) => ({ id: item.id, title: cardTitle(item.text), source: item.sourceTitle, at: item.updatedAt || item.createdAt })).filter((card) => card.title);
   const titles = new Set(cards.map((card) => card.title.toLowerCase()));
   const concepts = new Map<string, string>();
-  for (const item of live) for (const name of linksOf(item.note, item.ink?.text)) if (!titles.has(name.toLowerCase()) && !resolvesByPrefix(name, cards) && !concepts.has(name.toLowerCase())) concepts.set(name.toLowerCase(), name);
+  for (const item of live) for (const name of linksOf(item.note, item.ink?.text, item.voice?.transcript)) if (!titles.has(name.toLowerCase()) && !resolvesByPrefix(name, cards) && !concepts.has(name.toLowerCase())) concepts.set(name.toLowerCase(), name);
   return {
     tags: [...counts.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)),
     cards: cards.sort((a, b) => b.at - a.at),
@@ -153,8 +153,8 @@ export function connections(items: LinkCard[]): Map<string, Connection[]> {
   const tagIndex = new Map<string, string[]>();
   const conceptIndex = new Map<string, { name: string; ids: string[] }>();
   for (const item of live) {
-    for (const tag of tagsOf(item.note, item.ink?.text)) tagIndex.set(tag, [...(tagIndex.get(tag) || []), item.id]);
-    for (const name of linksOf(item.note, item.ink?.text)) {
+    for (const tag of tagsOf(item.note, item.ink?.text, item.voice?.transcript)) tagIndex.set(tag, [...(tagIndex.get(tag) || []), item.id]);
+    for (const name of linksOf(item.note, item.ink?.text, item.voice?.transcript)) {
       const target = resolve(name);
       if (target) add(item.id, target, "link", 100);
       else {

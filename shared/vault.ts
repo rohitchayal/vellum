@@ -30,7 +30,9 @@ export type VaultItem = {
   sourceAuthor?: string;
   sourceKind?: "book" | "article" | "inbox";
   /** Inbox cards (pasted or jotted in the Vault, not from a book): what they are. */
-  kind?: "quote" | "idea" | "link" | "image";
+  kind?: "quote" | "idea" | "link" | "image" | "voice";
+  /** A voice note: the recording (a file under the card id, kept forever) and its editable transcript. */
+  voice?: VoiceNote;
   /** An image card: its file name under the card id in the file store, e.g. "image.jpg". */
   image?: string;
   imageMime?: string;
@@ -145,6 +147,25 @@ export type Source = { id: string; title: string; author: string; kind: "book" |
 /** Cards pasted or jotted in the Vault live under this pseudo-source (never a book). */
 export const INBOX_ID = "inbox";
 
+export type VoiceNote = {
+  /** File name in the file store, e.g. "voice-lq3x9a.m4a". */
+  audio: string;
+  /** What the browser recorded: audio/mp4 on iPhone and iPad, audio/webm in most laptop browsers. */
+  mime: string;
+  ms: number;
+  transcript: string;
+  state: "transcribing" | "done" | "failed";
+  /** Why the last transcription failed (shown with a Try again). */
+  error?: string;
+  at: number;
+};
+
+export function duration(ms: number): string {
+  // A note shorter than half a second still reads as one second, never 0:00.
+  const seconds = ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 0;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export function groupBySource(items: VaultItem[], titles: Map<string, { title: string; author: string; kind?: "book" | "article"; url?: string }> = new Map()): Source[] {
   const map = new Map<string, Source>();
   for (const item of items) {
@@ -226,7 +247,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
   ].filter((line) => line !== "");
   const blocks = source.items.map((item) => {
     const inbox = item.bookId === INBOX_ID;
-    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(item.text)}`];
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(item.text)}`];
     if (inbox) {
       const source = [item.attribution, item.work ? `*${norm(item.work)}*` : ""].filter(Boolean).join(", ");
       if (source) lines.push(`  - Source: ${norm(source)}`);
@@ -241,6 +262,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
       const [first, ...rest] = item.note.trim().replace(/\r/g, "").split("\n");
       lines.push([`  - Note: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));
     }
+    if (item.voice && !(inbox && item.kind === "voice")) lines.push(`  - Voice note (${duration(item.voice.ms)})${item.voice.transcript.trim() ? `: ${norm(item.voice.transcript)}` : " (not transcribed)"}`);
     if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
     for (const turn of item.thread || []) lines.push(`    - Q: ${norm(turn.q)}\n      A: ${norm(turn.a)}`);
     if (item.ink?.strokes.length) {
@@ -248,7 +270,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
       const image = options.inkImages?.get(item.id);
       if (image) lines.push(`    - ![Handwriting](${image})`);
     }
-    const tags = tagsOf(item.note, item.ink?.text);
+    const tags = tagsOf(item.note, item.ink?.text, item.voice?.transcript);
     if (tags.length) lines.push(`  - Tags: ${tags.map((tag) => `#${tag}`).join(" ")}`);
     lines.push(`  - Saved: [[${day(item.createdAt)}]]`);
     return lines.join("\n");

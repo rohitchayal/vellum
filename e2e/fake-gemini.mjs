@@ -13,9 +13,14 @@ const SCAN = {
 };
 let lastScan = null;
 let scanCount = 0;
+// Voice notes (feature 6): a fixed transcript, with a tag and a link as the prompt asks for them.
+const TRANSCRIPT = "Margins are where the book argues back. #attention\n\nCompare this with [[The Quiet Art of Attention]] later.";
+let lastVoice = null;
+let voiceCount = 0;
 
 createServer((req, res) => {
   if (req.method === "HEAD" || req.url === "/") { res.writeHead(200); res.end(); return; }
+  if (req.url === "/__voice-last") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(lastVoice)); return; }
   if (req.url === "/__scan-last") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(lastScan)); return; }
   let body = "";
   req.on("data", (chunk) => { body += chunk; });
@@ -33,6 +38,14 @@ createServer((req, res) => {
         res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: (i ? " " : "") + WORDS[i] }] } }] })}\r\n\r\n`);
         i++;
       }, 60);
+      return;
+    }
+    if (body.includes("VELLUM_TRANSCRIBE")) {
+      const part = JSON.parse(body).contents[0].parts.find((item) => item.inlineData);
+      voiceCount += 1;
+      lastVoice = { count: voiceCount, mimeType: part.inlineData.mimeType, bytes: Buffer.from(part.inlineData.data, "base64").length, key: req.headers["x-goog-api-key"] === "fake-test-key" };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: TRANSCRIPT }] } }], usageMetadata: { promptTokenCount: 96 + 3 * 32, candidatesTokenCount: 24 } }));
       return;
     }
     if (body.includes("VELLUM_SCAN")) {

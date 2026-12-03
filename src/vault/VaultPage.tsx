@@ -5,6 +5,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
 import { InboxComposer } from "./Inbox";
 import { ScanSheet } from "./ScanSheet";
+import { VoiceBlock } from "../voice/Voice";
+import { transcribe } from "../voice/notes";
 import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
 import { InkSvg } from "../ink/Ink";
@@ -66,6 +68,17 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         window.__vellumPerf = { ...(window.__vellumPerf || {}), vaultMs: Math.round(performance.now() - started) };
       });
     }).catch(() => setItems([]));
+  }, []);
+
+  // Voice notes: a transcript arriving (or failing) re-reads the list. Notes left mid-transcription (the app was
+  // closed) are picked up again, once, when the Vault opens.
+  useEffect(() => {
+    const reload = () => void listAllHighlights().then(setItems);
+    window.addEventListener("vellum:voice", reload);
+    void listAllHighlights().then((rows) => {
+      for (const row of rows) if (row.voice?.state === "transcribing" && Date.now() - row.voice.at > 20_000 && navigator.onLine) void transcribe(row.id);
+    });
+    return () => window.removeEventListener("vellum:voice", reload);
   }, []);
 
   // Entries from other devices arrive while the Vault is open.
@@ -136,7 +149,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     } else if (order === "recent") {
       list = [...items].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     }
-    if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(item.note, item.ink?.text); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
+    if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(item.note, item.ink?.text, item.voice?.transcript); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
     if (sourceFilter) list = list.filter((item) => item.bookId === sourceFilter);
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
@@ -155,7 +168,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const ordered = flat ? shown : sources.flatMap((source) => source.items);
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const item of items || []) for (const tag of tagsOf(item.note, item.ink?.text)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    for (const item of items || []) for (const tag of tagsOf(item.note, item.ink?.text, item.voice?.transcript)) counts.set(tag, (counts.get(tag) || 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
   }, [items]);
 
@@ -292,6 +305,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
         ) : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+        {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
@@ -352,6 +366,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <span>{item.capturedFrom ? `Shared from ${item.capturedFrom}` : "Image"}</span>
           </figcaption>
         </figure>
+      );
+    }
+    if (item.kind === "voice" && item.voice) {
+      return (
+        <div className="inbox-card voice-card" data-testid="inbox-card" data-kind="voice">
+          <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} />
+        </div>
       );
     }
     if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{mark(item.text)}</p>;
