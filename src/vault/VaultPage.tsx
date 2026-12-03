@@ -3,6 +3,7 @@ import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, type Source } from "../../shared/vault";
+import { inkBounds } from "../../shared/ink";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -238,7 +239,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
         ) : item.note ? <p className="item-note" data-testid="item-comment">{mark(item.note)}</p> : null}
-        {item.ink?.strokes.length ? (
+        {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
             {inkEditing === item.id ? (
@@ -248,8 +249,8 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
               </form>
             ) : (
               <p className="ink-text">
-                <span data-testid="ink-text">{item.ink.text ? mark(item.ink.text) : <em>Not transcribed</em>}</span>
-                <button className="quiet" onClick={() => { setInkEditing(item.id); setInkDraft(item.ink?.text || ""); }}>{item.ink.text ? "Correct" : "Add text"}</button>
+                {item.ink.text ? <span data-testid="ink-text">{mark(item.ink.text)}</span> : null}
+                <button className="quiet" onClick={() => { setInkEditing(item.id); setInkDraft(item.ink?.text || ""); }}>{item.ink.text ? "Correct" : "Transcribe"}</button>
               </p>
             )}
           </div>

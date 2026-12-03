@@ -390,7 +390,10 @@ test("7 · Comment ready without a tap: typing goes in; no keyboard pops on touc
     await tapAt(page, info, at.x, at.y);
     await page.getByTestId("kept-menu").getByRole("menuitem", { name: /comment/i }).click();
     const sheet = (await page.getByTestId("chips").boundingBox())!;
-    await draw(page, [[[sheet.x + 40, sheet.y + sheet.height - 8, 0.5], [sheet.x + 90, sheet.y + sheet.height - 4, 0.5]]], { type: "pen" });
+    // Write on the sheet's footer (not in the comment box, where Scribble would turn it into text).
+    const foot = (await page.locator(".pop-foot").boundingBox()) || { x: sheet.x, y: sheet.y + sheet.height - 36, height: 36 };
+    const y = foot.y + Math.max(8, foot.height / 2);
+    await draw(page, [[[foot.x + 20, y, 0.5], [foot.x + 80, y + 6, 0.5]]], { type: "pen" });
     await expect(page.getByTestId("ink-session")).toBeVisible();
     await page.getByTestId("ink-done").click();
   }

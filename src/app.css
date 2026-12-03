@@ -1,3 +1,5 @@
+/* Accessible text kept for tests and screen readers, not shown. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 :root {
   /* Defaults before the theme loads; display.tsx sets these per theme on <html>. */
   --paper: #ffffff; --read: #1c1a18; --panel: #f6f4f1; --hl: rgba(255,196,0,.32); --pen: #27466e; --shadow: rgba(20,16,12,.14); --flash: rgba(236,150,20,.5);
@@ -81,7 +83,10 @@ p, h1, h2 { margin: 0; }
 .hint, .note { margin-top: 12px; color: var(--muted); font-size: 13px; }
 .busy { margin-top: 14px; font-size: 14px; }
 
-.reader { height: 100%; display: flex; flex-direction: column; background: var(--paper); color: var(--read); position: relative; overflow-x: clip; }
+.reader { height: 100%; display: flex; flex-direction: column; background: var(--paper); color: var(--read); position: relative; overflow-x: clip; isolation: isolate; }
+.reader[data-kind="book"] .reader-body,
+.reader[data-kind="book"] .frame-wrap { overscroll-behavior: none; }
+
 .reader-bar, .reader-foot { display: flex; align-items: center; justify-content: space-between; padding: 0 22px; flex: none; }
 .reader-bar { height: 54px; gap: 12px; }
 .reader-actions { display: flex; gap: 14px; flex: none; }
@@ -92,7 +97,7 @@ p, h1, h2 { margin: 0; }
 .chapter { font-family: Newsreader, Georgia, serif; font-style: italic; flex: 1; text-align: center; }
 .reader-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-x: clip; }
 .reader-body.with-panel { grid-template-columns: minmax(0, 1fr) min(400px, 38vw); }
-.frame-wrap { position: relative; min-width: 0; min-height: 0; padding: 0 max(24px, 4vw); overflow-x: clip; }
+.frame-wrap { position: relative; z-index: 0; min-width: 0; min-height: 0; padding: 0 max(24px, 4vw); overflow-x: clip; }
 .frame-wrap iframe { width: 100%; height: 100%; border: 0; background: transparent; }
 .opening-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); font-size: 15px; text-align: center; pointer-events: none; }
 .meter { flex: 1; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
@@ -173,10 +178,13 @@ p, h1, h2 { margin: 0; }
   -webkit-user-select: none;
   user-select: none;
   overscroll-behavior: contain;
+  isolation: isolate;
+  transform: translateZ(0);
+  -webkit-transform: translateZ(0);
 }
-@keyframes pop-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(4px) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
 .pop.below { animation-name: pop-in-down; }
-@keyframes pop-in-down { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes pop-in-down { from { opacity: 0; transform: translateY(-4px) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
 .pop-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop .chip { padding: 6px 11px; font-size: 13px; line-height: 1.2; color: var(--read); border-color: var(--line); }
 .pop .chip:hover { border-color: color-mix(in srgb, var(--read) 30%, transparent); }
@@ -287,14 +295,24 @@ p, h1, h2 { margin: 0; }
 .pop-answer .pop-nuance { color: color-mix(in srgb, var(--read) 82%, transparent); }
 .pop-label { font-family: Outfit, sans-serif; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
 
-/* Save is a chip; once kept, a quiet status in the same place. */
+/* Save starts as a chip; once kept, a single small check sits with the questions. */
+.pop-head { display: flex; align-items: flex-start; gap: 8px; }
+.pop-head .pop-chips { flex: 1; min-width: 0; }
 .pop .chip.save-chip { color: var(--read); font-weight: 540; }
-.pop .chip.save-chip.done { border-color: transparent; color: var(--muted); font-weight: 450; cursor: default; }
-.pop .chip.save-chip.done::before { content: "✓ "; }
-.pop-kept { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
-.pop-comment { display: block; width: 100%; resize: none; border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 15px; line-height: 1.4; color: var(--read); outline: none; min-height: 28px; -webkit-user-select: text; user-select: text; }
+.pop-check { width: 26px; height: 26px; margin-top: 2px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--read); background: color-mix(in srgb, var(--read) 8%, transparent); flex: none; }
+.pop-check svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pop-kept { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.pop-composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 8px 8px 14px; border-radius: 14px; background: color-mix(in srgb, var(--paper) 72%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 80%, transparent); }
+.pop-comment { display: block; flex: 1; min-width: 0; resize: none; border: 0; background: transparent; padding: 2px 0 4px; font: inherit; font-size: 16px; line-height: 1.45; color: var(--read); outline: none; min-height: 48px; -webkit-user-select: text; user-select: text; }
 .pop-comment::placeholder, .follow input::placeholder { color: var(--muted); opacity: .8; }
-.pop-kept .pop-foot { margin-top: 4px; flex-wrap: wrap; }
+.pop-done { flex: none; color: var(--read); font: inherit; font-size: 14px; font-weight: 560; letter-spacing: .01em; cursor: pointer; padding: 8px 10px; border: 0; background: transparent; min-height: 36px; border-radius: 10px; }
+.pop-done:hover { background: color-mix(in srgb, var(--read) 6%, transparent); }
+.pop-foot { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.pop-ink { min-width: 0; flex: 1; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-ink-slot { flex: 1; min-width: 0; }
+.pop-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.pop-actions .pop-icon { width: 36px; height: 36px; }
+.pop-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 
 /* Follow-ups sit under the answer they refine. */
 .turn { margin-top: 10px; }
@@ -618,17 +636,14 @@ p, h1, h2 { margin: 0; }
 .danger-btn { background: #b3261e; color: #fff; }
 
 /* ── Note box: bigger on a laptop, a bottom sheet on touch screens (about 70% phone, 60% tablet) ── */
-.pop-hint { color: var(--muted); font-size: 12.5px; margin-right: auto; }
-.pop-done { color: var(--read); font-weight: 560; cursor: pointer; padding: 6px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--read) 26%, transparent); min-height: 32px; }
-.pop-done:hover { background: color-mix(in srgb, var(--read) 7%, transparent); }
-.pop-kept .pop-foot { flex-wrap: wrap; row-gap: 6px; }
 @media (pointer: fine) {
   .pop.kept { max-height: min(70vh, 560px); }
-  .pop.kept .pop-comment { min-height: 112px; font-size: 16px; padding: 8px 0; }
+  .pop.kept .pop-comment { min-height: 108px; }
 }
-.pop.note-sheet { border-radius: 18px 18px 0 0; border-bottom: 0; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; animation: note-in 140ms ease-out; box-shadow: 0 -10px 36px var(--shadow); max-height: none; }
-@keyframes note-in { from { opacity: .4; } }
+.pop.note-sheet { z-index: 40; background: var(--panel); border-radius: 18px 18px 0 0; border-bottom: 0; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; animation: note-in 140ms ease-out; box-shadow: 0 -10px 36px var(--shadow); max-height: none; }
+@keyframes note-in { from { opacity: .4; transform: translateY(16px) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
 .pop.note-sheet .pop-kept { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pop.note-sheet .pop-composer { flex: 1; min-height: 0; align-items: stretch; }
 .pop.note-sheet .pop-comment { flex: 1; min-height: 120px; height: auto !important; font-size: 18px; line-height: 1.45; max-height: none; resize: none; }
-.pop.note-sheet .pop-foot { margin-top: 8px; }
+.pop.note-sheet .pop-done { align-self: flex-end; }
 .frame-wrap { will-change: auto; }

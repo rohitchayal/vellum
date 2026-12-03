@@ -836,10 +836,9 @@ export function ReaderPage({
     });
     // Taps and swipes are handled from touch pointers directly: a tap inside the frame does
     // not reliably produce a click on every WebKit. Books: the page follows the finger
-    // horizontally (the frame's touch-action leaves only vertical pans to the browser, so iOS
-    // does not cancel the gesture) and settles on the next page or springs back, like Apple
-    // Books. A long press still selects: a finger held still never becomes a swipe, and a
-    // live text selection turns swiping off.
+    // horizontally and settles on the next page or springs back, like Apple Books. Vertical
+    // pans are blocked (the frame does not bounce). A long press still selects: a finger
+    // held still never becomes a swipe, and a live text selection turns swiping off.
     const scroller = doc.getElementById("scroller")!;
     const scrolling = isScrolling(frame);
     let touchStart: { x: number; y: number; t: number; id: number; base: number; swiping: boolean; samples: [number, number][] } | null = null;
@@ -893,7 +892,17 @@ export function ReaderPage({
       scroller.scrollLeft = start.base - follow;
     }, { passive: false });
     // iOS: keep the browser from claiming a horizontal drag once it is a page swipe.
-    doc.addEventListener("touchmove", (event) => { if (touchStart?.swiping) event.preventDefault(); }, { passive: false });
+    doc.addEventListener("touchmove", (event) => {
+      if (scrolling) return; // articles still scroll vertically
+      if (selecting()) return;
+      // Books: once this is a page swipe, or a clearly vertical drag, keep the document still.
+      if (touchStart?.swiping) { event.preventDefault(); return; }
+      if (touchStart && event.touches.length === 1) {
+        const dy = Math.abs(event.touches[0].clientY - touchStart.y);
+        const dx = Math.abs(event.touches[0].clientX - touchStart.x);
+        if (dy > 6 && dy >= dx) event.preventDefault();
+      }
+    }, { passive: false });
     doc.addEventListener("pointerup", (event) => {
       const start = touchStart;
       touchStart = null;
@@ -1613,6 +1622,7 @@ export function ReaderPage({
         </div>
       ) : null}
       {menu ? null : <>
+      <div className="pop-head">
       <div className="pop-chips">
         {chips.map((chip) => (
           <button
@@ -1623,11 +1633,16 @@ export function ReaderPage({
             {...activate(() => void runAsk("chip", chip.id, chip.label, selection.text))}
           >{chip.label}</button>
         ))}
-        {saved ? (
-          <span className="chip save-chip done" data-testid="saved" role="status">Saved to Vault</span>
-        ) : (
+        {saved ? null : (
           <button type="button" className="chip save-chip" data-testid="save-vault" {...activate(() => void saveToVault())}>Save to Vault</button>
         )}
+      </div>
+      {saved ? (
+        <span className="pop-check" data-testid="saved" role="status" aria-label="Saved to Vault" title="Saved to Vault">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.8 10.4l3.3 3.3 7.1-7.4" /></svg>
+          <span className="visually-hidden">Saved to Vault</span>
+        </span>
+      ) : null}
       </div>
       {chipAsk ? (
         <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
@@ -1682,42 +1697,43 @@ export function ReaderPage({
       ) : null}
       {saved ? (
         <div className="pop-kept">
-          <textarea
-            ref={commentRef}
-            className="pop-comment"
-            data-testid="comment"
-            rows={1}
-            value={noteDraft}
-            placeholder={saved.note ? "Comment" : "Add your comment (optional) — #tags work"}
-            aria-label="Comment"
-            enterKeyHint="done"
-            onChange={(event) => { setNoteDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(120, event.target.scrollHeight)}px`; }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                // Escape keeps what was typed and closes the sheet.
-                event.preventDefault();
-                event.stopPropagation();
-                if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined });
-                closeSelection();
-                return;
-              }
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void updateSaved({ note: noteDraft.trim() || undefined });
-                event.currentTarget.blur();
-              }
-            }}
-            onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
-            onBlur={() => { window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
-          />
-          <div className="pop-foot">
-            <span className="pop-hint" data-testid="note-status" role="status">
-              {saved.note && saved.note === noteDraft.trim() ? "✓ Comment saved to Vault" : coarse ? "" : "Enter saves · Shift+Enter for a new line"}
-            </span>
+          <div className="pop-composer">
+            <textarea
+              ref={commentRef}
+              className="pop-comment"
+              data-testid="comment"
+              rows={2}
+              value={noteDraft}
+              placeholder="Add a comment — #tags work"
+              aria-label="Comment"
+              enterKeyHint="done"
+              onChange={(event) => { setNoteDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined });
+                  closeSelection();
+                  return;
+                }
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void updateSaved({ note: noteDraft.trim() || undefined });
+                  event.currentTarget.blur();
+                }
+              }}
+              onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
+              onBlur={() => { window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+            />
             <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); })}>Done</button>
-            {saved.ink ? <span className="pop-saved" data-testid="has-ink">Handwritten{saved.ink.text ? `: ${saved.ink.text}` : ""}</span> : null}
-            <button className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
-            {onVault ? <button type="button" className="pop-link" {...activate(onVault)}>Open Vault</button> : null}
+          </div>
+          <div className="pop-foot">
+            {saved.ink ? <span className="pop-ink" data-testid="has-ink">{saved.ink.text || "Handwritten"}</span> : <span className="pop-ink-slot" aria-hidden="true" />}
+            <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span>
+            <div className="pop-actions">
+              <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
+              {onVault ? <button type="button" className="pop-icon" data-testid="open-vault" aria-label="Open Vault" title="Open Vault" {...activate(onVault)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8h8.2A1.8 1.8 0 0 1 16 5.6v10.6H6.2A1.7 1.7 0 0 1 4.5 14.5V5.5A1.7 1.7 0 0 1 6.2 3.8Z" /><path d="M4.5 14.6A1.7 1.7 0 0 1 6.2 13H16" /></svg></button> : null}
+            </div>
           </div>
         </div>
       ) : null}
@@ -1814,7 +1830,7 @@ export function ReaderPage({
         </div>
       </header>
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
-        <div className="frame-wrap" style={shift ? { transform: `translateY(-${shift}px)` } : undefined} data-shift={shift || undefined}>
+        <div className="frame-wrap" style={shift ? { top: `-${shift}px` } : undefined} data-shift={shift || undefined}>
           <iframe ref={frameRef} title={book.title} data-testid="page" sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
           {!ready ? <div className="opening-status" data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>

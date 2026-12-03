@@ -26,8 +26,8 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     ${scroll
       // Articles: vertical scroll only. Clip horizontal overflow (do not change the page margins).
       ? "html,body{overflow-x:clip;overscroll-behavior-x:none;} #scroller{overflow-x:clip;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overscroll-behavior-x:none;touch-action:pan-y;} #flow{height:auto;padding-bottom:40vh;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;}"
-      // Books: horizontal page swipes are ours; vertical pans and pinch stay with the browser.
-      : "html,body,#scroller{touch-action:pan-y pinch-zoom;}"}
+      // Books: the page only moves sideways (our swipe). No vertical scroll or iOS rubber-band.
+      : "html,body{overflow:hidden;overscroll-behavior:none;touch-action:pan-x;} #scroller{overflow:hidden;overscroll-behavior:none;touch-action:pan-x;} #flow{overscroll-behavior:none;} html,body,#scroller{-webkit-overflow-scrolling:auto;}"}
     ${dropCap ? "#flow p.dropcap::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
     /* Smart layout: see tidy.ts. */
     .vblank{margin:0 !important;padding:0 !important;height:0;min-height:0;overflow:hidden;border:0;}

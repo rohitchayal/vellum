@@ -254,7 +254,8 @@ test("popover: a tap outside closes it; the comment box saves with Enter, Shift+
   // 2) Saved, with a comment box: a tap outside closes and keeps the typed comment.
   await select(page, PHRASE);
   await tapControl(page, page.getByTestId("chips").getByRole("button", { name: "Save to Vault" }));
-  await expect(page.getByTestId("saved")).toHaveText("Saved to Vault");
+  await expect(page.getByTestId("saved")).toBeVisible();
+  await expect(page.getByTestId("saved")).toHaveAttribute("aria-label", "Saved to Vault");
   const box = page.getByLabel("Comment");
   await box.click();
   await box.fill("first line");
@@ -262,10 +263,12 @@ test("popover: a tap outside closes it; the comment box saves with Enter, Shift+
   await box.type("second line");
   await expect(box).toHaveValue("first line\nsecond line");
   await expect(page.getByTestId("chips")).toBeVisible();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}/${info.project.name}_popover_r1.png` });
   await box.press("Enter");
-  await expect(page.getByTestId("note-status")).toContainText("Comment saved to Vault");
-  await expect(box).toHaveValue("first line\nsecond line");
   await expect(page.getByTestId("saved")).toBeVisible();
+  await expect(box).toHaveValue("first line\nsecond line");
+  await expect(page.getByTestId("note-status")).toHaveText("Saved to Vault");
   await page.screenshot({ path: `${shots}/${info.project.name}_popover_saved.png` });
 
   // Done saves and closes.
@@ -342,4 +345,109 @@ test("library: the list view has the same menu, and a tap outside closes it", as
   await expect(page.getByTestId("list-row").filter({ hasText: "Frankenstein" })).toContainText("Done");
   // Opening a book still works from the list.
   await openBook(page, "Pride and Prejudice");
+});
+
+
+async function pageMetrics(page: Page) {
+  return page.evaluate(() => {
+    const wrap = document.querySelector(".frame-wrap") as HTMLElement | null;
+    const frame = document.querySelector("iframe")!;
+    const doc = frame.contentDocument!;
+    const scroller = doc.getElementById("scroller")!;
+    const cs = (el: Element) => doc.defaultView!.getComputedStyle(el);
+    return {
+      kind: document.querySelector("[data-testid=reader]")?.getAttribute("data-kind"),
+      scrollTop: scroller.scrollTop,
+      htmlScrollTop: doc.documentElement.scrollTop,
+      bodyScrollTop: doc.body.scrollTop,
+      frameScrollTop: (frame as HTMLElement).scrollTop,
+      wrapTransform: wrap ? getComputedStyle(wrap).transform : "none",
+      scrollerTransform: cs(scroller).transform,
+      htmlTransform: cs(doc.documentElement).transform,
+      bodyTransform: cs(doc.body).transform,
+      overflowY: `${cs(doc.documentElement).overflowY} ${cs(doc.body).overflowY} ${cs(scroller).overflowY}`,
+      overscroll: `${cs(doc.documentElement).overscrollBehavior} ${cs(scroller).overscrollBehavior}`,
+      touchAction: `${cs(doc.documentElement).touchAction} ${cs(scroller).touchAction}`,
+    };
+  });
+}
+
+/** A vertical drag across the page, using a real touch when the profile has one. */
+async function dragVertical(page: Page) {
+  const box = (await page.locator("iframe").boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y1 = box.y + box.height * 0.72;
+  const y2 = box.y + box.height * 0.28;
+  if (await touchy(page)) {
+    await page.evaluate(async ({ x, y1, y2 }) => {
+      const frame = document.querySelector("iframe")!;
+      const doc = frame.contentDocument!;
+      const box = frame.getBoundingClientRect();
+      const lx = x - box.left;
+      const ly1 = y1 - box.top;
+      const ly2 = y2 - box.top;
+      const target = doc.elementFromPoint(lx, ly1) || doc.body;
+      const fire = (type: string, y: number, extras: Record<string, unknown> = {}) => {
+        const touch = new Touch({ identifier: 21, target, clientX: lx, clientY: y, radiusX: 8, radiusY: 8 });
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [touch], changedTouches: [touch], ...extras }));
+        target.dispatchEvent(new PointerEvent(type === "touchstart" ? "pointerdown" : type === "touchend" ? "pointerup" : "pointermove", { bubbles: true, cancelable: true, clientX: lx, clientY: y, pointerId: 21, pointerType: "touch", isPrimary: true, button: 0 }));
+      };
+      fire("touchstart", ly1);
+      fire("pointerdown", ly1);
+      const steps = 12;
+      for (let i = 1; i <= steps; i++) {
+        fire("touchmove", ly1 + ((ly2 - ly1) * i) / steps);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      fire("touchend", ly2);
+    }, { x, y1, y2 });
+  } else {
+    await page.mouse.move(x, y1);
+    await page.mouse.down();
+    await page.mouse.move(x, y2, { steps: 12 });
+    await page.mouse.up();
+  }
+  return { x, y1, y2 };
+}
+
+test("books: a vertical drag does not move the page", async ({ page }) => {
+  await page.goto("/");
+  await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
+  await mockAi(page);
+  await openBook(page, "Pride and Prejudice");
+  await goToChapter(page, "Chapter 2");
+  const before = await pageMetrics(page);
+  expect(before.kind).toBe("book");
+  expect(before.scrollTop).toBe(0);
+  expect(before.overflowY).toMatch(/hidden|clip/);
+  await dragVertical(page);
+  const mid = await pageMetrics(page);
+  expect(mid.scrollTop).toBe(0);
+  expect(mid.htmlScrollTop).toBe(0);
+  expect(mid.bodyScrollTop).toBe(0);
+  expect(mid.frameScrollTop).toBe(0);
+  expect(mid.scrollerTransform === "none" || mid.scrollerTransform === "matrix(1, 0, 0, 1, 0, 0)").toBeTruthy();
+  expect(mid.htmlTransform === "none" || mid.htmlTransform === "matrix(1, 0, 0, 1, 0, 0)").toBeTruthy();
+  expect(mid.bodyTransform === "none" || mid.bodyTransform === "matrix(1, 0, 0, 1, 0, 0)").toBeTruthy();
+  expect(mid.wrapTransform === "none" || mid.wrapTransform === "matrix(1, 0, 0, 1, 0, 0)").toBeTruthy();
+  // Horizontal swipes must still turn the page.
+  const label = await page.getByTestId("page-label").textContent();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("page-label")).not.toHaveText(label!);
+});
+
+test("Vault: a typed comment without handwriting does not show ink chrome", async ({ page }) => {
+  await page.goto("/");
+  await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
+  await keep(page, "just a comment #tag");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Library/ }).first().click();
+  await page.getByRole("button", { name: "Vault" }).click();
+  const item = page.getByTestId("vault-item");
+  await expect(item).toHaveCount(1);
+  await expect(item.getByTestId("item-comment")).toHaveText("just a comment #tag");
+  await expect(item.getByTestId("item-ink")).toHaveCount(0);
+  await expect(item.getByText("Not transcribed")).toHaveCount(0);
+  await expect(item.getByRole("button", { name: "Add text" })).toHaveCount(0);
+  await expect(item.getByRole("button", { name: "Transcribe" })).toHaveCount(0);
 });
