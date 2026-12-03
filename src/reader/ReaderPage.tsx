@@ -4,6 +4,8 @@ import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
 import { offerResume, percentLabel } from "../../shared/resume";
 import { deviceId, deviceName } from "../sync/device";
+import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
+import { swallowGhostClick } from "../ghostClick";
 import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
@@ -220,6 +222,8 @@ export function ReaderPage({
   const askToken = useRef(0);
   const flashTimers = useRef<number[]>([]);
   const commentRef = useRef<HTMLTextAreaElement>(null);
+  // #tags and [[links]] typed in a comment offer what the Vault already has.
+  const suggestNote = useLinkSuggest({ value: noteDraft, setValue: (next) => { setNoteDraft(next); const node = commentRef.current; if (node) requestAnimationFrame(() => { node.style.height = "auto"; node.style.height = `${Math.min(160, node.scrollHeight)}px`; }); }, field: commentRef, excludeId: saved?.id, bind: activate });
   const pageRef = useRef(page);
   pageRef.current = page;
   const pagesRef = useRef(pages);
@@ -1561,6 +1565,7 @@ export function ReaderPage({
     if (!saved) return;
     const next = { ...saved, ...patch, updatedAt: Date.now() };
     await putHighlight(next);
+    linkWorldChanged();
     // The reader may have moved on to another selection while this was writing.
     setSaved((prev) => (prev?.id === next.id ? next : prev));
     const rows = highlightsRef.current.map((item) => (item.id === next.id ? next : item));
@@ -1776,6 +1781,7 @@ export function ReaderPage({
       ) : null}
       {saved ? (
         <div className="pop-kept">
+          {suggestNote.list}
           <div className="pop-composer">
             <textarea
               ref={commentRef}
@@ -1786,8 +1792,13 @@ export function ReaderPage({
               placeholder="Add a comment — #tags work"
               aria-label="Comment"
               enterKeyHint="done"
-              onChange={(event) => { setNoteDraft(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
+              onChange={(event) => { setNoteDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
+              onSelect={() => suggestNote.refresh()}
+              // Focusing opens the note sheet and re-flows the pop under the finger; the touch's follow-up click
+              // must stay in the comment, never press a chip (which would ask the AI).
+              onPointerDown={(event) => { if (event.pointerType !== "mouse") swallowGhostClick(event.clientX, event.clientY, event.currentTarget); }}
               onKeyDown={(event) => {
+                if (suggestNote.onKeyDown(event)) return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
@@ -1802,7 +1813,7 @@ export function ReaderPage({
                 }
               }}
               onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
-              onBlur={() => { window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+              onBlur={() => { suggestNote.close(); window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
             />
             <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); })}>Done</button>
           </div>
@@ -2027,10 +2038,17 @@ function startSheetDrag(event: React.PointerEvent<HTMLElement>, onClose: () => v
 let ignoreOutsideUntil = 0;
 let ignoreIframeClick = false;
 
+// Where the current press began. A press that began elsewhere (the comment box, which then re-flows the pop)
+// must not fire the button that slid under the finger by the time it lifts.
+let pressStart: { target: EventTarget | null; at: number } | null = null;
+if (typeof window !== "undefined") window.addEventListener("pointerdown", (event) => { pressStart = { target: event.target, at: performance.now() }; }, true);
+
 function activate(fn: () => void) {
   return {
     onPointerUp: (event: React.PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
+      const start = pressStart;
+      if (start && performance.now() - start.at < 3000 && start.target instanceof Node && !(event.currentTarget as Node).contains(start.target)) return;
       if ((event.target as HTMLElement).closest("input, textarea") && event.currentTarget !== event.target) return;
       (event.currentTarget as HTMLElement).dataset.acted = String(performance.now());
       event.preventDefault();
@@ -2039,6 +2057,9 @@ function activate(fn: () => void) {
       // compatibility click must not land on the iframe and dismiss the chips.
       ignoreIframeClick = true;
       ignoreOutsideUntil = performance.now() + 2000;
+      // The pop can re-flow under the finger (Save turns into a check, chips move): the touch's follow-up click
+      // must not press whatever lands there, e.g. an AI chip.
+      if (event.pointerType !== "mouse") swallowGhostClick(event.clientX, event.clientY, event.currentTarget as Element);
       fn();
     },
     onClick: (event: React.MouseEvent) => {

@@ -670,3 +670,51 @@ p, h1, h2 { margin: 0; }
   .resume-text { flex-basis: 100%; }
   .resume-actions { margin-left: auto; }
 }
+
+/* ── #tag and [[link]] suggestions: a quiet list under (Vault) or above (reader) the comment ─── */
+.link-suggest {
+  list-style: none; margin: 8px 0; padding: 4px; max-height: 232px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--card); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--read) 9%, transparent);
+  box-shadow: 0 8px 24px var(--shadow); -webkit-overflow-scrolling: touch;
+}
+.pop .link-suggest { margin: 0 0 8px; max-height: 188px; box-shadow: 0 4px 14px var(--shadow); }
+.link-suggest li, .passages .link-suggest li, .passages .link-suggest li + li { margin: 0; padding: 0; border: 0; background: none; border-radius: 0; }
+.link-suggest button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 7px 10px; border-radius: 9px;
+  text-align: left; font: inherit; font-size: 15px; color: var(--read); background: transparent; cursor: pointer; touch-action: manipulation;
+}
+@media (pointer: coarse) { .link-suggest button { min-height: 44px; } }
+.link-suggest button.on, .link-suggest button:hover { background: color-mix(in srgb, var(--hl) 28%, transparent); }
+.suggest-mark {
+  flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 13px; font-weight: 600;
+  color: color-mix(in srgb, #c08a2e 85%, var(--read)); background: color-mix(in srgb, #c08a2e 12%, transparent);
+}
+.suggest-card .suggest-mark { font-family: Newsreader, Georgia, serif; font-size: 16px; }
+.suggest-concept .suggest-mark { color: var(--pen); background: color-mix(in srgb, var(--pen) 10%, transparent); }
+.suggest-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-card .suggest-label { font-family: Newsreader, Georgia, serif; font-size: 16px; }
+.suggest-detail { flex: none; max-width: 40%; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Tags and links inside a saved comment are tappable. */
+.inline-tag, .inline-link { display: inline; padding: 0; margin: 0; border: 0; background: none; font: inherit; cursor: pointer; touch-action: manipulation; }
+.inline-tag { color: color-mix(in srgb, #c08a2e 85%, var(--read)); font-weight: 550; }
+.inline-link { color: var(--read); font-weight: 550; border-radius: 4px; padding: 0 2px; background: color-mix(in srgb, var(--hl) 30%, transparent); box-shadow: inset 0 -1px 0 color-mix(in srgb, #c08a2e 55%, transparent); }
+.inline-link::before { content: "↗ "; font-size: .8em; color: var(--muted); }
+
+/* ── Connected to: backlinks through shared #tags and [[links]] ─── */
+.connected { margin: 14px 0 0 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--read) 7%, transparent); }
+.connected-label { display: block; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.connected ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.passages .connected li, .passages .connected li + li { padding: 0; border: 0; background: none; border-radius: 0; }
+.connection {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; margin-left: -8px; border-radius: 8px;
+  text-align: left; background: transparent; color: var(--read); font: inherit; cursor: pointer; touch-action: manipulation;
+}
+@media (pointer: coarse) { .connection { min-height: 44px; } }
+.connection:hover { background: color-mix(in srgb, var(--read) 4%, transparent); }
+.connection-title { flex: 1; min-width: 0; font-family: Newsreader, Georgia, serif; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connection-title::before { content: "❝ "; color: color-mix(in srgb, #c08a2e 70%, transparent); }
+.connection-via { flex: none; max-width: 45%; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connected-more { margin-top: 4px; font-size: 13px; }
+.passages li.focused { animation: card-focus 1.6s ease-out; }
+@keyframes card-focus { 0%, 40% { box-shadow: 0 0 0 2px color-mix(in srgb, #c08a2e 70%, transparent); background: color-mix(in srgb, var(--hl) 22%, var(--card)); } 100% { box-shadow: 0 0 0 0 transparent; } }

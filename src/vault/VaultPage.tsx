@@ -7,6 +7,8 @@ import { inkBounds } from "../../shared/ink";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
+import { cardTitle, commentParts, connections } from "../../shared/links";
+import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book";
 const KINDS: { id: Kind; label: string }[] = [
@@ -38,6 +40,11 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   // How many rows are rendered, per view (query + filters); a new view starts small.
   const [paging, setPaging] = useState({ view: "", count: PAGE });
   const searchRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const suggestNote = useLinkSuggest({ value: draft, setValue: setDraft, field: noteRef, excludeId: editing });
+  // Which card's "Connected to" list is opened in full, and which card was just jumped to.
+  const [moreLinks, setMoreLinks] = useState("");
+  const [focused, setFocused] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
 
@@ -142,6 +149,35 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
   }, [items]);
 
+  // Cards connected by a [[link]] (either way), the same [[concept]], or a shared #tag.
+  const linked = useMemo(() => connections(items || []), [items]);
+
+  /** Show one card: clear the search and filters, render enough rows, scroll to it and flash it. */
+  function focusCard(id: string) {
+    setQuery("");
+    setSourceFilter("");
+    setKinds([]);
+    setPaging({ view: `\u0000\u0000\u0000${order}`, count: Math.max(PAGE, (items || []).length) });
+    setFocused(id);
+    let tries = 0;
+    const find = () => {
+      const node = listRef.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
+      if (node) { node.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
+      if (tries++ < 20) requestAnimationFrame(find);
+    };
+    requestAnimationFrame(find);
+    window.setTimeout(() => setFocused((value) => (value === id ? "" : value)), 1800);
+  }
+
+  /** A [[link]] in a comment: its card if it names one, else search for the concept. */
+  function followLink(name: string) {
+    const lower = name.toLowerCase();
+    const card = (items || []).find((item) => cardTitle(item.text).toLowerCase() === lower)
+      || (lower.length >= 8 ? (items || []).find((item) => cardTitle(item.text).toLowerCase().startsWith(lower)) : undefined);
+    if (card) focusCard(card.id);
+    else setQuery(`"${name}"`);
+  }
+
   useEffect(() => { setActive(0); setKeyboard(false); }, [query, sourceFilter, kinds, order]);
 
   // Render more as the reader scrolls (2,000 entries stay smooth).
@@ -190,6 +226,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
   async function patch(item: Highlight, change: Partial<Highlight>) {
     const next = { ...item, ...change, updatedAt: Date.now() };
     await putHighlight(next);
+    linkWorldChanged();
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
@@ -221,7 +258,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
     const mark = (text: string) => <Marked text={text} terms={terms} />;
     const source = titles.get(item.bookId);
     return (
-      <li key={item.id} data-testid="vault-item" data-index={position} className={position === active && filtering && keyboard ? "active" : undefined}>
+      <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id} className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : ""].filter(Boolean).join(" ") || undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
         <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
           <span>{mark(item.text)}</span>
@@ -234,11 +271,15 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
         </div>
         {editing === item.id ? (
           <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); }}>
-            <textarea autoFocus value={draft} aria-label="Comment" placeholder="Your comment — #tags work" onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
+            <textarea ref={noteRef} autoFocus value={draft} aria-label="Comment" placeholder="Your comment — #tags and [[links]] work" autoCapitalize="sentences"
+              onChange={(event) => { setDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); }}
+              onSelect={() => suggestNote.refresh()}
+              onBlur={() => suggestNote.close()}
+              onKeyDown={(event) => { if (suggestNote.onKeyDown(event)) return; if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
+            {suggestNote.list}
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
-        ) : item.note ? <p className="item-note" data-testid="item-comment">{mark(item.note)}</p> : null}
+        ) : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
@@ -255,6 +296,7 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
             )}
           </div>
         ) : null}
+        {renderConnected(item)}
         {item.answer?.text ? (
           <details className="item-answer" open={Boolean(terms.length && (hasTerm(item.answer.text, terms) || item.thread?.some((turn) => hasTerm(`${turn.q} ${turn.a}`, terms))))}>
             <summary>{item.answer.label}</summary>
@@ -268,6 +310,40 @@ export function VaultPage({ books, onBack, onJump }: { books: BookRecord[]; onBa
           </details>
         ) : null}
       </li>
+    );
+  }
+
+  function renderComment(note: string, mark: (text: string) => ReactNode) {
+    return commentParts(note).map((part, index) => {
+      if (part.kind === "tag") return <button key={index} type="button" className="inline-tag" data-testid="comment-tag" onClick={() => toggleTag(part.value)}>{mark(part.text)}</button>;
+      if (part.kind === "link") return <button key={index} type="button" className="inline-link" data-testid="comment-link" onClick={() => followLink(part.value)}>{mark(part.value)}</button>;
+      return <span key={index}>{mark(part.text)}</span>;
+    });
+  }
+
+  function renderConnected(item: Highlight) {
+    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id));
+    if (!all.length) return null;
+    const shown = moreLinks === item.id ? all : all.slice(0, 3);
+    return (
+      <div className="connected" data-testid="connected">
+        <span className="connected-label">Connected to</span>
+        <ul>
+          {shown.map((row) => {
+            const other = byId.get(row.id)!;
+            const via = row.via.map((how) => (how === "link" ? "linked" : how)).join(" · ");
+            return (
+              <li key={row.id}>
+                <button type="button" className="connection" data-testid="connection" onClick={() => focusCard(row.id)}>
+                  <span className="connection-title">{cardTitle(other.text)}</span>
+                  <span className="connection-via">{via}{other.bookId !== item.bookId ? ` · ${titles.get(other.bookId)?.title || other.sourceTitle || ""}` : ""}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {all.length > 3 ? <button type="button" className="quiet connected-more" onClick={() => setMoreLinks((value) => (value === item.id ? "" : item.id))}>{moreLinks === item.id ? "Show fewer" : `${all.length - 3} more`}</button> : null}
+      </div>
     );
   }
 

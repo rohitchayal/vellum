@@ -92,7 +92,7 @@ test("Save to Vault is a chip; it keeps the answer, its follow-ups and the reade
   await item.getByRole("button", { name: "Save", exact: true }).click();
   await expect(item.getByTestId("item-comment")).toHaveText("Edited later #irony #opening");
   await page.getByTestId("vault-filter").click();
-  await page.getByRole("button", { name: "#opening" }).click();
+  await page.getByTestId("tag-chip").filter({ hasText: "#opening" }).first().click();
   await expect(item).toHaveCount(1);
 });
 
