@@ -2,6 +2,8 @@ import { SyncStatus } from "../sync/SyncStatus";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
+import { offerResume, percentLabel } from "../../shared/resume";
+import { deviceId, deviceName } from "../sync/device";
 import { contextWindow, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
@@ -9,7 +11,7 @@ import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolve
 import { tidyDocument } from "./tidy";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Settings } from "../storage/db";
+import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
@@ -183,6 +185,17 @@ export function ReaderPage({
   const [keptMode, setKeptMode] = useState<"menu" | "open">("open");
   // Articles scroll: how far down (0..1), for the progress line.
   const [scrolled, setScrolled] = useState(0);
+  // The synced place: what the library shows, the same number on every device.
+  const [percent, setPercent] = useState(book.progress || 0);
+  // Positions are written only after a real move, so merely opening a book never overwrites a newer place
+  // saved on another device. Automatic placements (opening, reflow, programmatic scroll) do not count.
+  const placeRef = useRef<{ locator?: Locator; progress: number }>({ locator: book.locator, progress: book.progress || 0 });
+  const moved = useRef(false);
+  const opening = useRef(true);
+  const placedAt = useRef(0);
+  const userScrolled = useRef(false);
+  const [elsewhere, setElsewhere] = useState<{ locator: Locator; progress: number } | null>(null);
+  const dismissedAt = useRef(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
   const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void }>(null!);
@@ -283,7 +296,9 @@ export function ReaderPage({
         setPage(target);
         setLayoutVersion((value) => value + 1);
         window.__vellumPerf = { ...(window.__vellumPerf || {}), reflowMs: Math.round(performance.now() - started), reflowPages: measured.pages };
-        void remember(c.spineIndex, offsetAt(target, measured.pages), chapterTitle, layout.current.chars);
+        placedAt.current = performance.now();
+        userScrolled.current = false;
+        void remember(c.spineIndex, offsetAt(target, measured.pages), chapterTitle, layout.current.chars, { auto: true });
         onlyIfResized = false;
       } while (reflowAgain.current);
     };
@@ -335,14 +350,19 @@ export function ReaderPage({
       }
       const target = jump ? await getHighlight(jump).catch(() => undefined) : undefined;
       if (target && target.bookId === book.id) {
+        opening.current = false;
         await jumpTo(target, started);
         window.history.replaceState({}, "", `/read/${encodeURIComponent(book.id)}`);
         return;
       }
       // The position another device saved may have arrived since the library was read.
-      const where = (await getBook(book.id).catch(() => undefined))?.locator ?? book.locator;
+      const fresh = await getBook(book.id).catch(() => undefined);
+      const where = fresh?.locator ?? book.locator;
+      placeRef.current = { locator: where, progress: fresh?.progress ?? book.progress ?? 0 };
+      setPercent(placeRef.current.progress);
       const index = where?.spineIndex ?? spineIndex;
       await showChapter(index, where?.charOffset ?? 0, started);
+      opening.current = false;
     })().catch((error) => setNotice(error instanceof Error ? error.message : "The book could not be opened."));
     return () => { cancel = true; };
     // Open once per book. Chapter changes call showChapter directly.
@@ -504,6 +524,22 @@ export function ReaderPage({
     return { surroundingText, story };
   }
 
+  // Another device moved on in this book while it is open here: offer (never force) to continue from there.
+  useEffect(() => {
+    if (!ready) return;
+    const onSynced = async (event: Event) => {
+      if (!(event as CustomEvent).detail?.books) return;
+      const fresh = await getBook(book.id).catch(() => undefined);
+      if (!fresh?.locator) return;
+      const here = placeRef.current;
+      if (!offerResume({ place: here.locator, progress: here.progress }, { place: fresh.locator, progress: fresh.progress }, deviceId(), dismissedAt.current)) return;
+      setElsewhere({ locator: fresh.locator, progress: fresh.progress });
+    };
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, book.id]);
+
   // A highlight made (or deleted, or edited) on another device shows up here without reopening the book.
   useEffect(() => {
     if (!ready) return;
@@ -664,7 +700,9 @@ export function ReaderPage({
           apply(frame, index);
           setReady(true);
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };
-          void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length);
+          placedAt.current = performance.now();
+        userScrolled.current = false;
+          void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length, { auto: opening.current });
           resolve();
         };
         // Measure with the final fonts (a swap after measuring would shift every page).
@@ -1250,15 +1288,51 @@ export function ReaderPage({
     window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
   }
 
-  async function remember(index: number, offset: number, title: string, chars: number) {
+  async function remember(index: number, offset: number, title: string, chars: number, how: { auto?: boolean; fraction?: number } = {}) {
     const before = book.spine.slice(0, index).reduce((sum, item) => sum + item.chars, 0);
     const total = book.spine.reduce((sum, item) => sum + item.chars, 0) || 1;
-    const progress = bookFraction(before, chars, offset, total);
+    const progress = how.fraction ?? bookFraction(before, chars, offset, total);
+    const last = placeRef.current.locator;
+    if (how.auto && !moved.current) return; // keep showing the synced place until the reader moves
+    if (last && last.spineIndex === index && last.charOffset === offset && Math.abs(placeRef.current.progress - progress) < 0.0005) return;
+    if (!how.auto) moved.current = true;
     // Reading on from a book you marked unread puts it back under Reading.
     const resume = book.read === false && Math.abs(progress - book.progress) > 0.001 ? { read: undefined } : {};
-    const next = { ...book, progress, locator: { spineIndex: index, charOffset: offset, chapterTitle: title }, ...resume };
+    const locator: Locator = { spineIndex: index, charOffset: offset, chapterTitle: title, at: Date.now(), device: deviceName(), deviceId: deviceId() };
+    placeRef.current = { locator, progress };
+    setPercent(progress);
+    setElsewhere(null);
+    const next = { ...book, progress, locator, ...resume };
     onBook(next);
-    await patchBook(book.id, { progress, locator: next.locator, ...resume });
+    await patchBook(book.id, { progress, locator, ...resume });
+  }
+
+  function agoLabel(at?: number): string {
+    if (!at) return "";
+    const minutes = Math.round((Date.now() - at) / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} h ago`;
+    return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  }
+
+  /** Go to the place another device saved (the "Continue" button). */
+  async function continueThere() {
+    const there = elsewhere;
+    if (!there) return;
+    setElsewhere(null);
+    dismissedAt.current = there.locator.at || Date.now();
+    placeRef.current = { locator: there.locator, progress: there.progress };
+    setPercent(there.progress);
+    onBook({ ...book, progress: there.progress, locator: there.locator });
+    moved.current = false;
+    await showChapter(there.locator.spineIndex, there.locator.charOffset);
+  }
+
+  function stayHere() {
+    dismissedAt.current = elsewhere?.locator.at || Date.now();
+    setElsewhere(null);
   }
 
   /** Open the chapter that holds a kept passage, turn to its page, and flash it. */
@@ -1525,6 +1599,8 @@ export function ReaderPage({
     setScrolled(Math.min(1, Math.max(0, top / room)));
     const fractional = top / height;
     pageRef.current = fractional;
+    // A scroll right after the app placed the page is the app's own; later ones are the reader's.
+    if (delta && Math.abs(top - Number(scroller.dataset.appTop ?? Number.NaN)) >= 2) userScrolled.current = true;
     if (!selectionRef.current) { if (delta > 2) setChrome(false); else if (delta < -12) setChrome(true); }
     if (delta) setSelection((prev) => (prev ? { ...prev, top: prev.top - delta, bottom: prev.bottom - delta } : prev));
     window.clearTimeout(scrollSave.current);
@@ -1539,7 +1615,10 @@ export function ReaderPage({
       const c = chunk.current;
       const first = anchorRef.current as { offset: number } | null;
       const offset = first ? Math.min(c.plainLength, Math.round(((c.textStart + first.offset) / c.fullLength) * c.plainLength)) : offsetAt(fractional, pagesNow);
-      void remember(spineIndexRef.current, offset, chapterTitle, layout.current.chars);
+      // The end of the article is 100% on every screen (the first character on screen differs by screen size).
+      const atEnd = top >= room - 2 && spineIndexRef.current === book.spine.length - 1 && c.index >= c.count - 1;
+      const auto = opening.current || !userScrolled.current;
+      void remember(spineIndexRef.current, offset, chapterTitle, layout.current.chars, { auto, fraction: atEnd ? 1 : undefined });
     }, 250);
   }
 
@@ -1838,7 +1917,7 @@ export function ReaderPage({
       </div>
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
         <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
-        <div className="page-label" data-testid="page-label">{ready ? (article ? `${Math.round(scrolled * 100)}%` : `Page ${page + 1}`) : "Opening"}</div>
+        <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>
       </footer>
       <Boundary name="selection" onError={() => closeSelection()}>{popover}</Boundary>
       <div className="ink-layer" aria-hidden="true">
@@ -1876,6 +1955,18 @@ export function ReaderPage({
         >
           <span>{toast.text}</span>
           {toast.undo ? <button type="button" data-testid="toast-undo" {...activate(() => { const undo = toast.undo; dismissToast(); undo?.(); })}>Undo</button> : null}
+        </div>
+      ) : null}
+      {elsewhere && !inkTarget && !popPos?.sheet && !selection ? (
+        <div className="resume" role="dialog" aria-label="Continue reading" data-testid="resume" style={{ bottom: `calc(${toast ? 96 : 46}px + env(safe-area-inset-bottom))` }}>
+          <div className="resume-text">
+            <strong>Continue from {elsewhere.progress >= 0.005 ? percentLabel(elsewhere.progress) : "the beginning"} on {elsewhere.locator.device || "your other device"}?</strong>
+            <span>{[book.spine.length > 1 ? elsewhere.locator.chapterTitle : "", agoLabel(elsewhere.locator.at)].filter(Boolean).join(" · ")}</span>
+          </div>
+          <div className="resume-actions">
+            <button type="button" className="resume-stay" data-testid="resume-stay" {...activate(stayHere)}>Stay</button>
+            <button type="button" className="resume-go" data-testid="resume-go" {...activate(() => void continueThere())}>Continue</button>
+          </div>
         </div>
       ) : null}
       {inkNotice ? <div className="ink-notice" role="status" data-testid="ink-notice">{inkNotice}</div> : null}

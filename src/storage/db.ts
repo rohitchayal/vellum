@@ -3,7 +3,7 @@ import type { VaultItem } from "../../shared/vault";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
 
-export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string };
+export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string; at?: number; device?: string; deviceId?: string };
 
 export type BookRecord = {
   id: string;

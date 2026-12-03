@@ -107,6 +107,7 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   if (flow.dataset.scroll === "1") {
     const measured = layoutScroll(scroller, flow, style, baseSides, measure);
     scroller.scrollTop = keepTop;
+    scroller.dataset.appTop = String(scroller.scrollTop); // the app's own scroll, not the reader's
     return measured;
   }
   const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
@@ -176,8 +177,10 @@ export function isScrolling(frame: HTMLIFrameElement): boolean {
 export function showPage(frame: HTMLIFrameElement, page: number, column: number, gap: number): void {
   const scroller = frame.contentDocument?.getElementById("scroller");
   if (!scroller) return;
-  if (isScrolling(frame)) scroller.scrollTop = Math.max(0, page) * column;
-  else scroller.scrollLeft = Math.max(0, page) * (column + gap);
+  if (isScrolling(frame)) {
+    scroller.scrollTop = Math.max(0, page) * column;
+    scroller.dataset.appTop = String(scroller.scrollTop); // the app's own scroll, not the reader's
+  } else scroller.scrollLeft = Math.max(0, page) * (column + gap);
 }
 
 export function pageFromOffset(offset: number, chars: number, pages: number): number {

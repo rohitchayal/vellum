@@ -84,6 +84,13 @@ function Screens() {
   // Back from the reader: pick up settings changed elsewhere meanwhile.
   useEffect(() => {
     if (!readMatch && !saveTimer.current) void getSettings().then(setSettings);
+    // ...and the newest reading place of every book (another device may have read on while this one was open).
+    if (!readMatch) {
+      void listBooks().then((rows) => setBooks((old) => rows.map((row) => {
+        const mine = old?.find((item) => item.id === row.id);
+        return mine && (mine.locator?.at || 0) > (row.locator?.at || 0) ? mine : row;
+      }))).catch(() => undefined);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(readMatch)]);
   const bookId = readMatch ? decodeURIComponent(readMatch[1]) : undefined;
