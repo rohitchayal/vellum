@@ -1,4 +1,4 @@
-import { expect, type Page } from "playwright/test";
+import { expect, type Locator, type Page } from "playwright/test";
 
 export const ANSWER = "Austen opens with irony: the 'universal truth' is really what ambitious families want to believe about rich single men.";
 
@@ -120,5 +120,41 @@ export async function selectionRect(page: Page) {
     const hook = (window as Window & { __vellumSelRect?: { top: number; bottom: number; left: number; right: number } }).__vellumSelRect;
     if (hook) return hook;
     throw new Error("no selection");
+  });
+}
+
+/** Real touch (or a pointer/touch sequence if the engine has no touchscreen). Never use locator.click() for iOS regressions. */
+export async function tapControl(page: Page, locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("control is not visible");
+  const x = box.x + box.width / 2;
+  const y = box.y + Math.min(box.height / 2, 18);
+  await tapPoint(page, x, y);
+}
+
+export async function tapPoint(page: Page, x: number, y: number) {
+  if (page.touchscreen) {
+    await page.touchscreen.tap(x, y);
+    return;
+  }
+  await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    if (!el) throw new Error(`no element at ${x},${y}`);
+    for (const type of ["pointerdown", "touchstart", "pointerup", "touchend", "click"] as const) {
+      if (type.startsWith("touch")) {
+        const touch = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [touch], changedTouches: [touch] }));
+      } else {
+        el.dispatchEvent(new PointerEvent(type === "click" ? "click" : type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: "touch", button: 0 }));
+      }
+    }
+  }, { x, y });
+}
+
+export async function highlightCount(page: Page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector("iframe")!;
+    const view = frame.contentWindow as unknown as { CSS?: { highlights?: { get: (name: string) => { size: number } | undefined } } };
+    return view.CSS?.highlights?.get("vellum")?.size || 0;
   });
 }

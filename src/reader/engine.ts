@@ -21,9 +21,11 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;}
+    img,svg,video,iframe,table,pre{max-width:100%;height:auto;} pre,code{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto;}
+    table{display:block;overflow-x:auto;}
     ${scroll
-      // Articles: one continuous column that scrolls vertically (momentum on iOS).
-      ? "#scroller{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;} #flow{height:auto;padding-bottom:40vh;}"
+      // Articles: vertical scroll only. Clip horizontal overflow (do not change the page margins).
+      ? "html,body{overflow-x:clip;overscroll-behavior-x:none;} #scroller{overflow-x:clip;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overscroll-behavior-x:none;touch-action:pan-y;} #flow{height:auto;padding-bottom:40vh;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;}"
       // Books: horizontal page swipes are ours; vertical pans and pinch stay with the browser.
       : "html,body,#scroller{touch-action:pan-y pinch-zoom;}"}
     ${dropCap ? "#flow p:first-of-type::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
@@ -212,9 +214,23 @@ export function rangeFromOffsets(root: HTMLElement, start: number, end: number):
 
 export function paintHighlights(frame: HTMLIFrameElement, ranges: Range[]): void {
   const doc = frame.contentDocument;
-  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void } } }) | null;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void } } }) | null;
   if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
-  view.CSS.highlights.set("vellum", new view.Highlight(...ranges));
+  // WebKit can leave a previous ::highlight painted if we only set an empty Highlight.
+  view.CSS.highlights.delete("vellum");
+  if (ranges.length) view.CSS.highlights.set("vellum", new view.Highlight(...ranges));
+  forceHighlightPaint(doc);
+}
+
+/** Nudge WebKit to apply CSS Highlight changes immediately. */
+function forceHighlightPaint(doc: Document) {
+  const flow = doc.getElementById("flow") || doc.body;
+  if (!flow) return;
+  const style = flow.style;
+  const prev = style.transform;
+  style.transform = prev ? `${prev} translateZ(0)` : "translateZ(0)";
+  void flow.offsetHeight;
+  style.transform = prev;
 }
 
 export function surrounding(root: HTMLElement, start: number, end: number): string {

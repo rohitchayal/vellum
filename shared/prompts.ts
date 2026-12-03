@@ -53,7 +53,7 @@ const TASK: Record<Intent, string> = {
   explain: "Explain the selected text in plain, everyday words, as to a smart 14-year-old. Two or three short sentences, under 60 words.",
   learn: "Give background the text takes for granted but does not explain (history, law, custom, a term, a reference). Write exactly two short parts: start with 'Background:' for the outside knowledge (one or two sentences, well-established facts only), then 'In the text:' with one sentence tying it to this passage. Under 70 words in total.",
   why: "Say why this passage matters in the book, in under 50 words.",
-  example: "Give one concrete, everyday modern example that makes the idea in the selected text clear. One or two sentences, under 50 words.",
+  example: "Give one concrete, vivid, everyday scenario that shows the idea in action — a mini-story, not an explanation. Start with 'Picture this:' or 'Say you…'. One to three sentences, under 60 words, grounded in the selected passage. Do not restate or paraphrase the idea as a general claim; show a specific person in a specific moment. This must be clearly different from a simple explanation.",
   freeform: "Answer the reader's question about the page they are on, in under 70 words.",
   followup: "Answer the reader's follow-up about the selected text, building on the conversation above without restating it. If they ask for it simpler or shorter, use at most two short sentences in everyday words. Otherwise under 60 words unless they ask for more.",
 };

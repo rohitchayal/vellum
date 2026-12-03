@@ -85,7 +85,7 @@ describe("companion context", () => {
     expect(window.length).toBeLessThan(9_000);
     const prompt = userPrompt({ intent: "example", bookTitle: "B", bookAuthor: "A", chapterTitle: "C", selectedText: "TARGET", surroundingText: window, storySoFar: "Chapter 1: things happened." });
     expect(prompt).toContain("Story so far");
-    expect(prompt).toContain("concrete, everyday modern example");
+    expect(prompt).toContain("mini-story, not an explanation");
     expect(estimateTokens(prompt)).toBeLessThan(2_600);
   });
 });

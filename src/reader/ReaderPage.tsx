@@ -166,7 +166,7 @@ export function ReaderPage({
   const [scrolled, setScrolled] = useState(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -744,6 +744,8 @@ export function ReaderPage({
     };
     const selecting = () => Boolean(doc.getSelection()?.toString().trim());
     doc.addEventListener("pointerdown", (event) => {
+      // A real new press on the page can dismiss again; leftover clicks have no new pointerdown.
+      if (event.pointerType === "touch" || event.pointerType === "pen") ignoreIframeClick = false;
       if (event.pointerType !== "touch" || !event.isPrimary) return;
       cancelAnimationFrame(settle);
       touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, base: pageRef.current * step(), swiping: false, samples: [[event.clientX, performance.now()]] };
@@ -809,8 +811,12 @@ export function ReaderPage({
       if (start?.swiping) animateTo(start.base, () => undefined);
     });
     const tapAt = (x: number, y: number) => {
+      // iOS can deliver a touch over a position:fixed popover to the iframe underneath.
+      if (live.current.overPop(x, y)) return;
       if (selecting()) return;
       if (live.current.hasSelection()) {
+        // A leftover click after a pop button (answer X) must not dismiss the chips.
+        if (ignoreIframeClick || performance.now() < ignoreOutsideUntil) return;
         last = "";
         live.current.closeSelection();
         return;
@@ -951,11 +957,16 @@ export function ReaderPage({
     startInk(item, anchor, undefined, phone ? "pad" : "page");
   }
 
+  function dismissToast() {
+    window.clearTimeout(toastTimer.current);
+    setToast(null);
+  }
+
   function showToast(text: string, undo?: () => void) {
     window.clearTimeout(toastTimer.current);
     const id = Date.now();
     setToast({ id, text, undo });
-    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), 6000);
+    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), 5000);
   }
 
   /** Take a kept passage off the page immediately, then persist the tombstone. Undo puts it back. */
@@ -964,20 +975,19 @@ export function ReaderPage({
     highlightsRef.current = rows;
     setHighlights(rows);
     closeSelection();
+    // Repaint immediately; do not bump layoutVersion (that reflows the whole chapter and feels laggy).
     repaint(frameRef.current, spineIndexRef.current, rows);
-    setLayoutVersion((value) => value + 1);
     showToast(undoText, () => restoreKept(item));
     void deleteHighlight(item.id);
   }
 
   function restoreKept(item: Highlight) {
-    setToast(null);
+    dismissToast();
     const back = { ...item, deleted: false, updatedAt: Date.now() };
     const rows = [...highlightsRef.current.filter((row) => row.id !== item.id), back];
     highlightsRef.current = rows;
     setHighlights(rows);
     repaint(frameRef.current, spineIndexRef.current, rows);
-    setLayoutVersion((value) => value + 1);
     void putHighlight(back);
   }
 
@@ -1196,8 +1206,7 @@ export function ReaderPage({
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
-      // The dictionary line still stands if the nuance fails.
-      if (live()) setAsk((prev) => (prev ? (prev.local ? { ...prev, streaming: false } : { ...prev, streaming: false, error: message }) : prev));
+      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, error: message } : prev));
     }
     // Make the next tap richer without making this one wait.
     void backfillSummaries(book, spineIndex, async (index) => (await chapterParts(index)).fullText);
@@ -1405,7 +1414,12 @@ export function ReaderPage({
       data-testid="chips"
       role="dialog"
       aria-label={menu ? "Kept passage" : "Ask about the selection"}
-      onMouseDown={(event) => { if (!/^(INPUT|TEXTAREA)$/.test((event.target as HTMLElement).tagName)) event.preventDefault(); }}
+      onMouseDown={(event) => {
+        // Keep the temporary highlight, but never cancel the click on a button — iOS won't fire click
+        // after a real touch if mousedown is preventDefault'd on the control.
+        if ((event.target as HTMLElement).closest("button, input, textarea, a, [role=menuitem]")) return;
+        event.preventDefault();
+      }}
       onPointerDown={(event) => {
         // iPad: Apple Pencil on the sheet (not in the comment, where Scribble turns writing into text)
         // writes a handwritten note for this passage straight away. No button needed.
@@ -1417,21 +1431,27 @@ export function ReaderPage({
     >
       {menu && saved ? (
         <div className="kept-menu" data-testid="kept-menu" role="menu">
-          <button role="menuitem" onClick={() => void removeKept(saved)} data-testid="kept-delete" className="danger">Delete</button>
-          <button role="menuitem" onClick={() => { focusComment.current = true; setKeptMode("open"); }}>{saved.note ? "Edit comment" : "Comment"}</button>
-          <button role="menuitem" onClick={() => setKeptMode("open")}>Ask</button>
-          {onVault ? <button role="menuitem" onClick={onVault}>Open in Vault</button> : null}
+          <button type="button" role="menuitem" {...activate(() => removeKept(saved))} data-testid="kept-delete" className="danger">Delete</button>
+          <button type="button" role="menuitem" {...activate(() => { focusComment.current = true; setKeptMode("open"); })}>{saved.note ? "Edit comment" : "Comment"}</button>
+          <button type="button" role="menuitem" {...activate(() => setKeptMode("open"))}>Ask</button>
+          {onVault ? <button type="button" role="menuitem" {...activate(onVault)}>Open in Vault</button> : null}
         </div>
       ) : null}
       {menu ? null : <>
       <div className="pop-chips">
         {chips.map((chip) => (
-          <button key={chip.id} className={chipAsk?.intent === chip.id ? "chip on" : "chip"} onClick={() => void runAsk("chip", chip.id, chip.label, selection.text)}>{chip.label}</button>
+          <button
+            key={chip.id}
+            type="button"
+            className={`chip${chipAsk?.intent === chip.id ? " on" : ""}${chipAsk?.intent === chip.id && chipAsk.streaming ? " thinking" : ""}`}
+            data-intent={chip.id}
+            {...activate(() => void runAsk("chip", chip.id, chip.label, selection.text))}
+          >{chip.label}</button>
         ))}
         {saved ? (
           <span className="chip save-chip done" data-testid="saved" role="status">Saved to Vault</span>
         ) : (
-          <button className="chip save-chip" data-testid="save-vault" onClick={() => void saveToVault()}>Save to Vault</button>
+          <button type="button" className="chip save-chip" data-testid="save-vault" {...activate(() => void saveToVault())}>Save to Vault</button>
         )}
       </div>
       {chipAsk ? (
@@ -1442,15 +1462,20 @@ export function ReaderPage({
             onPointerDown={(event) => startDismissDrag(event, ".pop", () => setAsk(null))}
           >
             <span className="pop-answer-title">{chips.find((chip) => chip.id === chipAsk.intent)?.label || "Answer"}</span>
-            <button type="button" className="icon-close" aria-label="Close answer" data-testid="close-answer" onClick={() => setAsk(null)}>
+            <button type="button" className="icon-close" aria-label="Close answer" data-testid="close-answer" {...activate(() => setAsk(null))}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
             </button>
           </div>
-          {chipAsk.error ? <p className="pop-error" data-testid="answer">{chipAsk.error}</p> : (
+          {chipAsk.error ? (
+            <div className="pop-error-row">
+              <p className="pop-error" data-testid="answer">{chipAsk.error}</p>
+              <button type="button" className="pop-link" data-testid="retry-answer" {...activate(() => void runAsk("chip", chipAsk.intent, chipAsk.label, selection.text))}>Retry</button>
+            </div>
+          ) : (
             <>
               {chipAsk.local ? <p className="pop-dict" data-testid="dictionary">{chipAsk.local}</p> : null}
-              {chipAsk.streaming && !chipAsk.answer ? (
-                <p className="typing" data-testid="typing" aria-label="Reading the passage"><i /><i /><i /></p>
+              {chipAsk.error ? null : chipAsk.streaming && !chipAsk.answer ? (
+                <p className="typing" data-testid="typing" aria-label="Thinking"><span className="thinking-label" data-testid="thinking">Thinking…</span><i /><i /><i /></p>
               ) : chipAsk.answer || !chipAsk.local ? (
                 <Streamed testId="answer" className={chipAsk.local ? "pop-nuance" : undefined} text={chipAsk.answer} streaming={chipAsk.streaming} />
               ) : null}
@@ -1512,7 +1537,7 @@ export function ReaderPage({
           <div className="pop-foot">
             {saved.ink ? <span className="pop-saved" data-testid="has-ink">Handwritten{saved.ink.text ? `: ${saved.ink.text}` : ""}</span> : null}
             <button className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
-            {onVault ? <button className="pop-link" onClick={onVault}>Open Vault</button> : null}
+            {onVault ? <button type="button" className="pop-link" {...activate(onVault)}>Open Vault</button> : null}
           </div>
         </div>
       ) : null}
@@ -1551,6 +1576,16 @@ export function ReaderPage({
     toggleChrome: () => setChrome((on) => !on),
     setChrome,
     scrolled: onArticleScroll,
+    overPop: (x, y) => {
+      const pop = popRef.current;
+      const frame = frameRef.current;
+      if (!pop || !frame) return false;
+      const box = frame.getBoundingClientRect();
+      const r = pop.getBoundingClientRect();
+      const vx = box.left + x;
+      const vy = box.top + y;
+      return vx >= r.left && vx <= r.right && vy >= r.top && vy <= r.bottom;
+    },
   };
 
   return (
@@ -1629,9 +1664,21 @@ export function ReaderPage({
         </Boundary>
       ) : null}
       {toast && !inkTarget ? (
-        <div className="toast" role="status" data-testid="toast" key={toast.id} style={{ bottom: `calc(${16 + keyboard}px + env(safe-area-inset-bottom))` }}>
+        <div
+          className="toast"
+          role="status"
+          data-testid="toast"
+          key={toast.id}
+          style={{ bottom: `calc(${16 + keyboard}px + env(safe-area-inset-bottom))` }}
+          onPointerDown={(event) => startToastDismiss(event, dismissToast)}
+          onPointerUp={(event) => {
+            if ((event.target as HTMLElement).closest("button")) return;
+            if ((event.currentTarget as HTMLElement).dataset.swiped === "1") return;
+            dismissToast();
+          }}
+        >
           <span>{toast.text}</span>
-          {toast.undo ? <button data-testid="toast-undo" onClick={() => { const undo = toast.undo; setToast(null); undo?.(); }}>Undo</button> : null}
+          {toast.undo ? <button type="button" data-testid="toast-undo" {...activate(() => { const undo = toast.undo; dismissToast(); undo?.(); })}>Undo</button> : null}
         </div>
       ) : null}
       {inkNotice ? <div className="ink-notice" role="status" data-testid="ink-notice">{inkNotice}</div> : null}
@@ -1685,8 +1732,74 @@ function startSheetDrag(event: React.PointerEvent<HTMLElement>, onClose: () => v
   startDismissDrag(event, ".sheet", onClose);
 }
 
+/**
+ * Fire once on a real pointerup (touch or mouse) or on click (keyboard / some tests), never twice.
+ * iOS Safari often never delivers click after a touch if a parent called preventDefault on mousedown.
+ */
+let ignoreOutsideUntil = 0;
+let ignoreIframeClick = false;
+
+function activate(fn: () => void) {
+  return {
+    onPointerUp: (event: React.PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if ((event.target as HTMLElement).closest("input, textarea") && event.currentTarget !== event.target) return;
+      (event.currentTarget as HTMLElement).dataset.acted = String(performance.now());
+      event.preventDefault();
+      event.stopPropagation();
+      // After a pop button fires, the pop can shrink (answer closes). A leftover
+      // compatibility click must not land on the iframe and dismiss the chips.
+      ignoreIframeClick = true;
+      ignoreOutsideUntil = performance.now() + 2000;
+      fn();
+    },
+    onClick: (event: React.MouseEvent) => {
+      const at = Number((event.currentTarget as HTMLElement).dataset.acted || 0);
+      if (at && performance.now() - at < 600) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      fn();
+    },
+  };
+}
+
+function startToastDismiss(event: React.PointerEvent<HTMLElement>, onDismiss: () => void) {
+  if ((event.target as Element).closest("button")) return;
+  const el = event.currentTarget;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  const id = event.pointerId;
+  let dx = 0;
+  let dy = 0;
+  const move = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    dx = e.clientX - startX;
+    dy = e.clientY - startY;
+    el.style.transform = `translate(calc(-50% + ${dx}px), ${Math.max(0, dy)}px)`;
+    el.style.opacity = String(Math.max(0.25, 1 - Math.hypot(dx, dy) / 140));
+  };
+  const up = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    if (Math.hypot(dx, dy) > 40) {
+      el.dataset.swiped = "1";
+      onDismiss();
+    } else {
+      el.style.transform = "";
+      el.style.opacity = "";
+    }
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
 function startDismissDrag(event: React.PointerEvent<HTMLElement>, closest: string, onClose: () => void) {
-  if (/^(BUTTON|INPUT|TEXTAREA|svg|path)$/i.test((event.target as Element).tagName)) return;
+  if ((event.target as Element).closest("button, input, textarea, a, [role=menuitem]")) return;
   const sheet = (event.currentTarget as HTMLElement).closest<HTMLElement>(closest);
   if (!sheet) return;
   const startY = event.clientY;
@@ -1738,14 +1851,26 @@ function labelled(text: string) {
 }
 
 async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string }) => void) {
-  const response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const ac = new AbortController();
+  let gotToken = false;
+  const timer = window.setTimeout(() => { if (!gotToken) ac.abort(); }, 12_000);
+  let response: Response;
+  try {
+    response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: ac.signal });
+  } catch (error) {
+    window.clearTimeout(timer);
+    if (ac.signal.aborted && !gotToken) throw new Error("That took too long. Try again.");
+    throw error;
+  }
   if (!response.ok || !response.body) {
+    window.clearTimeout(timer);
     const payload = await response.json().catch(() => ({})) as { message?: string };
     throw new Error(payload.message || "The companion could not answer.");
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  try {
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -1758,6 +1883,8 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
       const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string };
       if (data.error) throw new Error(data.error);
       if (data.delta) {
+        gotToken = true;
+        window.clearTimeout(timer);
         // Arrival times of streamed chunks (last 200), for the streaming checks.
         const trace = (window.__vellumDeltas ||= []);
         trace.push(Math.round(performance.now()));
@@ -1766,5 +1893,12 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
       }
       if (data.done) onDone?.(data);
     }
+  }
+  } catch (error) {
+    window.clearTimeout(timer);
+    if (ac.signal.aborted && !gotToken) throw new Error("That took too long. Try again.");
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
   }
 }

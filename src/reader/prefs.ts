@@ -160,15 +160,16 @@ export function frameCss(prefs: ReadingPrefs): string {
   const margins = MARGINS[prefs.margins];
   const size = Math.round(prefs.fontSize * font.scale * 10) / 10;
   return `
-    html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};}
+    html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};box-sizing:border-box;overflow-x:clip;}
+    *,*::before,*::after{box-sizing:inherit;}
     #flow{font-family:${font.stack};font-size:${size}px;line-height:${spacing.lineHeight};padding-left:${margins.side}px;padding-right:${margins.side}px;
       text-align:${prefs.justify ? "justify" : "start"};hyphens:${prefs.hyphens ? "auto" : "manual"};-webkit-hyphens:${prefs.hyphens ? "auto" : "manual"};
-      font-weight:${prefs.font === "dyslexic" ? 400 : 450};}
+      font-weight:${prefs.font === "dyslexic" ? 400 : 450};overflow-wrap:anywhere;max-width:100%;}
     p,blockquote,figure{margin-bottom:${spacing.paragraph}em;}
     ::highlight(vellum){background:${theme.hl};color:inherit;}
     ::highlight(vellum-flash){background:${theme.flash};color:inherit;}
     ::highlight(vellum-sel){background:color-mix(in srgb, ${theme.hl} 70%, transparent);color:inherit;}
-    img{${theme.night ? "filter:brightness(.88);" : ""}}
+    img,svg,video,iframe{max-width:100%;height:auto;${theme.night ? "filter:brightness(.88);" : ""}}
   `;
 }
 
