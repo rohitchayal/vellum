@@ -76,18 +76,45 @@ test("navigation: a sidebar or rail on iPad only; iPhone and laptop keep theirs"
   }
 });
 
-test("capture: one sheet from anywhere, and a capture card on Home", async ({ page }, info) => {
+test("capture: one sheet from anywhere, and a capture card on Home (not on a phone)", async ({ page }, info) => {
   await withBookAndPassage(page);
   const home = page.getByTestId("home-capture");
-  await expect(home.getByTestId("inbox-open")).toBeVisible();
-  await expect(home.getByTestId("inbox-mic")).toBeVisible();
-  await expect(home.getByTestId("inbox-photo")).toBeVisible();
-  // Home card: an idea.
-  await tap(page, home.getByTestId("inbox-open"));
-  await expect(page.getByTestId("inbox-field")).toBeFocused();
-  await page.keyboard.type("Read Persuasion next");
-  await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Idea kept");
+  if (info.project.name === "webkit-iphone") {
+    // On iPhone the floating + is the only way in: no card at the top of Home.
+    await expect(home).toHaveCount(0);
+    await expect(page.getByTestId("inbox-open")).toHaveCount(0);
+    const fab = page.getByTestId("capture-open");
+    const box = (await fab.boundingBox())!;
+    const view = page.viewportSize()!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(view.width - 12);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height - 12);
+    // Scrolled to the end, the last book clears the +.
+    await page.locator(".stage").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    const last = (await page.getByTestId("cover-card").last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(box.y);
+    await tap(page, fab);
+    const sheet = page.getByTestId("capture-sheet");
+    await expect(sheet.getByTestId("inbox-open")).toBeVisible();
+    await expect(sheet.getByTestId("inbox-mic")).toBeVisible();
+    await expect(sheet.getByTestId("inbox-photo")).toBeVisible();
+    await tap(page, sheet.getByTestId("inbox-open"));
+    await expect(page.getByTestId("inbox-field")).toBeFocused();
+    await page.keyboard.type("Read Persuasion next");
+    await tap(page, page.getByTestId("inbox-add"));
+    await expect(page.getByTestId("capture-toast")).toHaveText("Idea kept");
+    await page.screenshot({ path: `${shots}/${info.project.name}_home_fab.png` });
+  } else {
+    await expect(home.getByTestId("inbox-open")).toBeVisible();
+    await expect(home.getByTestId("inbox-mic")).toBeVisible();
+    await expect(home.getByTestId("inbox-photo")).toBeVisible();
+    // Home card: an idea.
+    await tap(page, home.getByTestId("inbox-open"));
+    await expect(page.getByTestId("inbox-field")).toBeFocused();
+    await page.keyboard.type("Read Persuasion next");
+    await tap(page, page.getByTestId("inbox-add"));
+    await expect(page.getByTestId("inbox-flash")).toHaveText("Idea kept");
+  }
   // The sheet from the Vault.
   await page.goto("/vault");
   await expect(page.getByTestId("vault")).toBeVisible();

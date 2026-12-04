@@ -21,6 +21,19 @@ export function usePadNav(): PadNav {
   return nav;
 }
 
+/** A phone-sized window (iPhone, or a narrow laptop window): the floating + is the only way into capture. */
+export function usePhoneLayout(): boolean {
+  const query = "(max-width: 699px)";
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const on = () => setPhone(media.matches);
+    media.addEventListener("change", on);
+    return () => media.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
 export type NavPlace = "library" | "vault" | "inbox" | "search" | "settings" | "other";
 
 const ICONS: Record<Exclude<NavPlace, "other">, ReactNode> = {

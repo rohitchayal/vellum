@@ -12,7 +12,7 @@ import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Set
 import { importArticle } from "./library/importArticle";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
-import { CaptureButton, CaptureSheet, SideNav, usePadNav, type NavPlace } from "./shell/Nav";
+import { CaptureButton, CaptureSheet, SideNav, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
 
@@ -78,6 +78,7 @@ function Screens() {
 
   // One capture sheet for every screen (the + button, or + Capture in the iPad sidebar).
   const pad = usePadNav();
+  const phone = usePhoneLayout() && !pad;
   const [capturing, setCapturing] = useState(false);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(0);
@@ -189,7 +190,8 @@ function Screens() {
   return frame("library",
     <LibraryPage
       onVault={pad ? undefined : () => go("/vault")}
-      capture={capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
+      // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
+      capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
       books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
     />,
   );

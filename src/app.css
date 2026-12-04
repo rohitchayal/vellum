@@ -1062,7 +1062,9 @@ html[data-theme="dark"] .reader-bar .margin-btn.on, html[data-theme="black"] .re
 .home-capture .capture-choice svg { width: 24px; height: 24px; }
 @media (max-width: 560px) { .home-capture { padding: 4px 16px 10px; } .home-capture .capture-choice { flex-direction: column; gap: 4px; min-height: 70px; font-size: 0.9375rem; } }
 .capture-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom)); margin: 0; padding: 12px 20px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 0.9375rem; font-weight: 540; box-shadow: 0 6px 20px var(--shadow); white-space: nowrap; }
-.app-shell:not(.nav-sidebar):not(.nav-rail) .stage { padding-bottom: 96px; }
+/* Room under the last row for the floating + (58 pt, 18 pt above the home indicator). */
+.app-shell:not(.nav-sidebar):not(.nav-rail) .stage { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.app-shell:not(.nav-sidebar):not(.nav-rail) .vault-body { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
 
 /* ⋯ menus (the Vault page, and each card). */
 .more-wrap { position: relative; }
