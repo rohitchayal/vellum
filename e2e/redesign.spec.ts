@@ -17,6 +17,11 @@ async function tap(page: Page, locator: Locator) {
   await locator.click();
 }
 
+/** Wait for a sheet to finish springing up, so a tap lands where the control will stay. */
+async function settled(page: Page) {
+  await page.locator("[data-testid=capture-sheet] .vsheet").evaluate((node) => Promise.all(node.getAnimations().map((a) => a.finished))).catch(() => undefined);
+}
+
 async function withBookAndPassage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => { indexedDB.deleteDatabase("vellum"); });
@@ -98,6 +103,7 @@ test("capture: one sheet from anywhere, and a capture card on Home (not on a pho
     await expect(sheet.getByTestId("inbox-open")).toBeVisible();
     await expect(sheet.getByTestId("inbox-mic")).toBeVisible();
     await expect(sheet.getByTestId("inbox-photo")).toBeVisible();
+    await settled(page);
     await tap(page, sheet.getByTestId("inbox-open"));
     await expect(page.getByTestId("inbox-field")).toBeFocused();
     await page.keyboard.type("Read Persuasion next");
@@ -122,6 +128,7 @@ test("capture: one sheet from anywhere, and a capture card on Home (not on a pho
   await tap(page, page.getByTestId("capture-open"));
   const sheet = page.getByTestId("capture-sheet");
   await expect(sheet).toBeVisible();
+  await settled(page);
   await page.screenshot({ path: `${shots}/${info.project.name}_capture_sheet.png` });
   await tap(page, sheet.getByTestId("inbox-open"));
   await page.keyboard.type("Margins are a conversation");
@@ -132,6 +139,7 @@ test("capture: one sheet from anywhere, and a capture card on Home (not on a pho
   await expect(page.getByTestId("inbox-card").filter({ hasText: "Read Persuasion next" })).toHaveCount(1);
   // Close with ✕ and with Escape.
   await tap(page, page.getByTestId("capture-open"));
+  await settled(page);
   await tap(page, page.getByTestId("capture-close"));
   await expect(sheet).toHaveCount(0);
   await tap(page, page.getByTestId("capture-open"));

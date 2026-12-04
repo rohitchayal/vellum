@@ -65,7 +65,8 @@ test("Save to Vault is a chip; it keeps the answer, its follow-ups and the reade
   expect(kept.thread).toEqual([{ q: "simpler?", a: FOLLOW_ANSWER }]);
 
   // The Vault shows all of it, and search reaches the comment, the answer and the follow-up.
-  await page.keyboard.press("Escape");
+  // (On touch, Enter in the note sheet is ✓ and has already closed it; Escape would leave the book.)
+  if (await page.getByTestId("chips").count()) await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Library/ }).first().click();
   await page.getByRole("button", { name: "Vault" }).click();
   const item = page.getByTestId("vault-item");

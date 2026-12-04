@@ -6,8 +6,10 @@ import "@fontsource-variable/newsreader/wght-italic.css";
 import { App } from "./App";
 import "./app.css";
 import { bootChrome } from "./display";
+import { watchViewport } from "./shell/sheet";
 
 bootChrome();
+watchViewport();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
 

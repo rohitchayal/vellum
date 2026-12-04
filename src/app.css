@@ -1148,3 +1148,159 @@ html[data-theme="grey"] .more-menu .danger, html[data-theme="dark"] .more-menu .
 .nav-rail .home-capture, .nav-sidebar .home-capture { padding-left: 36px; padding-right: 36px; }
 .nav-sidebar .app-mark { display: none; }
 .item-answer summary::before { content: "AI\00a0·\00a0"; }
+
+/* ── Sheets, the iOS way (sheet.tsx): dim behind, rounded card, grabber, spring, keyboard-aware ── */
+:root { --spring: cubic-bezier(.32, .72, 0, 1); --sheet-radius: 38px; --sheet-bg: var(--card); }
+html.scroll-locked, html.scroll-locked body { overscroll-behavior: none; }
+.vsheet-layer { position: fixed; z-index: 60; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); display: flex; align-items: flex-end; justify-content: center; pointer-events: none; }
+.vsheet-backdrop, .note-backdrop { position: fixed; inset: -200px 0; background: rgba(8, 6, 4, .34); pointer-events: auto; touch-action: none; animation: vsheet-fade .32s ease-out both; }
+html[data-theme="dark"] .vsheet-backdrop, html[data-theme="black"] .vsheet-backdrop, html[data-theme="grey"] .vsheet-backdrop,
+html[data-theme="dark"] .note-backdrop, html[data-theme="black"] .note-backdrop, html[data-theme="grey"] .note-backdrop { background: rgba(0, 0, 0, .5); }
+.vsheet {
+  position: relative; pointer-events: auto; width: min(560px, 100%); max-height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 16px);
+  display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  background: var(--sheet-bg); color: var(--fg); border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
+  padding: 0 20px calc(18px + env(safe-area-inset-bottom));
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--fg) 6%, transparent), 0 -16px 48px rgba(0, 0, 0, .14);
+  animation: vsheet-up .5s var(--spring) both; transition: transform .5s var(--spring);
+}
+html.keyboard-open .vsheet { padding-bottom: 14px; }
+.vsheet-layer.closing .vsheet { animation: vsheet-down .24s cubic-bezier(.4, 0, 1, 1) both; }
+.vsheet-layer.closing .vsheet-backdrop { animation: vsheet-unfade .24s ease-in both; }
+@keyframes vsheet-up { from { transform: translate3d(0, 100%, 0); } }
+@keyframes vsheet-down { to { transform: translate3d(0, 100%, 0); } }
+@keyframes vsheet-fade { from { opacity: 0; } }
+@keyframes vsheet-unfade { to { opacity: 0; } }
+.vsheet-grab { flex: none; display: flex; justify-content: center; padding: 7px 0 3px; margin: 0 -20px; cursor: grab; touch-action: none; }
+.vsheet-grab i { width: 36px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 22%, transparent); }
+.vsheet-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 2px 0 6px; touch-action: none; }
+.vsheet-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vsheet-title h2 { font-family: Outfit, sans-serif; font-size: 1.0625rem; font-weight: 640; letter-spacing: -0.005em; color: var(--fg); white-space: nowrap; }
+.vsheet-sub { font-size: 0.9375rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vsheet-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.vsheet-round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; cursor: pointer; touch-action: manipulation; color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent); transition: transform .18s var(--spring), opacity .18s ease, background-color .18s ease; }
+.vsheet-round svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.vsheet-round.primary { background: color-mix(in srgb, var(--fg) 88%, var(--sheet-bg)); color: var(--sheet-bg); }
+.vsheet-round.primary svg { stroke-width: 2.6; }
+.vsheet-round:disabled { opacity: .28; cursor: default; }
+.vsheet-round:not(:disabled):active { transform: scale(.92); }
+.vsheet-round:focus-visible, .capture-write:focus-visible, .capture-alt-btn:focus-visible, .sheet-secondary:focus-visible { outline: 2px solid color-mix(in srgb, #c08a2e 75%, transparent); outline-offset: 2px; }
+/* Wide screens: a centred card, no grabber (a pointer has no swipe). */
+@media (min-width: 700px) {
+  .vsheet-layer { align-items: center; padding: 24px; }
+  .vsheet { width: min(560px, 100%); border-radius: 24px; padding-bottom: 20px; max-height: calc(var(--vv-h, 100dvh) - 48px); animation: vsheet-pop .34s var(--spring) both; }
+  .vsheet-layer.closing .vsheet { animation: vsheet-unpop .18s ease-in both; }
+  .vsheet-grab { padding: 4px 0 0; }
+  .vsheet-grab i { opacity: 0; }
+  @keyframes vsheet-pop { from { opacity: 0; transform: scale(.96) translate3d(0, 10px, 0); } }
+  @keyframes vsheet-unpop { to { opacity: 0; transform: scale(.97); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vsheet, .vsheet-layer.closing .vsheet { animation: vsheet-fade .18s ease-out both; transition: none; }
+  .vsheet-layer.closing .vsheet { animation-name: vsheet-unfade; }
+  .shell-main, .reader-body, .reader-bar { transition: none !important; }
+}
+
+/* iPhone: the page steps back behind a sheet (the stacked iOS look) — transform only, so it stays on the GPU. */
+@media (max-width: 699px) {
+  .shell-main, .reader-body, .reader-bar { transition: transform .5s var(--spring), border-radius .5s var(--spring), opacity .5s var(--spring); transform-origin: 50% 0; }
+  html.sheet-stacked { background: #000; }
+  html.sheet-stacked .shell-main, html.sheet-stacked .reader-body { transform: translate3d(0, calc(env(safe-area-inset-top) + 6px), 0) scale(.93); border-radius: 14px; overflow: hidden; }
+  html.sheet-stacked .reader-bar { transform: translate3d(0, calc(env(safe-area-inset-top) + 6px), 0) scale(.93); border-radius: 14px 14px 0 0; }
+  html.sheet-stacked .reader-foot { opacity: 0; }
+  html.sheet-stacked .vsheet-backdrop, html.sheet-stacked .note-backdrop { background: rgba(0, 0, 0, .28); }
+  .capture-panel { --sheet-radius: 38px; }
+}
+
+/* The capture sheet: one primary field, Voice and Photo as quiet secondaries. */
+.capture-panel .inbox { margin: 0; }
+.sheet-choices { display: flex; flex-direction: column; gap: 12px; padding-bottom: 4px; }
+.capture-write { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; min-height: 112px; padding: 16px 18px; border-radius: 20px; text-align: left; cursor: text; touch-action: manipulation; background: color-mix(in srgb, var(--fg) 4.5%, var(--sheet-bg)); color: var(--fg); transition: background-color .15s ease; }
+.capture-write:active { background: color-mix(in srgb, var(--fg) 8%, var(--sheet-bg)); }
+.capture-write-text { font-family: Newsreader, Georgia, serif; font-size: 1.25rem; line-height: 1.3; color: var(--fg); }
+.capture-write-hint { font-size: 0.9375rem; color: var(--muted); }
+.capture-alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.capture-alt-btn { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 16px; cursor: pointer; touch-action: manipulation; background: color-mix(in srgb, var(--fg) 4.5%, var(--sheet-bg)); color: var(--fg); font-size: 1rem; font-weight: 560; transition: background-color .15s ease, transform .15s var(--spring); }
+.capture-alt-btn:active { transform: scale(.98); background: color-mix(in srgb, var(--fg) 8%, var(--sheet-bg)); }
+.capture-alt-btn svg { width: 22px; height: 22px; fill: none; stroke: var(--tag); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.sheet-choices .inbox-flash { margin: 0 4px; }
+/* Writing in the sheet: a borderless field, like Notes. 17 pt+ so iOS never zooms. */
+.inbox.open.in-sheet, .capture-panel .inbox.open { padding: 0; background: transparent; border: 0; box-shadow: none; }
+.capture-panel .inbox-field { display: block; width: 100%; min-height: 120px; max-height: 40dvh; padding: 4px 0 8px; border: 0; border-radius: 0; background: transparent; outline: none; resize: none; font-family: Newsreader, Georgia, serif; font-size: max(17px, 1.0625rem); line-height: 1.45; color: var(--fg); overscroll-behavior: contain; }
+.capture-panel .inbox-field::placeholder { font-family: Outfit, sans-serif; font-size: max(17px, 1.0625rem); color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.capture-panel .inbox-note, .capture-panel .inbox-by { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: 12px 0 6px; font-size: max(16px, 1rem); }
+.capture-panel .inbox-by { border-top: 0; border-bottom: 1px solid var(--line); padding: 6px 0; flex: 1; min-width: 140px; }
+.capture-panel .inbox-kind { margin: 6px 0 4px; }
+.capture-panel .inbox-kind button[role=radio] { min-height: 36px; }
+.capture-panel .inbox-photo-preview { border: 0; background: color-mix(in srgb, var(--fg) 4.5%, var(--sheet-bg)); border-radius: 18px; }
+.capture-panel .rec { margin: 4px 0 6px; }
+.sheet-secondary-row { display: flex; justify-content: flex-start; margin-top: 8px; }
+.sheet-secondary { min-height: 44px; padding: 0 2px; font-size: 1rem; font-weight: 560; color: var(--tag); cursor: pointer; touch-action: manipulation; }
+.sheet-secondary:disabled { opacity: .45; }
+.capture-panel .link-suggest { margin-top: 6px; }
+@media (pointer: coarse) { .capture-panel .inbox-kind button[role=radio] { min-height: 44px; } }
+
+/* The note sheet over a book (Apple Books): Note · time, a round ✓, the passage, a borderless field. */
+.note-backdrop { z-index: 39; inset: -200px 0; }
+.pop.note-sheet {
+  --sheet-bg: var(--paper);
+  left: 0 !important; width: 100% !important; top: calc(var(--vv-top, 0px) + env(safe-area-inset-top) + 16px) !important; bottom: var(--kb, 0px); height: auto !important; max-height: none !important;
+  padding: 4px 20px calc(14px + env(safe-area-inset-bottom)); border: 0; border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
+  background: var(--sheet-bg); color: var(--read); box-shadow: 0 -16px 48px rgba(0, 0, 0, .16);
+  display: flex; flex-direction: column; gap: 0; overflow: auto; overscroll-behavior: contain;
+  animation: vsheet-up .5s var(--spring) both; transition: transform .45s var(--spring), top .32s var(--spring), bottom .32s var(--spring);
+}
+html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
+.pop.note-sheet .pop-head, .pop.note-sheet .pop-answer, .pop.note-sheet .pop-voice, .pop.note-sheet .pop-foot { display: none; }
+.pop.note-sheet .pop-kept { flex: 1; min-height: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 0; }
+.pop.note-sheet .pop-composer { flex: 1; min-height: 0; padding: 0; border-radius: 0; background: transparent; box-shadow: none; align-items: stretch; }
+.pop.note-sheet .pop-comment { flex: 1; min-height: 96px; height: auto !important; padding: 10px 0 0; font-family: Outfit, sans-serif; font-size: max(17px, 1.0625rem); line-height: 1.45; color: var(--read); }
+.pop.note-sheet .pop-comment::placeholder { color: color-mix(in srgb, var(--muted) 78%, transparent); opacity: 1; }
+.note-head { padding-top: 6px; }
+.note-head h2 { color: var(--read); }
+.note-quote { margin: 2px 0 4px; padding: 1px 0 1px 14px; position: relative; font-family: var(--book-font, Newsreader), Georgia, serif; font-size: 1.0625rem; line-height: 1.45; color: var(--read); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; -webkit-user-select: text; user-select: text; }
+.note-quote::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 4px; border-radius: 2px; background: color-mix(in srgb, #e3a400 78%, var(--paper)); }
+/* iPad and other touch screens wider than a phone: the same card at about 60% of the screen, above the keyboard. */
+@media (min-width: 601px) and (min-height: 501px) {
+  .pop.note-sheet { --sheet-radius: 28px; left: 50% !important; width: min(680px, 100%) !important; translate: -50% 0; top: auto !important; height: min(60dvh, calc(var(--vv-h, 100dvh) - 32px)) !important; }
+  .pop.note-sheet .pop-foot { display: flex; }
+}
+@media (prefers-reduced-motion: reduce) { .pop.note-sheet { animation: vsheet-fade .18s ease-out both; transition: none; } .vsheet-backdrop, .note-backdrop { animation: none; } }
+
+/* The companion and settings sheets on phones sit on the keyboard too. */
+@media (max-width: 800px) { .sheet { bottom: var(--kb, 0px); max-height: min(62dvh, calc(var(--vv-h, 100dvh) - 24px)); } }
+
+/* ── Premium pass (plans/premium-audit.md): calmer chrome, one button language, feedback, focus ── */
+/* Header buttons: filled, borderless pills (one shape with the shelf tabs and the sheet buttons). */
+.bar .add { border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 6.5%, transparent); font-size: 0.9375rem; font-weight: 540; padding: 0 16px; transition: background-color .15s ease, opacity .15s ease; }
+.bar .add:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.bar .add:not(.quiet-add) { background: var(--fg); color: var(--bg); }
+.view-toggle { border-radius: 999px; }
+.view-toggle button { border-radius: 999px; }
+/* Fields: filled, no outline box, like iOS search. */
+.vault-search input { border-color: transparent; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+.vault-search input:focus { border-color: transparent; background: var(--card); box-shadow: 0 0 0 2px color-mix(in srgb, #c08a2e 55%, transparent); }
+.search-row .filter-toggle { border-color: transparent; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+/* Cards: a hairline and a soft lift instead of a box border. */
+.passages li { border-color: transparent; box-shadow: 0 0 0 .5px color-mix(in srgb, var(--fg) 10%, transparent), 0 1px 3px color-mix(in srgb, var(--fg) 5%, transparent); }
+/* Unread books: no empty progress rule under the cover. */
+.cover-card[data-status="unread"] .track { visibility: hidden; }
+/* Press feedback on touch: a quick dim (opacity only, so it stays on the compositor). */
+@media (hover: none) {
+  .add, .btn, .quiet, .more-btn, .side-item, .side-capture, .shelf-tabs button, .chip, .view-toggle button, .detail-link, .filter-toggle, .icon-close, .pop-icon, .reader-actions button, .back, .theme, .font, .seg button, .step, .kept-menu button, .more-menu button, .book-menu button { transition: opacity .12s ease; }
+  .add:active, .btn:active, .quiet:active, .more-btn:active, .side-item:active, .side-capture:active, .shelf-tabs button:active, .chip:active, .view-toggle button:active, .detail-link:active, .filter-toggle:active, .icon-close:active, .pop-icon:active, .reader-actions button:active, .back:active, .theme:active, .font:active, .seg button:active, .step:active, .kept-menu button:active, .more-menu button:active, .book-menu button:active { opacity: .55; }
+}
+/* One focus ring for the keyboard (laptop, iPad with a keyboard). */
+:where(button, a[href], summary, [role="button"], [role="radio"], [role="tab"], [role="menuitem"]):focus-visible { outline: 2px solid color-mix(in srgb, #c08a2e 75%, transparent); outline-offset: 2px; }
+/* Round 2: the choices stack (not the inline Home card's grid); Quote / Idea as a quiet segmented pair. */
+.inbox.sheet-choices:not(.open) { display: flex; flex-direction: column; gap: 12px; }
+.capture-panel .inbox-kind button[role=radio] { border: 0; background: color-mix(in srgb, var(--fg) 6%, var(--sheet-bg)); color: var(--fg); padding: 0 16px; }
+.capture-panel .inbox-kind button[role=radio].on { background: var(--fg); color: var(--sheet-bg); }
+/* Round 3: on iPad the note card floats just above the keyboard (or the bottom edge), rounded all round. */
+@media (min-width: 601px) and (min-height: 501px) {
+  .pop.note-sheet { bottom: calc(var(--kb, 0px) + 14px); border-radius: var(--sheet-radius); height: min(60dvh, calc(var(--vv-h, 100dvh) - 46px)) !important; padding-bottom: 14px; box-shadow: 0 24px 60px rgba(0, 0, 0, .22), 0 0 0 .5px color-mix(in srgb, var(--read) 10%, transparent); }
+}
+.pop:not(.note-sheet) { border-radius: 18px; }
+/* Premium pass (iPad/laptop Home): the capture row loses its outline for the same hairline ring as the cards. */
+.home-capture .capture-choice { border-color: transparent; box-shadow: 0 0 0 .5px color-mix(in srgb, var(--fg) 12%, transparent), 0 1px 2px rgba(0, 0, 0, .04); transition: box-shadow .18s ease, opacity .18s ease; }
+.home-capture .capture-choice:hover { border-color: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, #c08a2e 45%, transparent), 0 2px 8px rgba(0, 0, 0, .06); }

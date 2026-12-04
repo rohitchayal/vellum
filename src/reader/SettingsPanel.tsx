@@ -52,7 +52,7 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
   return (
     <>
       <div className="settings-backdrop" data-testid="settings-backdrop" onPointerDown={(event) => { event.preventDefault(); onClose(); }} />
-      <section ref={panel} className="settings" role="dialog" aria-label="Text and display" data-testid="settings" style={dy ? { transform: `translateY(${dy}px)`, transition: "none" } : undefined}>
+      <section ref={panel} className="settings" data-sheet="" role="dialog" aria-label="Text and display" data-testid="settings" style={dy ? { transform: `translateY(${dy}px)`, transition: "none" } : undefined}>
         <div className="settings-grab" {...grab} data-testid="settings-grab" aria-hidden="true"><i /></div>
         <header className="settings-head" {...grab}>
           <span className="kicker">Text and display</span>

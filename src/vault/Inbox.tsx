@@ -7,6 +7,11 @@ import { keepImage } from "./images";
 import { RecordingBar, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
+import { SheetHeader, checkIcon, closeIcon } from "../shell/sheet";
+
+/** Inside a sheet: the header carries the title, close and the round ✓; dragging the header dismisses. */
+export type InSheet = { close: () => void; drag: (event: React.PointerEvent<HTMLElement>) => void };
+const timeNow = () => new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 export type Peek = { url: string; title: string; siteName: string; excerpt: string; readable: boolean };
 
@@ -32,7 +37,8 @@ const newId = () => `n-${Date.now().toString(36)}${Math.random().toString(36).sl
  * `big` shows the three choices (Paste or write, Voice, Photo) as large labelled buttons: the Home capture card
  * and the capture sheet use it. `onKept` hears each kept card with its short confirmation.
  */
-export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel, variant = "inline" }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void; onKept?: (card: Highlight, message: string) => void; onCancel?: () => void; variant?: "inline" | "big" }) {
+export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel, variant = "inline", sheet }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void; onKept?: (card: Highlight, message: string) => void; onCancel?: () => void; variant?: "inline" | "big"; sheet?: InSheet }) {
+  const [openedAt] = useState(timeNow);
   const [open, setOpen] = useState(false);
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [photoError, setPhotoError] = useState("");
@@ -160,7 +166,8 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
 
   if (rec.state !== "idle") {
     return (
-      <div className="inbox open recording" data-testid="inbox">
+      <div className="inbox open recording" data-testid="inbox" data-escape-local="">
+        {sheet ? <SheetHeader title="Voice note" sub={openedAt} onDrag={sheet.drag} /> : null}
         <RecordingBar rec={rec} />
       </div>
     );
@@ -168,7 +175,12 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
 
   if (photo) {
     return (
-      <div className="inbox open" data-testid="inbox">
+      <div className="inbox open" data-testid="inbox" data-escape-local="">
+        {sheet ? (
+          <SheetHeader title="Photo" sub={openedAt} onDrag={sheet.drag}>
+            <button type="button" className="vsheet-round primary" data-testid="inbox-photo-keep" aria-label="Keep image" title="Keep image" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{checkIcon}</button>
+          </SheetHeader>
+        ) : null}
         <div className="inbox-photo-preview">
           <img src={photo.url} alt="The image to keep" data-testid="inbox-photo-preview" onError={(event) => { event.currentTarget.replaceWith(Object.assign(document.createElement("div"), { className: "inbox-photo-name", textContent: photo.file.name || "Photo" })); }} />
         </div>
@@ -186,16 +198,44 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
         />
         {suggest.list}
         {photoError ? <p className="inbox-error" role="alert" data-testid="inbox-photo-error">{photoError}</p> : null}
-        <div className="inbox-actions">
-          <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(photo.url); setPhoto(null); setOpen(false); setNote(""); setPhotoError(""); }}>Cancel</button>
-          <button type="button" className="inbox-secondary" data-testid="inbox-photo-keep" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{busy === "photo" ? "Keeping…" : "Keep image"}</button>
-          {onRead ? <button type="button" className="inbox-primary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Read text"}</button> : null}
-        </div>
+        {sheet ? (
+          onRead ? (
+            <div className="sheet-secondary-row">
+              <button type="button" className="sheet-secondary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Keep and read the text"}</button>
+            </div>
+          ) : null
+        ) : (
+          <div className="inbox-actions">
+            <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(photo.url); setPhoto(null); setOpen(false); setNote(""); setPhotoError(""); }}>Cancel</button>
+            <button type="button" className="inbox-secondary" data-testid="inbox-photo-keep" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{busy === "photo" ? "Keeping…" : "Keep image"}</button>
+            {onRead ? <button type="button" className="inbox-primary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Read text"}</button> : null}
+          </div>
+        )}
       </div>
     );
   }
 
   const photoIcon = <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>;
+  if (!open && !text && sheet) {
+    return (
+      <div className="inbox sheet-choices">
+        <SheetHeader title="New capture" sub="Goes to your Vault Inbox" titleId="capture-title" onDrag={sheet.drag}>
+          <button type="button" className="vsheet-round" aria-label="Close" title="Close" data-testid="capture-close" onClick={sheet.close}>{closeIcon}</button>
+        </SheetHeader>
+        <button type="button" className="capture-write" data-testid="inbox-open" onClick={() => flushSync(() => setOpen(true))}>
+          <span className="capture-write-text">Paste or write</span>
+          <span className="capture-write-hint">A link, a quote, or an idea</span>
+        </button>
+        <div className="capture-alt">
+          <button type="button" className="capture-alt-btn" data-testid="inbox-mic" aria-label="Voice: record a voice note" onClick={() => void rec.start()}>{micIcon}<span>Voice</span></button>
+          <button type="button" className="capture-alt-btn" data-testid="inbox-photo" aria-label="Photo: add a photo or screenshot" onClick={() => picker.current?.click()}>{photoIcon}<span>Photo</span></button>
+        </div>
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
+      </div>
+    );
+  }
+
   if (!open && !text && variant === "big") {
     return (
       <div className="inbox capture-choices">
@@ -229,7 +269,22 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
   }
 
   return (
-    <div className="inbox open" data-testid="inbox">
+    <div className={sheet ? "inbox open in-sheet" : "inbox open"} data-testid="inbox" data-escape-local="">
+      {sheet ? (
+        <SheetHeader title={link ? "Link" : !guess ? "New note" : chosen === "quote" ? "Quote" : "Idea"} sub={openedAt} onDrag={sheet.drag}>
+          <button
+            type="button"
+            className="vsheet-round primary"
+            data-testid="inbox-add"
+            aria-label={link ? "Keep link" : chosen === "quote" ? "Keep quote" : "Keep idea"}
+            title={link ? "Keep link" : chosen === "quote" ? "Keep quote" : "Keep idea"}
+            disabled={link ? Boolean(busy) || peek?.state === "loading" : !guess || Boolean(busy)}
+            // Keep the keyboard up while the tap lands (iOS would blur the field first and the sheet would jump).
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => { if (link) void addLink(false); else void addText(); }}
+          >{checkIcon}</button>
+        </SheetHeader>
+      ) : null}
       <textarea
         ref={field}
         // Focused in the same tap that opened it (iOS only raises the keyboard inside the gesture).
@@ -237,18 +292,18 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
         className="inbox-field"
         data-testid="inbox-field"
         aria-label="Paste or write"
-        placeholder="Paste a link, a quote, or jot an idea"
-        rows={2}
+        placeholder={sheet ? "Paste a link, a quote, or write an idea…" : "Paste a link, a quote, or jot an idea"}
+        rows={sheet ? 3 : 2}
         value={text}
         onPaste={(event) => {
           const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith("image/"));
           if (file) { event.preventDefault(); choosePhoto(file); return; }
           setPasted(true);
         }}
-        onChange={(event) => { setText(event.target.value); if (!event.target.value.trim()) { setPasted(false); setKind(null); } event.target.style.height = "auto"; event.target.style.height = `${Math.min(220, event.target.scrollHeight)}px`; }}
+        onChange={(event) => { setText(event.target.value); if (!event.target.value.trim()) { setPasted(false); setKind(null); } event.target.style.height = "auto"; event.target.style.height = `${Math.min(sheet ? 320 : 220, event.target.scrollHeight)}px`; }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (link) void addLink(false); else void addText(); }
-          if (event.key === "Escape" && !text) setOpen(false);
+          if (event.key === "Escape" && !text) { if (sheet) event.stopPropagation(); setOpen(false); }
         }}
       />
       {link ? (
@@ -290,6 +345,13 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
           {suggest.list}
         </>
       ) : null}
+      {sheet ? (
+        link && peek?.data?.readable ? (
+          <div className="sheet-secondary-row">
+            <button type="button" className="sheet-secondary" data-testid="inbox-article" disabled={Boolean(busy)} onClick={() => void addLink(true)}>{busy === "article" ? "Saving…" : "Save as article"}</button>
+          </div>
+        ) : null
+      ) : (
       <div className="inbox-actions">
         <button type="button" className="quiet" onClick={() => { setText(""); setOpen(false); setPeek(null); setKind(null); setNote(""); setAttribution(""); onCancel?.(); }}>Cancel</button>
         {!text ? <button type="button" className="quiet" data-testid="inbox-photo-open" onClick={() => picker.current?.click()}>Image…</button> : null}
@@ -303,6 +365,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
           <button type="button" className="inbox-primary" data-testid="inbox-add" disabled={!guess || Boolean(busy)} onClick={() => void addText()}>{chosen === "quote" ? "Keep quote" : "Keep idea"}</button>
         )}
       </div>
+      )}
     </div>
   );
 }

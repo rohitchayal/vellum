@@ -88,15 +88,21 @@ test("1 · Handwrite never traps: close, Done, Escape, tap outside, and an error
   await saveKept(page);
   const view = page.viewportSize()!;
   const reachPen = async () => {
-    if (!(await page.getByTestId("handwrite").count())) {
+    if (!(await page.getByTestId("handwrite").isVisible())) {
+      // A phone's note sheet is Apple Books-clean (no footer): close it, then Handwrite from the kept passage's menu.
+      if (await page.getByTestId("note-head").isVisible()) {
+        await page.getByTestId("note-done").click();
+        await expect(page.getByTestId("chips")).toHaveCount(0);
+      }
       const at = await keptCentre(page);
       await tapAt(page, info, at.x, at.y);
+      if (phone(info)) { await page.getByTestId("kept-menu").getByRole("menuitem", { name: /handwrit/i }).click(); return; }
       await page.getByTestId("kept-menu").getByRole("menuitem", { name: /comment/i }).click();
     }
   };
   const openInk = async () => {
     await reachPen();
-    await page.getByTestId("handwrite").click();
+    if (!(await page.getByTestId("ink-session").count())) await page.getByTestId("handwrite").click();
     await expect(page.getByTestId("ink-session")).toBeVisible();
   };
   await openInk();
@@ -141,7 +147,7 @@ test("1 · Handwrite never traps: close, Done, Escape, tap outside, and an error
   await page.evaluate(() => { (window as unknown as { __vellumCrashInk: boolean }).__vellumCrashInk = true; });
   page.removeAllListeners("pageerror");
   await reachPen();
-  await page.getByTestId("handwrite").click();
+  if (await page.getByTestId("handwrite").isVisible()) await page.getByTestId("handwrite").click();
   await expect(page.getByTestId("ink-session")).toHaveCount(0);
   await expect(page.getByTestId("ink-notice")).toContainText("closed after an error");
   await expect(page.getByTestId("app-crash")).toHaveCount(0);
@@ -385,10 +391,13 @@ test("7 · Comment ready without a tap: typing goes in; no keyboard pops on touc
   await expect.poll(async () => (await stored(page))[0]?.note).toBe("wry");
   if (pad(info)) {
     // Apple Pencil on the sheet starts a handwritten note right away (no Handwrite button).
-    await page.keyboard.press("Escape");
+    if (await page.getByTestId("chips").count()) await page.keyboard.press("Escape");
     const at = await keptCentre(page);
     await tapAt(page, info, at.x, at.y);
     await page.getByTestId("kept-menu").getByRole("menuitem", { name: /comment/i }).click();
+    // The note card springs up; measure once it has settled.
+    await page.waitForTimeout(100);
+    await page.getByTestId("chips").evaluate((node) => Promise.all(node.getAnimations().map((a) => a.finished))).catch(() => undefined);
     const sheet = (await page.getByTestId("chips").boundingBox())!;
     // Write on the sheet's footer (not in the comment box, where Scribble would turn it into text).
     const foot = (await page.locator(".pop-foot").boundingBox()) || { x: sheet.x, y: sheet.y + sheet.height - 36, height: 36 };
@@ -409,7 +418,8 @@ test("8 · Tapping a kept passage: Delete (with Undo), Edit comment, Ask, Open i
   await tapAt(page, info, at.x, at.y);
   const menu = page.getByTestId("kept-menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["Delete", "Comment", "Ask", "Open in Vault"]);
+  // (A phone adds Handwrite: its note sheet has no pencil footer.)
+  await expect(menu.getByRole("menuitem")).toHaveText(phone(info) ? ["Delete", "Comment", "Handwrite", "Ask", "Open in Vault"] : ["Delete", "Comment", "Ask", "Open in Vault"]);
   if (phone(info) || pad(info)) await settle(page), await page.screenshot({ path: `${shots}/fix_kept_menu_${name(info)}.png` });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
   await expect.poll(() => painted(page)).toBe(0);

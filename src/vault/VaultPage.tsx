@@ -4,6 +4,7 @@ import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
+import { useScrollLock } from "../shell/sheet";
 import { VoiceBlock } from "../voice/Voice";
 import { transcribe } from "../voice/notes";
 import { isHeic, shownImage, uploadPreview } from "./images";
@@ -60,6 +61,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [dataOpen, setDataOpen] = useState(false);
   // The ⋯ menus: "vault" for the page menu, or a card id.
   const [menu, setMenu] = useState("");
+  // A ⋯ menu open on a touch screen: the list behind stays put until it closes.
+  useScrollLock(Boolean(menu) && window.matchMedia("(pointer: coarse)").matches);
   // iPad: the passage shown in the detail pane.
   const [selected, setSelected] = useState("");
   useEffect(() => {

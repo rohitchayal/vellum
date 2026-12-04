@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Sheet, dragToDismiss } from "./sheet";
 import { isIPad } from "../device";
 import { InboxComposer } from "../vault/Inbox";
 import type { Highlight } from "../storage/db";
@@ -86,25 +87,19 @@ export function CaptureButton({ onCapture }: { onCapture: () => void }) {
 
 /** One capture sheet for every way in: Paste or write, Voice, Photo. Kept cards go to the Vault Inbox. */
 export function CaptureSheet({ onClose, onAdded, onKept, onRead, onSaveArticle }: { onClose: () => void; onAdded: (card: Highlight) => void; onKept: (card: Highlight, message: string) => void; onRead: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string> }) {
-  const box = useRef<HTMLDivElement>(null);
+  const close = useRef<(() => void) | null>(null);
+  const card = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !(event.target as HTMLElement).closest?.(".inbox.open")) onClose(); };
-    window.addEventListener("keydown", key);
-    box.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+    card.current = document.querySelector<HTMLDivElement>(".capture-panel");
+    card.current?.querySelector<HTMLElement>("button:not(.vsheet-round)")?.focus({ preventScroll: true });
+  }, []);
+  const sheet = {
+    close: () => close.current?.(),
+    drag: (event: React.PointerEvent<HTMLElement>) => dragToDismiss(event, event.currentTarget.closest<HTMLElement>(".vsheet"), () => close.current?.()),
+  };
   return (
-    <div className="capture-scrim" data-testid="capture-sheet" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="capture-panel" role="dialog" aria-modal="true" aria-labelledby="capture-title" ref={box}>
-        <div className="capture-head">
-          <h2 id="capture-title">New capture</h2>
-          <button type="button" className="capture-close" aria-label="Close" data-testid="capture-close" onClick={onClose}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </button>
-        </div>
-        <p className="capture-sub">It goes to your Vault Inbox.</p>
-        <InboxComposer variant="big" onAdded={onAdded} onKept={(card, message) => { onKept(card, message); onClose(); }} onRead={(card) => { onClose(); onRead(card); }} onSaveArticle={onSaveArticle} />
-      </div>
-    </div>
+    <Sheet onClose={onClose} label="New capture" testId="capture-sheet" className="capture-panel" closeRef={close}>
+      <InboxComposer variant="big" sheet={sheet} onAdded={onAdded} onKept={(card, message) => { onKept(card, message); onClose(); }} onRead={(card) => { onClose(); onRead(card); }} onSaveArticle={onSaveArticle} />
+    </Sheet>
   );
 }

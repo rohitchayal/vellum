@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { paragraphsOf, passageOf, selectedPart, tidyQuote } from "../../shared/scan";
 import { putHighlight, type Highlight } from "../storage/db";
 import { readImage, shownImage, type Scan } from "./images";
+import { useScrollLock } from "../shell/sheet";
 
 /**
  * Read the text on a page photo or a screenshot, pick the passage, and keep it as a quote card.
  * The AI is called once, on tap; the reading is kept on the card, so picking again is free.
  */
 export function ScanSheet({ item, onClose, onSaved }: { item: Highlight; onClose: () => void; onSaved: (card: Highlight, message: string) => void }) {
+  useScrollLock(true);
   const [scan, setScan] = useState<Scan | null>(item.scan || null);
   const [error, setError] = useState("");
   const [chosen, setChosen] = useState<Set<number>>(new Set());
@@ -73,7 +75,7 @@ export function ScanSheet({ item, onClose, onSaved }: { item: Highlight; onClose
   const empty = scan && !paragraphs.length;
   return createPortal(
     <div className="scan-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="scan-sheet" role="dialog" aria-modal="true" aria-label="Pick the passage" data-testid="scan-sheet">
+      <div className="scan-sheet" data-sheet="" role="dialog" aria-modal="true" aria-label="Pick the passage" data-testid="scan-sheet">
         <header className="scan-head">
           <img className="scan-thumb" src={shownImage(item)} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
           <div className="scan-head-text">

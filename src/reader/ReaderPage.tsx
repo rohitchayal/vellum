@@ -1,4 +1,5 @@
 import { SyncStatus } from "../sync/SyncStatus";
+import { dragToDismiss, isScrollLocked, useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
@@ -529,9 +530,8 @@ export function ReaderPage({
       const sheetHeight = Math.round(vh * (phone ? 0.7 : 0.6));
       const sheetWidth = phone ? vw : Math.min(vw, 680);
       const sheetTop = vh - sheetHeight;
-      const room = Math.max(0, selTop - Math.max(barBottom, 0) - 8);
-      const slide = Math.round(Math.min(Math.max(0, selBottom + 14 - sheetTop), room));
-      if (slide !== shiftRef.current) { shiftRef.current = slide; setShift(slide); }
+      // The passage is quoted at the top of the sheet, so the page never slides (nothing jumps when the keyboard opens).
+      if (shiftRef.current) { shiftRef.current = 0; setShift(0); }
       setPopPos((prev) => (prev && prev.sheet && prev.left === Math.round((vw - sheetWidth) / 2) && prev.top === sheetTop && prev.width === sheetWidth && prev.maxHeight === sheetHeight ? prev : { left: Math.round((vw - sheetWidth) / 2), top: sheetTop, width: sheetWidth, below: true, maxHeight: sheetHeight, sheet: true }));
       return;
     }
@@ -1111,6 +1111,8 @@ export function ReaderPage({
     doc.addEventListener("pointermove", (event) => {
       const start = touchStart;
       if (!start || event.pointerId !== start.id || scrolling) return;
+      // A sheet is open over the page: the page stays put (a tap outside still closes the sheet).
+      if (isScrollLocked()) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       if (!start.swiping) {
@@ -1788,6 +1790,16 @@ export function ReaderPage({
 
   // Something open (a panel, a selection, writing) keeps the chrome up; otherwise it leaves after a few seconds.
   const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || !ready;
+  // A sheet or a kept passage's card is open: the page behind stays put (no scroll, no page turn, no rubber-band).
+  const noteSheetOpen = Boolean(popPos?.sheet && saved && keptMode !== "menu");
+  useScrollLock(noteSheetOpen || (coarse && Boolean(selection) && (Boolean(saved) || ask?.origin === "chip")) || (panel && narrow) || (settingsOpen && coarse));
+  // iPhone: the page steps back behind the note sheet, like a stacked iOS sheet.
+  useEffect(() => {
+    if (!noteSheetOpen || !phone) return;
+    const html = document.documentElement;
+    html.classList.add("sheet-stacked");
+    return () => html.classList.remove("sheet-stacked");
+  }, [noteSheetOpen, phone]);
   useEffect(() => {
     window.clearTimeout(chromeTimer.current);
     if (busy) {
@@ -1887,9 +1899,12 @@ export function ReaderPage({
   const pencil = (
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.4l3 3L7 16H4v-3z" /><path d="M11.8 5.2l3 3" /></svg>
   );
+  const noteSheet = Boolean(popPos?.sheet && saved && !menu);
+  const doneNote = () => { if (saved && noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); };
   const popover = selection && (chips.length || menu) ? (
     <div
       ref={popRef}
+      data-sheet=""
       className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? " note-sheet" : ""}${saved && !menu ? " kept" : ""}`}
       style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight, height: popPos?.sheet ? popPos.maxHeight : undefined }}
       data-testid="chips"
@@ -1914,11 +1929,25 @@ export function ReaderPage({
         <div className="kept-menu" data-testid="kept-menu" role="menu">
           <button type="button" role="menuitem" {...activate(() => removeKept(saved))} data-testid="kept-delete" className="danger">Delete</button>
           <button type="button" role="menuitem" {...activate(() => { focusComment.current = true; setKeptMode("open"); })}>{saved.note ? "Edit comment" : "Comment"}</button>
+          {phone ? <button type="button" role="menuitem" data-testid="kept-handwrite" {...activate(() => handwrite(saved))}>{saved.ink ? "Edit handwriting" : "Handwrite"}</button> : null}
           <button type="button" role="menuitem" {...activate(() => setKeptMode("open"))}>Ask</button>
           {onVault ? <button type="button" role="menuitem" {...activate(onVault)}>Open in Vault</button> : null}
         </div>
       ) : null}
       {menu ? null : <>
+      {noteSheet && saved ? (
+        <>
+          <div className="vsheet-head note-head" data-testid="note-head" onPointerDown={(event) => dragToDismiss(event, popRef.current, doneNote)}>
+            <div className="vsheet-title"><h2>Note</h2><span className="vsheet-sub">{new Date(saved.createdAt || Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
+            <div className="vsheet-actions">
+              <button type="button" className="vsheet-round primary" data-testid="note-done" aria-label="Done" title="Done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.2 4.2L18.5 7.5" /></svg>
+              </button>
+            </div>
+          </div>
+          <blockquote className="note-quote" data-testid="note-quote">{saved.text}</blockquote>
+        </>
+      ) : null}
       <div className="pop-head">
       <div className="pop-chips">
         {chips.map((chip) => (
@@ -2002,7 +2031,7 @@ export function ReaderPage({
               data-testid="comment"
               rows={2}
               value={noteDraft}
-              placeholder="Add a comment — #tags work"
+              placeholder={noteSheet ? "Add a note…" : "Add a note — #tags work"}
               aria-label="Comment"
               enterKeyHint="done"
               onChange={(event) => { setNoteDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
@@ -2021,14 +2050,18 @@ export function ReaderPage({
                 }
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
+                  // Return saves, puts the keyboard away and settles back to the kept passage's card
+                  // (the keyboard's own dismiss keeps the sheet; ✓, a tap outside, a swipe down or Escape close it).
                   void updateSaved({ note: noteDraft.trim() || undefined });
                   event.currentTarget.blur();
+                  setNoteOpen(false);
                 }
               }}
               onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
-              onBlur={() => { suggestNote.close(); window.clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+              // The note sheet stays open when the keyboard goes down (✓, a tap outside or a swipe down close it).
+              onBlur={() => { suggestNote.close(); window.clearTimeout(noteTimer.current); if (!noteSheet) noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
             />
-            <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(() => { if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); })}>Done</button>
+            {noteSheet ? null : <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button>}
           </div>
           {saved.voice ? (
             <div className="pop-voice" data-testid="pop-voice">
@@ -2179,6 +2212,7 @@ export function ReaderPage({
         <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
         <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>
       </footer>
+      {noteSheet ? <div className="note-backdrop" data-testid="note-backdrop" aria-hidden="true" /> : null}
       <Boundary name="selection" onError={() => closeSelection()}>{popover}</Boundary>
       <div className="ink-layer" aria-hidden="true">
         {inkMarks.map((mark) => (mark.ink.pad
@@ -2268,7 +2302,7 @@ export function ReaderPage({
       {panel && narrow ? (
         <>
           <div className="sheet-backdrop" data-testid="sheet-backdrop" onClick={closePanel} />
-          <div className="sheet" data-testid="sheet" role="dialog" aria-label="Ask about this page" style={{ bottom: keyboard }}>
+          <div className="sheet" data-testid="sheet" data-sheet="" role="dialog" aria-label="Ask about this page">
             <Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary>
           </div>
         </>

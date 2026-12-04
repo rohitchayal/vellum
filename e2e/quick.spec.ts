@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "playwright/test";
 import { mkdirSync } from "node:fs";
-import { bringIntoView, goToChapter, mockAi, openBook, select, selectionRect, tapControl as realTap, tapPoint as realPoint } from "./helpers";
+import { bringIntoView, goToChapter, mockAi, openBook, select, tapControl as realTap, tapPoint as realPoint } from "./helpers";
 import type { Locator } from "playwright/test";
 
 /** A real touch on touch profiles, a real mouse click on desktop ones. */
@@ -287,7 +287,10 @@ test("popover: a tap outside closes it; the comment box saves with Enter, Shift+
   await reopened.click();
   await reopened.fill("typed then tapped away");
   await page.waitForTimeout(600);
-  await tapPoint(page, 4, page.viewportSize()!.height * 0.2);
+  // Outside: on a phone the note sheet takes the screen, so outside is the dimmed sliver of page above it.
+  const card = (await page.getByTestId("chips").boundingBox())!;
+  const outsideY = info.project.name === "webkit-iphone" ? Math.max(2, card.y / 2) : page.viewportSize()!.height * 0.2;
+  await tapPoint(page, 4, outsideY);
   await expect(page.getByTestId("chips")).toHaveCount(0);
   await page.getByLabel(/Library/).first().click();
   await page.getByRole("button", { name: "Vault" }).click();
@@ -311,8 +314,9 @@ test("note box: a bottom sheet on touch screens (70% phone, 60% tablet), a bigge
   const pop = (await page.getByTestId("chips").boundingBox())!;
   const touch = info.project.name === "webkit-iphone" || info.project.name.startsWith("ipad");
   if (info.project.name === "webkit-iphone") {
-    expect(pop.height / view.height).toBeGreaterThan(0.66);
-    expect(pop.height / view.height).toBeLessThan(0.74);
+    // Apple Books: the note sheet takes the screen, the page pushed back as a sliver above it.
+    expect(pop.height / view.height).toBeGreaterThan(0.85);
+    expect(pop.y).toBeGreaterThan(8);
     expect(pop.width).toBeGreaterThanOrEqual(view.width - 1);
   } else if (touch) {
     expect(pop.height / view.height).toBeGreaterThan(0.56);
@@ -325,10 +329,10 @@ test("note box: a bottom sheet on touch screens (70% phone, 60% tablet), a bigge
     expect((await page.getByLabel("Comment").boundingBox())!.height).toBeGreaterThan(100);
   }
   if (touch) {
-    expect(pop.y + pop.height).toBeGreaterThan(view.height - 2);
-    const sel = await selectionRect(page);
-    expect(sel.bottom).toBeLessThanOrEqual(pop.y + 1);
-    expect(sel.top).toBeGreaterThan(0);
+    // On the bottom edge (phone), or floating 14px above it (iPad); the passage is quoted in the sheet, the page stays put.
+    const gap = info.project.name === "webkit-iphone" ? 0 : 14;
+    expect(Math.abs(pop.y + pop.height + gap - view.height)).toBeLessThanOrEqual(2);
+    await expect(page.getByTestId("note-quote")).toContainText(PHRASE);
   }
   await page.screenshot({ path: `${shots}/${info.project.name}_note_sheet.png` });
 });

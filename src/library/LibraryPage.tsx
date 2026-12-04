@@ -1,4 +1,5 @@
 import { SyncStatus } from "../sync/SyncStatus";
+import { useScrollLock } from "../shell/sheet";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { importArticle } from "./importArticle";
 import { importBook } from "./importBook";
@@ -318,9 +319,10 @@ function Dialog({ title, children, onCancel, label }: { title: string; children:
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [onCancel]);
+  useScrollLock(true);
   return (
     <div className="dialog-backdrop" data-testid="dialog-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={label} data-testid="dialog">
+      <div className="dialog" data-sheet="" role="dialog" aria-modal="true" aria-label={label} data-testid="dialog">
         <h2>{title}</h2>
         {children}
       </div>
