@@ -28,6 +28,7 @@ import { THEMES, marginPrefs, reflows, type ReadingPrefs } from "./prefs";
 import { SettingsPanel } from "./SettingsPanel";
 import { MarginInkController, type MarginTools } from "../margins/controller";
 import { MarginToolbar } from "../margins/MarginToolbar";
+import { isIPad } from "../device";
 import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
@@ -151,8 +152,11 @@ export function ReaderPage({
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Margin mode (this device only): wide writable margins and one fixed layout, so handwriting stays put.
   const article = book.kind === "article";
-  const [marginOn, setMarginOn] = useState(() => !article && readMarginMode());
-  const prefs = useMemo(() => (marginOn && !article ? marginPrefs(basePrefs) : basePrefs), [marginOn, article, basePrefs]);
+  // Only on an iPad, and only in books: phones and laptops never widen the margins or lock the text size,
+  // even if margin mode was stored on here (the stored value is simply ignored; notes stay in the data).
+  const marginAllowed = !article && isIPad();
+  const [marginOn, setMarginOn] = useState(() => marginAllowed && readMarginMode());
+  const prefs = useMemo(() => (marginOn && marginAllowed ? marginPrefs(basePrefs) : basePrefs), [marginOn, marginAllowed, basePrefs]);
   const popRef = useRef<HTMLDivElement>(null);
   const [spineIndex, setSpineIndex] = useState(book.locator?.spineIndex || 0);
   const [page, setPage] = useState(0);
@@ -1002,7 +1006,7 @@ export function ReaderPage({
     const root = frame.contentDocument?.getElementById("flow");
     if (!root) return;
     // Margin mode's pen listens first (capture), so a Pencil stroke never selects, opens or turns anything.
-    if (!article && frame.contentDocument) marginInk.current.attach(frame.contentDocument);
+    if (marginAllowed && frame.contentDocument) marginInk.current.attach(frame.contentDocument);
     repaint(frame, index);
     decorateFigures(frame, index);
     const doc = frame.contentDocument;
@@ -2100,7 +2104,7 @@ export function ReaderPage({
   const marginOnPage = ready && marginOn ? marginInk.current.onPage().length : 0;
 
   return (
-    <div className={`reader${marginOn && !article ? " margin-mode" : ""}`} data-margin={marginOn && !article ? "1" : undefined} data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
+    <div className={`reader${marginOn && marginAllowed ? " margin-mode" : ""}`} data-margin={marginOn && marginAllowed ? "1" : undefined} data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
       {rec.state !== "idle" ? <div className="reader-rec" onPointerDown={(event) => event.stopPropagation()}><RecordingBar rec={rec} bind={activate} /></div> : null}
       {!highlightsOpen ? <Dimmer /> : null}
       <div className="safe-top" aria-hidden="true" />
@@ -2133,7 +2137,7 @@ export function ReaderPage({
             </div>
           ) : null}
           </div>
-          {!article ? (
+          {marginAllowed ? (
             <button className={`margin-btn${marginOn ? " on" : ""}`} aria-label="Margin mode" title={marginOn ? "Margin mode (on)" : "Margin mode: write in the margins"} aria-pressed={marginOn} data-testid="margin-mode" data-notes={marginCount || undefined} tabIndex={chrome ? undefined : -1} onClick={toggleMargin}>
               <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3.5 4.5v13M18.5 4.5v13" opacity=".55" /><path d="M7 15.5l1.2-3.6 5.6-5.6 2.4 2.4-5.6 5.6z" /><path d="M12.6 7.5l2.4 2.4" /></svg>
               {marginCount && !marginOn ? <i className="margin-dot" aria-hidden="true" /> : null}
@@ -2157,7 +2161,7 @@ export function ReaderPage({
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>
-      {marginOn && !article ? (
+      {marginOn && marginAllowed ? (
         <MarginToolbar
           tools={marginTools}
           onTools={setMarginTools}
@@ -2206,7 +2210,7 @@ export function ReaderPage({
           role="status"
           data-testid="toast"
           key={toast.id}
-          style={{ bottom: `calc(${16 + keyboard + (marginOn && !article ? 96 : 0)}px + env(safe-area-inset-bottom))` }}
+          style={{ bottom: `calc(${16 + keyboard + (marginOn && marginAllowed ? 96 : 0)}px + env(safe-area-inset-bottom))` }}
           onPointerDown={(event) => startToastDismiss(event, dismissToast)}
           onPointerUp={(event) => {
             if ((event.target as HTMLElement).closest("button")) return;

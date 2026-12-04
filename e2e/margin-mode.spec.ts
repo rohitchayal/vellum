@@ -7,6 +7,7 @@ import { wordStrokes } from "./pen";
 // line (a `margin-ink` sync record), come back on the right page, and sync. Fingers still turn pages.
 const SERVER = "http://127.0.0.1:4734";
 const SHOTS = "/workspace/ereaders/shots/margin";
+const ONLY = "/workspace/ereaders/shots/margin-ipad-only";
 test.use({ baseURL: SERVER, serviceWorkers: "block" });
 
 const label = (name: string) => (name === "chromium" ? "laptop" : name === "webkit-iphone" ? "iphone" : "ipad");
@@ -131,6 +132,10 @@ test("iPad: margin mode, Pencil in the margins and over the text, eraser, undo, 
   await chapter(page, /^Chapter I\.$/i);
   const before = await frameState(page);
   expect(before.margin).toBe(false);
+  await expect(page.getByTestId("margin-mode")).toBeVisible();
+  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
+  await page.screenshot({ path: `${ONLY}/ipad_topbar.png`, clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: 64 } });
+  await page.screenshot({ path: `${ONLY}/ipad_reader.png` });
 
   await tap(page, page.getByTestId("margin-mode"));
   await expect(page.getByTestId("reader")).toHaveAttribute("data-margin", "1");
@@ -277,103 +282,87 @@ test("iPad: dark page, ink stays readable (plain ink follows the text colour, sc
   await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_margin_dark.png` });
 });
 
-test("iPhone: Draw lets a finger write; turned off, fingers turn pages again", async ({ page }, info) => {
+/** Reload; the app may come back straight into the book, or to the library. */
+async function reopen(page: Page) {
+  await page.reload();
+  const reader = page.getByTestId("reader");
+  const book = page.getByRole("button", { name: "Pride and Prejudice" }).first();
+  await expect(reader.or(book)).toBeVisible({ timeout: 30_000 });
+  if (!(await reader.isVisible())) await openBook(page, "Pride and Prejudice");
+  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
+}
+
+/** iPhone and laptop: no margin mode at all. No button, no Draw hand, normal margins, and the text size still changes. */
+async function noMarginMode(page: Page, name: string) {
+  await expect(page.getByTestId("reader")).toBeVisible();
+  await expect(page.getByTestId("margin-mode")).toHaveCount(0);
+  await expect(page.getByTestId("margin-draw")).toHaveCount(0);
+  await expect(page.getByTestId("margin-tools")).toHaveCount(0);
+  await expect(page.locator(".margin-dot")).toHaveCount(0);
+  await expect(page.getByTestId("reader")).not.toHaveAttribute("data-margin", "1");
+  const state = await frameState(page);
+  expect(state.margin).toBe(false);
+  expect(state.sideNotes + state.textNotes).toBe(0);
+  // The text size is free: the slider is enabled and moving it changes the text.
+  await tap(page, page.getByRole("button", { name: "Aa" }));
+  await expect(page.getByTestId("margin-locked")).toHaveCount(0);
+  const slider = page.getByRole("slider", { name: "Text size" });
+  await expect(slider).toBeEnabled();
+  const min = await slider.getAttribute("min");
+  const max = await slider.getAttribute("max");
+  const start = await slider.inputValue();
+  await slider.fill(max!);
+  await expect.poll(async () => (await frameState(page)).font).toBeGreaterThan(state.font - 0.01);
+  const big = (await frameState(page)).font;
+  await slider.fill(min!);
+  await expect.poll(async () => (await frameState(page)).font).toBeLessThan(big);
+  await slider.fill(start);
+  await expect.poll(async () => (await frameState(page)).font).toBeCloseTo(state.font, 0);
+  await tap(page, page.getByTestId("settings").getByRole("button", { name: "Done" }));
+  await expect(page.getByTestId("settings")).toHaveCount(0);
+  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
+  const width = page.viewportSize()!.width;
+  await page.screenshot({ path: `${ONLY}/${name}_topbar.png`, clip: { x: 0, y: 0, width, height: 64 } });
+  await page.screenshot({ path: `${ONLY}/${name}_reader.png` });
+}
+
+test("iPhone: no margin mode, even when it was stored on; text size changes freely", async ({ page }, info) => {
   test.skip(info.project.name !== "webkit-iphone", "iPhone");
   test.setTimeout(120_000);
   await fresh(page);
   await chapter(page, /^Chapter I\.$/i);
-  await tap(page, page.getByTestId("margin-mode"));
-  await expect.poll(async () => (await frameState(page)).margin).toBe(true);
-  const on = await frameState(page);
-  expect(on.padLeft).toBeGreaterThanOrEqual(24);
-  await expect(page.getByTestId("margin-draw")).toBeVisible();
-  const at = await turnTo(page, PHRASE);
-  const frameBox = (await page.locator("iframe").boundingBox())!;
-  // Without Draw a finger does not write.
-  await write(page, [line(at.x, at.y + 40, at.x + 6, at.y + 120)], "touch");
-  expect((await frameState(page)).placed).toBe(0);
-  await tap(page, page.getByTestId("margin-draw"));
-  await expect(page.getByTestId("margin-draw")).toHaveAttribute("aria-pressed", "true");
-  // A finger rings the phrase and ticks the margin.
-  await write(page, [ring(at.x + at.w / 2, at.y + at.h / 2, at.w / 2 + 8, at.h / 2 + 5)], "touch");
-  await write(page, [line(frameBox.x + 6, at.y + 4, frameBox.x + 12, at.y + 12, 6), line(frameBox.x + 12, at.y + 12, frameBox.x + 22, at.y - 6, 8)], "touch");
-  await tap(page, page.getByTestId("margin-colour-blue"));
-  await page.waitForTimeout(2800);
-  await write(page, [line(at.x, at.y + at.h * 4.4, at.x + 200, at.y + at.h * 4.4, 24)], "touch");
-  await expect.poll(async () => (await frameState(page)).placed).toBe(2);
-  await expect.poll(async () => (await status(page)).marginInk, { timeout: 20_000 }).toBe(2);
-  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
-  await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_margin_notes.png` });
-  // Drawing off: a tap at the right edge turns the page again.
-  await tap(page, page.getByTestId("margin-draw"));
+  await noMarginMode(page, "iphone");
+  // A device that had margin mode stored on (from before it was iPad-only) is treated as off.
+  await page.evaluate(() => localStorage.setItem("vellum:margin-mode", "1"));
+  await reopen(page);
+  await chapter(page, /^Chapter I\.$/i);
+  await noMarginMode(page, "iphone");
+  expect(await page.evaluate(() => localStorage.getItem("vellum:margin-mode"))).toBe("1"); // left as it was, just ignored
+  // Fingers turn pages as always.
   const before = await page.getByTestId("page-label").textContent();
   const box = (await page.locator("iframe").boundingBox())!;
   await page.touchscreen.tap(box.x + box.width - 10, box.y + box.height / 2);
   await expect(page.getByTestId("page-label")).not.toHaveText(before!);
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.getByTestId("page-label")).toHaveText(before!);
-  await darkTheme(page);
-  await chapter(page, /^Chapter I\.$/i);
-  await turnTo(page, PHRASE);
-  await expect.poll(async () => (await frameState(page)).placed).toBe(2);
-  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
-  await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_margin_dark.png` });
 });
 
-test("laptop: Draw lets the mouse write; Ctrl+Z and Ctrl+Shift+Z; arrow keys turn pages", async ({ page }, info) => {
+test("laptop: no margin mode, even when it was stored on; text size changes freely", async ({ page }, info) => {
   test.skip(info.project.name !== "chromium", "laptop with a mouse");
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 860 });
   await fresh(page);
   await chapter(page, /^Chapter I\.$/i);
-  await tap(page, page.getByTestId("margin-mode"));
-  await expect.poll(async () => (await frameState(page)).margin).toBe(true);
-  const on = await frameState(page);
-  expect(on.mu).toBeCloseTo(1.25, 2);
-  const at = await turnTo(page, PHRASE);
-  const frameBox = (await page.locator("iframe").boundingBox())!;
-  // Without Draw, a mouse drag over the text is still a text selection, not ink.
-  await page.mouse.move(frameBox.x + 60, at.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(frameBox.x + 160, at.y + 230, { steps: 6 });
-  await page.mouse.up();
-  expect((await frameState(page)).placed).toBe(0);
-  await page.getByTestId("margin-draw").click();
-  const stroke = async (points: [number, number, number][]) => {
-    await page.mouse.move(points[0][0], points[0][1]);
-    await page.mouse.down();
-    for (const [x, y] of points.slice(1)) await page.mouse.move(x, y);
-    await page.mouse.up();
-  };
-  for (const s of wordStrokes("NOTE", frameBox.x + 70, at.y - 4, 30)) await stroke(s);
-  await page.waitForTimeout(2800);
-  for (const s of arrow(frameBox.x + 120, at.y + 60, frameBox.x + on.padLeft - 10, at.y + at.h / 2)) await stroke(s);
-  await page.waitForTimeout(2800);
-  await page.getByTestId("margin-colour-red").click();
-  await stroke(ring(at.x + at.w / 2, at.y + at.h / 2, at.w / 2 + 10, at.h / 2 + 7));
-  await expect.poll(async () => (await frameState(page)).placed).toBe(3);
-  // The click that ends a stroke is not a tap: the page did not turn and the bar did not change.
-  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
-  await page.keyboard.press("Control+z");
-  await expect.poll(async () => (await frameState(page)).placed).toBe(2);
-  await page.keyboard.press("Control+Shift+z");
-  await expect.poll(async () => (await frameState(page)).placed).toBe(3);
-  await expect.poll(async () => (await status(page)).marginInk, { timeout: 20_000 }).toBe(3);
-  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
-  await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_margin_notes.png` });
+  await noMarginMode(page, "laptop");
+  await page.evaluate(() => localStorage.setItem("vellum:margin-mode", "1"));
+  await reopen(page);
+  await chapter(page, /^Chapter I\.$/i);
+  await noMarginMode(page, "laptop");
+  // Ctrl+Z is not taken by margin mode, and arrow keys turn pages.
   const label0 = await page.getByTestId("page-label").textContent();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByTestId("page-label")).not.toHaveText(label0!);
-  await page.keyboard.press("ArrowLeft");
-  await darkTheme(page);
-  await chapter(page, /^Chapter I\.$/i, );
-  await turnTo(page, PHRASE);
-  await expect.poll(async () => (await frameState(page)).placed).toBe(3);
-  await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 12_000 });
-  await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_margin_dark.png` });
 });
 
-test("iPad, iPhone and laptop: a note written on the iPad syncs and sits beside the same line on the others", async ({ browser }, info) => {
+test("a note written on the iPad syncs: another iPad shows it beside the same line; iPhone and laptop keep it but show no margin mode", async ({ browser }, info) => {
   test.skip(info.project.name !== "webkit", "three devices in one test (WebKit, like Safari)");
   test.setTimeout(240_000);
   const make = async (options: Parameters<typeof browser.newContext>[0]) => {
@@ -426,17 +415,68 @@ test("iPad, iPhone and laptop: a note written on the iPad syncs and sits beside 
   const written = await lines(ipad.page);
   expect(written.every((words) => words.length > 5)).toBe(true);
 
-  for (const options of [{ ...{ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } }, { viewport: { width: 1280, height: 860 } }]) {
+  // iPhone and laptop: the notes arrive and are kept, but there is no margin mode and nothing is drawn.
+  const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  for (const options of [{ userAgent: IPHONE_UA, viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }, { viewport: { width: 1280, height: 860 } }]) {
     const other = await make(options);
     await other.page.goto("/");
     await expect(other.page.getByRole("button", { name: "Pride and Prejudice" }).first()).toBeVisible({ timeout: 30_000 });
     await other.page.evaluate(() => localStorage.setItem("vellum:margin-mode", "1"));
     await openBook(other.page, "Pride and Prejudice");
     await chapter(other.page, /^Chapter I\.$/i);
-    await expect(other.page.getByTestId("reader")).toHaveAttribute("data-margin", "1");
-    await expect.poll(async () => (await frameState(other.page)).placed, { timeout: 20_000 }).toBe(2);
-    expect(await lines(other.page)).toEqual(written);
+    await expect.poll(async () => (await other.page.evaluate(async () => new Promise<number>((ok) => {
+      const open = indexedDB.open("vellum");
+      open.onsuccess = () => { const r = open.result.transaction("margins").objectStore("margins").count(); r.onsuccess = () => { open.result.close(); ok(r.result); }; };
+    }))), { timeout: 20_000 }).toBe(2);
+    await expect(other.page.getByTestId("margin-mode")).toHaveCount(0);
+    await expect(other.page.getByTestId("reader")).not.toHaveAttribute("data-margin", "1");
+    const state = await frameState(other.page);
+    expect(state.margin).toBe(false);
+    expect(state.sideNotes + state.textNotes).toBe(0);
     await other.context.close();
   }
+  // Another iPad (landscape) shows both notes beside the same lines.
+  const second = await make({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", deviceScaleFactor: 2, isMobile: true, hasTouch: true, viewport: { width: 1133, height: 744 } });
+  await second.page.goto("/");
+  await expect(second.page.getByRole("button", { name: "Pride and Prejudice" }).first()).toBeVisible({ timeout: 30_000 });
+  await second.page.evaluate(() => localStorage.setItem("vellum:margin-mode", "1"));
+  await openBook(second.page, "Pride and Prejudice");
+  await chapter(second.page, /^Chapter I\.$/i);
+  await expect(second.page.getByTestId("reader")).toHaveAttribute("data-margin", "1");
+  await expect.poll(async () => (await frameState(second.page)).placed, { timeout: 20_000 }).toBe(2);
+  expect(await lines(second.page)).toEqual(written);
+  await second.context.close();
+  // Server status still counts both notes (nothing deleted by the other devices).
+  expect((await status(ipad.page)).marginInk).toBe(2);
   await ipad.context.close();
+});
+
+test("real iPadOS signals (MacIntel with 5 touch points) get margin mode; a real Mac (MacIntel, no touch) does not", async ({ browser }, info) => {
+  test.skip(info.project.name !== "webkit", "device signals on WebKit, like Safari");
+  test.setTimeout(120_000);
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+  const device = async (touchPoints: number, options: Parameters<typeof browser.newContext>[0]) => {
+    const context = await browser.newContext({ ...options, userAgent: MAC, baseURL: SERVER, serviceWorkers: "block" });
+    await context.addInitScript((points) => {
+      Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel", configurable: true });
+      Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => points, configurable: true });
+      try { localStorage.setItem("vellum:chrome-hold", "1"); } catch { /* opaque */ }
+    }, touchPoints);
+    const page = await context.newPage();
+    return { context, page };
+  };
+  // A real iPad (Air, 820 wide): desktop-class Mac UA and platform, but touch points. (With a trackpad attached the
+  // pointer can be fine; that case is covered by the unit tests.)
+  const ipad = await device(5, { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await fresh(ipad.page);
+  await chapter(ipad.page, /^Chapter I\.$/i);
+  await expect(ipad.page.getByTestId("margin-mode")).toBeVisible();
+  await ipad.context.close();
+  // A real Mac laptop: same UA and platform, no touch.
+  const mac = await device(0, { viewport: { width: 1440, height: 900 } });
+  await fresh(mac.page);
+  await chapter(mac.page, /^Chapter I\.$/i);
+  await expect(mac.page.getByTestId("reader")).toBeVisible();
+  await expect(mac.page.getByTestId("margin-mode")).toHaveCount(0);
+  await mac.context.close();
 });
