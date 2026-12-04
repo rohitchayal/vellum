@@ -975,3 +975,38 @@ html[data-theme="dark"] .figview-paper, html[data-theme="black"] .figview-paper 
 }
 html[data-theme="dark"] .figview-colour span, html[data-theme="black"] .figview-colour span { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.28); }
 html[data-theme="dark"] .figview-colour.on span, html[data-theme="black"] .figview-colour.on span { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.28), 0 0 0 2px var(--card), 0 0 0 4px #c08a2e; }
+
+/* ── Margin mode: writable margins and the pen bar under the page ── */
+.reader.margin-mode .frame-wrap { padding: 0; }
+.margin-tools { position: relative; z-index: 3; flex: none; display: flex; align-items: center; justify-content: center; padding: 6px max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); background: var(--paper); }
+.margin-tools .margin-bar { margin: 0; box-shadow: 0 4px 18px var(--shadow); padding: 4px; gap: 6px; flex-wrap: nowrap; }
+.margin-tools .figview-tool { width: 42px; height: 42px; }
+.margin-tools .figview-colour { width: 32px; height: 42px; }
+.margin-tools .figview-draw { min-height: 42px; }
+.margin-hint { position: absolute; left: max(22px, env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); margin-top: 3px; max-width: calc(50% - 250px); font-size: 13px; line-height: 1.3; color: var(--muted); }
+.ink-swatch { background: var(--read); }
+.margin-tools[data-draw="1"] .figview-draw { background: #c08a2e; border-color: #c08a2e; color: #fff; }
+.reader-bar .margin-btn { position: relative; }
+.reader-bar .margin-btn.on { color: #9a6a1c; background: color-mix(in srgb, #c08a2e 16%, transparent); }
+html[data-theme="dark"] .reader-bar .margin-btn.on, html[data-theme="black"] .reader-bar .margin-btn.on, html[data-theme="grey"] .reader-bar .margin-btn.on { color: #e2b45c; }
+.margin-dot { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #c08a2e; box-shadow: 0 0 0 2px var(--paper); }
+.set-locked { margin: 4px 0 2px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #c08a2e 11%, transparent); color: var(--fg); font-size: 13.5px; line-height: 1.4; }
+.set-lockable { border: 0; margin: 0; padding: 0; min-width: 0; display: contents; }
+.set-lockable:disabled > * { opacity: .42; pointer-events: none; }
+@media (max-width: 900px) { .margin-hint { display: none; } }
+@media (max-width: 520px) {
+  .margin-tools { padding-top: 4px; }
+  .margin-tools .margin-bar { gap: 1px; padding: 3px; max-width: 100%; border-radius: 18px; }
+  .margin-tools .figview-group { gap: 0; }
+  .margin-tools .figview-group + .figview-group { padding-left: 2px; }
+  .margin-tools .figview-tool { width: 32px; height: 40px; border-radius: 11px; }
+  .margin-tools .figview-tool svg { width: 20px; height: 20px; }
+  .margin-tools .figview-colour { width: 25px; height: 40px; }
+  .margin-tools .figview-colour span { width: 17px; height: 17px; }
+  .margin-tools .figview-draw { padding: 0; width: 40px; min-height: 40px; justify-content: center; border-radius: 11px; }
+  .margin-tools .figview-draw span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .margin-tools .figview-draw svg { width: 20px; height: 20px; }
+  /* Room for the margin pen button: slimmer action buttons; in margin mode the chapter name gives way (it is in the running head). */
+  .reader > .reader-bar .reader-actions button { min-width: 38px; }
+  .reader.margin-mode > .reader-bar .chapter { visibility: hidden; }
+}

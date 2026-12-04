@@ -1,5 +1,6 @@
 import { pageCount, pageForOffset } from "../../shared/pages";
 import { FONTS, MARGINS, fontFaces, frameCss, type ReadingPrefs } from "./prefs";
+import { marginGeometry } from "../../shared/margins";
 
 export const COLUMN_GAP = 28;
 
@@ -51,7 +52,7 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     /* From the first paint, before the reader attaches its own handlers: a link in a book never navigates this frame. */
     addEventListener("click",function(e){var n=e.target;while(n&&n.nodeType===1){var t=n.localName;if((t==="a"||t==="area")&&(n.hasAttribute("href")||n.hasAttribute("xlink:href"))){e.preventDefault();return;}n=n.parentNode;}},true);
     addEventListener("submit",function(e){e.preventDefault();},true);
-  </script><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}"${scroll ? ' data-scroll="1"' : ""}>${body}</div></div></body></html>`;
+  </script><style id="vellum-prefs">${frameCss(prefs)}</style></head><body><div id="scroller"><div id="flow" data-measure="${MARGINS[prefs.margins].measure}"${scroll ? ' data-scroll="1"' : ""}${prefs.margin && !scroll ? ' data-margin="1"' : ""}>${body}</div></div></body></html>`;
 }
 
 /** Swap the frame's appearance in place. Returns true when line breaks may have changed. */
@@ -62,6 +63,8 @@ export function applyPrefs(frame: HTMLIFrameElement, prefs: ReadingPrefs): void 
   if (!style || !flow) return;
   style.textContent = frameCss(prefs);
   flow.dataset.measure = String(MARGINS[prefs.margins].measure);
+  if (prefs.margin && flow.dataset.scroll !== "1") flow.dataset.margin = "1";
+  else delete flow.dataset.margin;
 }
 
 /** Wait until the frame's fonts for the current text are loaded (bounded), so measuring is final. */
@@ -113,6 +116,8 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
     scroller.dataset.appTop = String(scroller.scrollTop); // the app's own scroll, not the reader's
     return measured;
   }
+  if (flow.dataset.margin === "1") return layoutMargin(doc, scroller, flow, width, baseSides);
+  flow.style.removeProperty("--mu");
   const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
   const gap = spread ? SPREAD_GAP : COLUMN_GAP;
   let sides = baseSides;
@@ -151,6 +156,48 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   }
   spacer.style.width = `${pages * perScreen * step}px`;
   return { pages, column: perScreen * step - gap, gap, spread };
+}
+
+/**
+ * Margin mode: one text column of fixed width in margin units, centred, with the rest of the screen as writable
+ * margins. The gap between columns is both margins, so one page turn is exactly one screen.
+ */
+function layoutMargin(doc: Document, scroller: HTMLElement, flow: HTMLElement, width: number, baseSides: number) {
+  const { scale, side } = marginGeometry(width);
+  flow.style.setProperty("--mu", String(scale));
+  flow.style.paddingLeft = `${side}px`;
+  flow.style.paddingRight = `${side}px`;
+  const column = Math.max(1, width - side * 2);
+  const gap = side * 2;
+  const height = Math.max(1, scroller.clientHeight);
+  flow.style.height = `${height}px`;
+  flow.style.columnWidth = `${column}px`;
+  flow.style.columnGap = `${gap}px`;
+  flow.style.columnFill = "auto";
+  flow.dataset.spread = "1";
+  const pages = Math.max(1, pageCount(flow.scrollWidth - (side * 2 - baseSides), column, gap));
+  let spacer = doc.getElementById("vellum-spacer");
+  if (!spacer) {
+    spacer = doc.createElement("div");
+    spacer.id = "vellum-spacer";
+    spacer.setAttribute("aria-hidden", "true");
+    spacer.style.cssText = "position:absolute;top:0;left:0;height:1px;pointer-events:none;visibility:hidden;";
+    scroller.style.position = "relative";
+    scroller.appendChild(spacer);
+  }
+  spacer.style.width = `${pages * (column + gap)}px`;
+  return { pages, column, gap, spread: false };
+}
+
+/** Margin mode's geometry for the frame now (px per unit, column, side), or null when it is off. */
+export function marginLayout(frame: HTMLIFrameElement): { scale: number; column: number; side: number; step: number; height: number } | null {
+  const doc = frame.contentDocument;
+  const flow = doc?.getElementById("flow");
+  const scroller = doc?.getElementById("scroller");
+  if (!flow || !scroller || flow.dataset.margin !== "1") return null;
+  const width = scroller.clientWidth;
+  const { scale, side } = marginGeometry(width);
+  return { scale, side, column: width - side * 2, step: width, height: scroller.clientHeight };
 }
 
 /**

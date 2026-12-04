@@ -93,6 +93,8 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
               : { auto: false, theme: prefs.theme })} />
         </label>
 
+        {prefs.margin ? <p className="set-locked" data-testid="margin-locked">Margin mode keeps one text size and layout so your handwriting stays where you wrote it. Turn it off to change them.</p> : null}
+        <fieldset className="set-lockable" disabled={Boolean(prefs.margin)} data-testid="text-controls">
         <div className="set-row size-row">
           <button type="button" className="step" aria-label="Smaller text" disabled={size <= SIZE_MIN} onClick={() => set({ fontSize: clampSize(size - 1) })}><span style={{ fontSize: 13 }}>A</span></button>
           <input type="range" min={SIZE_MIN} max={SIZE_MAX} step={1} value={size} aria-label="Text size" aria-valuetext={`${size} pixels`}
@@ -139,8 +141,9 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
           <span>Hyphenation</span>
           <input type="checkbox" role="switch" checked={prefs.hyphens} aria-label="Hyphenation" onChange={(event) => set({ hyphens: event.target.checked })} />
         </label>
+        </fieldset>
         <DataSection />
-        <button type="button" className="quiet set-reset" onClick={() => onChange({ ...settings, fontSize: 20, font: "newsreader", spacing: "normal", margins: "normal", justify: false, hyphens: true })}>Reset text</button>
+        <button type="button" className="quiet set-reset" disabled={Boolean(prefs.margin)} onClick={() => onChange({ ...settings, fontSize: 20, font: "newsreader", spacing: "normal", margins: "normal", justify: false, hyphens: true })}>Reset text</button>
       </section>
     </>
   );

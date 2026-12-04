@@ -1,3 +1,5 @@
+import { MARGIN_FONT } from "../../shared/margins";
+
 /**
  * Reading appearance: themes, fonts, size, spacing, margins, justification.
  * One source of truth for the reading frame (iframe CSS) and the app chrome (CSS variables).
@@ -25,7 +27,15 @@ export type ReadingSettings = {
 };
 
 /** Everything the reading frame needs, fully resolved. */
-export type ReadingPrefs = { theme: ThemeName; fontSize: number; font: FontId; spacing: Spacing; margins: Margins; justify: boolean; hyphens: boolean };
+export type ReadingPrefs = { theme: ThemeName; fontSize: number; font: FontId; spacing: Spacing; margins: Margins; justify: boolean; hyphens: boolean; margin?: boolean };
+
+/**
+ * Margin mode keeps one layout (so handwriting stays where it was written): the book serif at the margin size,
+ * normal spacing, ragged right, hyphenation on. The theme is still yours.
+ */
+export function marginPrefs(base: ReadingPrefs): ReadingPrefs {
+  return { ...base, fontSize: MARGIN_FONT, font: "newsreader", spacing: "normal", margins: "normal", justify: false, hyphens: true, margin: true };
+}
 
 export const SIZE_MIN = 12;
 export const SIZE_MAX = 44;
@@ -143,7 +153,7 @@ export function pickTheme(settings: ReadingSettings, theme: ThemeName): ReadingS
 
 /** Does going from a to b change where lines break? (Theme alone does not.) */
 export function reflows(a: ReadingPrefs, b: ReadingPrefs): boolean {
-  return a.fontSize !== b.fontSize || a.font !== b.font || a.spacing !== b.spacing || a.margins !== b.margins || a.justify !== b.justify || a.hyphens !== b.hyphens;
+  return a.fontSize !== b.fontSize || a.font !== b.font || a.spacing !== b.spacing || a.margins !== b.margins || a.justify !== b.justify || a.hyphens !== b.hyphens || Boolean(a.margin) !== Boolean(b.margin);
 }
 
 export function fontFaces(base = "/fonts"): string {
@@ -159,10 +169,12 @@ export function frameCss(prefs: ReadingPrefs): string {
   const spacing = SPACING[prefs.spacing];
   const margins = MARGINS[prefs.margins];
   const size = Math.round(prefs.fontSize * font.scale * 10) / 10;
+  // Margin mode: the size is in margin units; the layout sets --mu (px per unit) for this screen.
+  const fontSize = prefs.margin ? `calc(var(--mu, 1) * ${MARGIN_FONT}px)` : `${size}px`;
   return `
     html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};box-sizing:border-box;overflow-x:clip;}
     *,*::before,*::after{box-sizing:inherit;}
-    #flow{font-family:${font.stack};font-size:${size}px;line-height:${spacing.lineHeight};padding-left:${margins.side}px;padding-right:${margins.side}px;
+    #flow{font-family:${font.stack};font-size:${fontSize};line-height:${spacing.lineHeight};padding-left:${margins.side}px;padding-right:${margins.side}px;
       text-align:${prefs.justify ? "justify" : "start"};hyphens:${prefs.hyphens ? "auto" : "manual"};-webkit-hyphens:${prefs.hyphens ? "auto" : "manual"};
       font-weight:${prefs.font === "dyslexic" ? 400 : 450};overflow-wrap:anywhere;max-width:100%;}
     p,blockquote,figure{margin-bottom:${spacing.paragraph}em;}

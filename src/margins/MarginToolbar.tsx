@@ -1,0 +1,63 @@
+import { COLOURS, type FigureColour } from "../../shared/figures";
+import type { MarginTools } from "./controller";
+
+/**
+ * Margin mode's pen bar, under the page: pen, marker, eraser, colours, undo, redo, clear the page, and (when no
+ * Pencil has been used here) Draw, which lets a finger or the mouse write instead of turning pages.
+ */
+export function MarginToolbar({ tools, onTools, canUndo, canRedo, onPage, showDraw, hint, onUndo, onRedo, onClear }: {
+  tools: MarginTools;
+  onTools: (next: MarginTools) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Notes on the page on screen (Clear page needs one). */
+  onPage: number;
+  showDraw: boolean;
+  hint: string;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClear: () => void;
+}) {
+  const set = (patch: Partial<MarginTools>) => onTools({ ...tools, ...patch });
+  return (
+    <div className="margin-tools" role="toolbar" aria-label="Margin pen" data-testid="margin-tools" data-tool={tools.tool} data-draw={tools.draw ? "1" : "0"}>
+      <span className="margin-hint" data-testid="margin-hint">{hint}</span>
+      <div className="figview-tools margin-bar">
+        {showDraw ? (
+          <div className="figview-group">
+            <button type="button" className={`figview-draw${tools.draw ? " on" : ""}`} data-testid="margin-draw" aria-pressed={tools.draw} aria-label={tools.draw ? "Drawing with a finger or the mouse (tap to stop)" : "Draw with a finger or the mouse"} onClick={() => set({ draw: !tools.draw })}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11.5V5.2a1.6 1.6 0 013.2 0v5.6" /><path d="M12.2 10.2V8.6a1.6 1.6 0 013.2 0v2.2" /><path d="M15.4 10.9a1.6 1.6 0 013.2 0v3.4a6 6 0 01-6 6h-.9a5.2 5.2 0 01-4.3-2.3L5 14.6a1.5 1.5 0 012.3-1.9L9 14.4" /></svg>
+              <span>{tools.draw ? "Drawing" : "Draw"}</span>
+            </button>
+          </div>
+        ) : null}
+        <div className="figview-group">
+          <Tool label="Pen" id="pen" on={tools.tool === "pen"} onClick={() => set({ tool: "pen" })} icon={<path d="M4 20l4-1 10-10-3-3L5 16l-1 4z" />} />
+          <Tool label="Marker" id="marker" on={tools.tool === "marker"} onClick={() => set({ tool: "marker" })} icon={<><path d="M7 17l-3 3h6l1-1" /><path d="M9 15l7-11 4 3-8 10z" /></>} />
+          <Tool label="Eraser" id="eraser" on={tools.tool === "eraser"} onClick={() => set({ tool: "eraser" })} icon={<><path d="M16 4l5 5-9 9H7l-3-3z" /><path d="M10 20h10" /></>} />
+        </div>
+        <div className="figview-group figview-colours" aria-label="Colour">
+          {(Object.keys(COLOURS) as FigureColour[]).map((name) => (
+            <button key={name} type="button" className={`figview-colour${tools.colour === name ? " on" : ""}`} data-testid={`margin-colour-${name}`} aria-label={name === "ink" ? "Ink" : name === "red" ? "Red" : "Blue"} aria-pressed={tools.colour === name}
+              onClick={() => set({ colour: name, tool: tools.tool === "eraser" ? "pen" : tools.tool })}>
+              <span className={name === "ink" ? "ink-swatch" : undefined} style={{ background: name === "ink" ? undefined : COLOURS[name] }} />
+            </button>
+          ))}
+        </div>
+        <div className="figview-group">
+          <Tool label="Undo" id="undo" disabled={!canUndo} onClick={onUndo} icon={<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" />} />
+          <Tool label="Redo" id="redo" disabled={!canRedo} onClick={onRedo} icon={<path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" />} />
+          <Tool label="Clear page" id="clear" disabled={!onPage} onClick={onClear} icon={<><path d="M5 7h14M10 11v6M14 11v6" /><path d="M6 7l1 13h10l1-13M9 7V4h6v3" /></>} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Tool({ label, id, on, disabled, onClick, icon }: { label: string; id: string; on?: boolean; disabled?: boolean; onClick: () => void; icon: React.ReactNode }) {
+  return (
+    <button type="button" className={`figview-tool${on ? " on" : ""}`} data-testid={`margin-${id}`} aria-label={label} title={label} aria-pressed={on === undefined ? undefined : on} disabled={disabled} onClick={onClick}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>
+    </button>
+  );
+}

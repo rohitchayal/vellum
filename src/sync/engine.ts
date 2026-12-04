@@ -162,6 +162,7 @@ async function pull() {
     touched.highlights ||= result.highlights;
     touched.settings ||= result.settings;
     if (result.figures) window.dispatchEvent(new CustomEvent("vellum:figures"));
+    if (result.margins) window.dispatchEvent(new CustomEvent("vellum:margins"));
     since = page.seq ?? since;
     await setMeta("cursor", since);
     if (!page.more) break;

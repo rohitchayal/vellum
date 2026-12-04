@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from "idb";
 import type { VaultItem } from "../../shared/vault";
 import type { FigureInk } from "../../shared/figures";
+import type { MarginInk } from "../../shared/margins";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
 
@@ -49,13 +50,14 @@ interface Schema extends DBSchema {
   kv: { key: string; value: Settings };
   summaries: { key: string; value: ChapterSummary; indexes: { bookId: string } };
   figures: { key: string; value: FigureInk; indexes: { bookId: string } };
+  margins: { key: string; value: MarginInk; indexes: { bookId: string } };
 }
 
 let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<Schema>("vellum", 4, {
+    dbPromise = openDB<Schema>("vellum", 5, {
       upgrade(database, oldVersion) {
         if (oldVersion < 1) {
           database.createObjectStore("books");
@@ -75,6 +77,10 @@ function db() {
         if (oldVersion < 4) {
           const figures = database.createObjectStore("figures");
           figures.createIndex("bookId", "bookId");
+        }
+        if (oldVersion < 5) {
+          const margins = database.createObjectStore("margins");
+          margins.createIndex("bookId", "bookId");
         }
       },
     });
@@ -103,8 +109,8 @@ function wrote() {
   for (const listener of writeListeners) listener();
 }
 
-type Stores = "books" | "highlights" | "kv" | "figures";
-const RECORD_STORE: Record<Kind, Stores> = { book: "books", highlight: "highlights", settings: "kv", "figure-ink": "figures" };
+type Stores = "books" | "highlights" | "kv" | "figures" | "margins";
+const RECORD_STORE: Record<Kind, Stores> = { book: "books", highlight: "highlights", settings: "kv", "figure-ink": "figures", "margin-ink": "margins" };
 
 /** Merge field writes into the outbox entry for a record (newer write per field wins). Run inside a transaction that includes "outbox". */
 async function queueFields(outbox: IDBPObjectStore<Schema, ["outbox"] | ["outbox", ...Stores[]], "outbox", "readwrite">, kind: Kind, id: string, f: Fields) {
@@ -161,11 +167,11 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 }
 
 /** Apply records pulled from the server. A field with a newer pending local write is kept; everything else takes the server's value. */
-export async function applyRemote(records: SyncRecord[]): Promise<{ books: boolean; highlights: boolean; settings: boolean; figures: boolean }> {
-  const touched = { books: false, highlights: false, settings: false, figures: false };
+export async function applyRemote(records: SyncRecord[]): Promise<{ books: boolean; highlights: boolean; settings: boolean; figures: boolean; margins: boolean }> {
+  const touched = { books: false, highlights: false, settings: false, figures: false, margins: false };
   if (!records.length) return touched;
   const database = await db();
-  const tx = database.transaction(["books", "highlights", "kv", "figures", "outbox"], "readwrite");
+  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "outbox"], "readwrite");
   for (const record of records) {
     const store = RECORD_STORE[record.kind];
     if (!store) continue;
@@ -185,10 +191,11 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
       }
     }
     if (!changed) continue;
-    await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "outbox"], Stores, "readwrite">).put(row as never, key as never);
+    await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "margins", "outbox"], Stores, "readwrite">).put(row as never, key as never);
     if (record.kind === "book") touched.books = true;
     else if (record.kind === "highlight") touched.highlights = true;
     else if (record.kind === "figure-ink") touched.figures = true;
+    else if (record.kind === "margin-ink") touched.margins = true;
     else touched.settings = true;
   }
   await tx.done;
@@ -199,7 +206,7 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
 export async function enqueueEverything(): Promise<number> {
   const database = await db();
   let count = 0;
-  const tx = database.transaction(["books", "highlights", "kv", "figures", "outbox"], "readwrite");
+  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "outbox"], "readwrite");
   const outbox = tx.objectStore("outbox");
   const queueAll = async (kind: Kind, id: string, row: Record<string, unknown>, t: number) => {
     await queueFields(outbox as never, kind, id, diffFields(undefined, row, t));
@@ -208,6 +215,7 @@ export async function enqueueEverything(): Promise<number> {
   for (const book of await tx.objectStore("books").getAll()) await queueAll("book", book.id, book as never, book.addedAt || 1);
   for (const item of await tx.objectStore("highlights").getAll()) await queueAll("highlight", item.id, item as never, item.updatedAt || item.createdAt || 1);
   for (const item of await tx.objectStore("figures").getAll()) await queueAll("figure-ink", item.id, item as never, item.updatedAt || item.createdAt || 1);
+  for (const item of await tx.objectStore("margins").getAll()) await queueAll("margin-ink", item.id, item as never, item.updatedAt || item.createdAt || 1);
   const settings = await tx.objectStore("kv").get("settings");
   if (settings) await queueAll("settings", "settings", settings as never, 1);
   await tx.done;
@@ -397,6 +405,35 @@ export async function putFigureInk(ink: FigureInk): Promise<void> {
   const before = (await tx.objectStore("figures").get(ink.id)) as Record<string, unknown> | undefined;
   await tx.objectStore("figures").put(ink, ink.id);
   await queueFields(tx.objectStore("outbox") as never, "figure-ink", ink.id, diffFields(before, ink as never, stamp()));
+  await tx.done;
+  wrote();
+}
+
+// ---- ink in the margins (margin mode) ----
+
+/** One book's margin notes (erased ones left out). */
+export async function listMarginInk(bookId: string): Promise<MarginInk[]> {
+  return (await (await db()).getAllFromIndex("margins", "bookId", bookId)).filter((row) => !row.deleted && row.strokes?.length);
+}
+
+/** Every margin and figure note, for the JSON export. */
+export async function listAllInk(): Promise<{ figures: FigureInk[]; margins: MarginInk[] }> {
+  const database = await db();
+  const [figures, margins] = await Promise.all([database.getAll("figures"), database.getAll("margins")]);
+  return { figures: figures.filter((row) => !row.deleted && row.strokes?.length), margins: margins.filter((row) => !row.deleted && row.strokes?.length) };
+}
+
+export async function getMarginInk(id: string): Promise<MarginInk | undefined> {
+  return (await db()).get("margins", id);
+}
+
+/** Save a margin note (an erased one is kept as a tombstone with no strokes, so the erase syncs). */
+export async function putMarginInk(ink: MarginInk): Promise<void> {
+  const database = await db();
+  const tx = database.transaction(["margins", "outbox"], "readwrite");
+  const before = (await tx.objectStore("margins").get(ink.id)) as Record<string, unknown> | undefined;
+  await tx.objectStore("margins").put(ink, ink.id);
+  await queueFields(tx.objectStore("outbox") as never, "margin-ink", ink.id, diffFields(before, ink as never, stamp()));
   await tx.done;
   wrote();
 }

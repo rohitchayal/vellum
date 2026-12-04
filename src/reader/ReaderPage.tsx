@@ -1,5 +1,5 @@
 import { SyncStatus } from "../sync/SyncStatus";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
 import { offerResume, percentLabel } from "../../shared/resume";
@@ -13,19 +13,21 @@ import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolve
 import { tidyDocument } from "./tidy";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
+import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
 import { FigureViewer, type FigureTarget } from "../figures/FigureViewer";
 import { inkedUrl, MIN_FIGURE } from "../figures/compose";
 import { figureId, type FigureInk } from "../../shared/figures";
 import { loadBytes } from "../storage/files";
 import { backfillSummaries, storySoFar } from "./context";
 import { useReveal } from "./reveal";
-import { InkSession, InkSvg, notePen, recognise, type InkFeed } from "../ink/Ink";
+import { InkSession, InkSvg, notePen, penSeen, recognise, type InkFeed } from "../ink/Ink";
 import { Boundary } from "../Boundary";
 import type { Ink } from "../../shared/ink";
 import { MAX_TURNS } from "../../shared/prompts";
-import { reflows, type ReadingPrefs } from "./prefs";
+import { THEMES, marginPrefs, reflows, type ReadingPrefs } from "./prefs";
 import { SettingsPanel } from "./SettingsPanel";
+import { MarginInkController, type MarginTools } from "../margins/controller";
+import { MarginToolbar } from "../margins/MarginToolbar";
 import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
@@ -129,7 +131,7 @@ function useNarrow() {
 export function ReaderPage({
   book,
   settings,
-  prefs,
+  prefs: basePrefs,
   onSettings,
   onBack,
   onBook,
@@ -147,6 +149,10 @@ export function ReaderPage({
   jump?: string;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  // Margin mode (this device only): wide writable margins and one fixed layout, so handwriting stays put.
+  const article = book.kind === "article";
+  const [marginOn, setMarginOn] = useState(() => !article && readMarginMode());
+  const prefs = useMemo(() => (marginOn && !article ? marginPrefs(basePrefs) : basePrefs), [marginOn, article, basePrefs]);
   const popRef = useRef<HTMLDivElement>(null);
   const [spineIndex, setSpineIndex] = useState(book.locator?.spineIndex || 0);
   const [page, setPage] = useState(0);
@@ -268,7 +274,26 @@ export function ReaderPage({
   spineIndexRef.current = spineIndex;
   highlightsRef.current = highlights;
   selectionRef.current = selection;
-  const article = book.kind === "article";
+  // Ink written in margin mode: kept per book, drawn into the page, synced as margin-ink records.
+  const marginOnRef = useRef(marginOn);
+  marginOnRef.current = marginOn;
+  const [marginTools, setMarginTools] = useState<MarginTools>({ tool: "pen", colour: "ink", draw: false });
+  const [marginTick, setMarginTick] = useState(0);
+  const [pencilUsed, setPencilUsed] = useState(penSeen);
+  const marginInk = useRef<MarginInkController>(null!);
+  if (!marginInk.current) {
+    marginInk.current = new MarginInkController({
+      bookId: book.id,
+      frame: () => frameRef.current,
+      chunk: () => chunk.current,
+      page: () => pageRef.current,
+      on: () => marginOnRef.current,
+      readColour: (): string | undefined => THEMES[(prefsRef.current as ReadingPrefs).theme]?.read,
+      night: (): boolean => Boolean(THEMES[(prefsRef.current as ReadingPrefs).theme]?.night),
+      changed: () => { setMarginTick((value) => value + 1); setPencilUsed(penSeen()); },
+    });
+  }
+  marginInk.current.tools = marginTools;
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -420,6 +445,12 @@ export function ReaderPage({
         return;
       }
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (marginOnRef.current && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) marginInk.current.redo();
+        else marginInk.current.undo();
+        return;
+      }
       if (event.key === "ArrowRight" || event.key === "PageDown" || event.key === " ") {
         event.preventDefault();
         void turn(1);
@@ -581,6 +612,40 @@ export function ReaderPage({
     return () => window.removeEventListener("vellum:synced", onSynced);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, book.id]);
+
+  // Margin notes: loaded once per book, refreshed when another device writes.
+  useEffect(() => {
+    let gone = false;
+    const load = async () => {
+      const rows = await listMarginInk(book.id).catch(() => null);
+      if (!gone && rows) marginInk.current.load(rows);
+    };
+    void load();
+    window.addEventListener("vellum:margins", load);
+    return () => { gone = true; window.removeEventListener("vellum:margins", load); };
+  }, [book.id]);
+
+  // Draw them again whenever the page layout, the chapter, the theme or margin mode changes.
+  useEffect(() => {
+    if (!ready) return;
+    marginInk.current.render();
+    setMarginTick((value) => value + 1);
+  }, [ready, layoutVersion, marginOn, prefs.theme, spineIndex]);
+
+  function toggleMargin() {
+    const next = !marginOn;
+    writeMarginMode(next);
+    closeSelection();
+    setSettingsOpen(false);
+    setBrightOpen(false);
+    setPencilUsed(penSeen());
+    setMarginOn(next);
+    if (!next) setMarginTools((value) => ({ ...value, draw: false }));
+    const notes = marginInk.current.countIn(spineIndexRef.current);
+    showToast(next
+      ? (penSeen() ? "Margin mode: write anywhere with the Pencil" : coarse ? "Margin mode: write with the Pencil, or tap the hand to use a finger" : "Margin mode: click Draw to write with the mouse")
+      : notes ? "Margin mode off. Your notes come back when you turn it on" : "Margin mode off");
+  }
 
   // Ink on figures: loaded once, refreshed when another device draws.
   useEffect(() => {
@@ -936,6 +1001,8 @@ export function ReaderPage({
   function apply(frame: HTMLIFrameElement, index: number) {
     const root = frame.contentDocument?.getElementById("flow");
     if (!root) return;
+    // Margin mode's pen listens first (capture), so a Pencil stroke never selects, opens or turns anything.
+    if (!article && frame.contentDocument) marginInk.current.attach(frame.contentDocument);
     repaint(frame, index);
     decorateFigures(frame, index);
     const doc = frame.contentDocument;
@@ -2028,8 +2095,12 @@ export function ReaderPage({
     },
   };
 
+  void marginTick;
+  const marginCount = ready ? marginInk.current.countIn(spineIndex) : 0;
+  const marginOnPage = ready && marginOn ? marginInk.current.onPage().length : 0;
+
   return (
-    <div className="reader" data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
+    <div className={`reader${marginOn && !article ? " margin-mode" : ""}`} data-margin={marginOn && !article ? "1" : undefined} data-theme={prefs.theme} data-layout={layoutVersion} data-testid="reader" data-flash={flashId || undefined} data-kind={article ? "article" : "book"}>
       {rec.state !== "idle" ? <div className="reader-rec" onPointerDown={(event) => event.stopPropagation()}><RecordingBar rec={rec} bind={activate} /></div> : null}
       {!highlightsOpen ? <Dimmer /> : null}
       <div className="safe-top" aria-hidden="true" />
@@ -2062,6 +2133,12 @@ export function ReaderPage({
             </div>
           ) : null}
           </div>
+          {!article ? (
+            <button className={`margin-btn${marginOn ? " on" : ""}`} aria-label="Margin mode" title={marginOn ? "Margin mode (on)" : "Margin mode: write in the margins"} aria-pressed={marginOn} data-testid="margin-mode" data-notes={marginCount || undefined} tabIndex={chrome ? undefined : -1} onClick={toggleMargin}>
+              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3.5 4.5v13M18.5 4.5v13" opacity=".55" /><path d="M7 15.5l1.2-3.6 5.6-5.6 2.4 2.4-5.6 5.6z" /><path d="M12.6 7.5l2.4 2.4" /></svg>
+              {marginCount && !marginOn ? <i className="margin-dot" aria-hidden="true" /> : null}
+            </button>
+          ) : null}
           <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setBrightOpen(false); setTocOpen(false); }}>Aa</button>
           {aiReady !== false ? (
             <button className={panel ? "on" : ""} aria-label="Companion" title="Ask about this page" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); setPanel((value) => !value); }}>
@@ -2080,6 +2157,20 @@ export function ReaderPage({
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>
+      {marginOn && !article ? (
+        <MarginToolbar
+          tools={marginTools}
+          onTools={setMarginTools}
+          canUndo={marginInk.current.canUndo}
+          canRedo={marginInk.current.canRedo}
+          onPage={marginOnPage}
+          showDraw={!pencilUsed}
+          hint={pencilUsed ? "Pencil writes · fingers turn pages" : marginTools.draw ? (coarse ? "Finger writes · tap the hand again to turn pages" : "Mouse writes · arrow keys turn pages") : (coarse ? "Tap the hand to write with a finger" : "Click Draw to write with the mouse")}
+          onUndo={() => marginInk.current.undo()}
+          onRedo={() => marginInk.current.redo()}
+          onClear={() => { const n = marginInk.current.clearPage(); if (n) showToast(n === 1 ? "Note cleared" : `${n} notes cleared`, () => marginInk.current.undo()); }}
+        />
+      ) : null}
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
         <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
         <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>
@@ -2115,7 +2206,7 @@ export function ReaderPage({
           role="status"
           data-testid="toast"
           key={toast.id}
-          style={{ bottom: `calc(${16 + keyboard}px + env(safe-area-inset-bottom))` }}
+          style={{ bottom: `calc(${16 + keyboard + (marginOn && !article ? 96 : 0)}px + env(safe-area-inset-bottom))` }}
           onPointerDown={(event) => startToastDismiss(event, dismissToast)}
           onPointerUp={(event) => {
             if ((event.target as HTMLElement).closest("button")) return;
@@ -2369,4 +2460,12 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+const MARGIN_KEY = "vellum:margin-mode";
+function readMarginMode(): boolean {
+  try { return localStorage.getItem(MARGIN_KEY) === "1"; } catch { return false; }
+}
+function writeMarginMode(on: boolean) {
+  try { localStorage.setItem(MARGIN_KEY, on ? "1" : "0"); } catch { /* private mode */ }
 }

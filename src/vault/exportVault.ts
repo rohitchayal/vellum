@@ -2,7 +2,9 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { decodeStroke, strokePath, strokeWidth, type Ink } from "../../shared/ink";
 import { groupBySource, vaultMarkdownFiles, type VaultItem } from "../../shared/vault";
 import { materialize, type SyncRecord } from "../../shared/sync";
-import { getHighlightRaw, getSettings, listAllHighlights, listBooks, putBook, putHighlight, stamp, type BookRecord } from "../storage/db";
+import { getFigureInk, getHighlightRaw, getMarginInk, getSettings, listAllHighlights, listAllInk, listBooks, putBook, putFigureInk, putHighlight, putMarginInk, stamp, type BookRecord } from "../storage/db";
+import type { FigureInk } from "../../shared/figures";
+import type { MarginInk } from "../../shared/margins";
 
 /**
  * Export: a zip with one Markdown page per book (Logseq and Obsidian friendly), PNGs of handwriting,
@@ -18,6 +20,9 @@ export type VaultExport = {
   books: BookRecord[];
   highlights: VaultItem[];
   settings: Record<string, unknown>;
+  /** Pencil ink: drawn on figures, and written in margin mode (raw strokes; older exports have neither). */
+  figureInk?: FigureInk[];
+  marginInk?: MarginInk[];
 };
 
 /** A handwritten note drawn on a canvas, as PNG bytes. */
@@ -45,8 +50,8 @@ export async function renderInkPng(ink: Ink): Promise<Uint8Array | null> {
 }
 
 export async function collectVault(): Promise<VaultExport> {
-  const [books, highlights, settings] = await Promise.all([listBooks(), listAllHighlights(), getSettings()]);
-  return { format: EXPORT_FORMAT, exportedAt: new Date().toISOString(), origin: window.location.origin, books, highlights, settings: settings as never };
+  const [books, highlights, settings, ink] = await Promise.all([listBooks(), listAllHighlights(), getSettings(), listAllInk()]);
+  return { format: EXPORT_FORMAT, exportedAt: new Date().toISOString(), origin: window.location.origin, books, highlights, settings: settings as never, figureInk: ink.figures, marginInk: ink.margins };
 }
 
 export async function buildVaultZip(data?: VaultExport): Promise<{ bytes: Uint8Array; name: string; pages: number; images: number }> {
@@ -89,24 +94,28 @@ export async function exportVault(): Promise<{ pages: number; images: number; en
   return { pages, images, entries: vault.highlights.length };
 }
 
-type Parsed = { books: BookRecord[]; highlights: VaultItem[]; settings?: Record<string, unknown> };
+type Parsed = { books: BookRecord[]; highlights: VaultItem[]; settings?: Record<string, unknown>; figureInk?: FigureInk[]; marginInk?: MarginInk[] };
 
 /** Accepts Vellum's own export (.json or the .zip) and the server's store export. */
 export function parseImport(text: string): Parsed {
   const data = JSON.parse(text) as Record<string, unknown>;
-  if (data.format === EXPORT_FORMAT) return { books: (data.books as BookRecord[]) || [], highlights: (data.highlights as VaultItem[]) || [], settings: data.settings as Record<string, unknown> };
+  if (data.format === EXPORT_FORMAT) return { books: (data.books as BookRecord[]) || [], highlights: (data.highlights as VaultItem[]) || [], settings: data.settings as Record<string, unknown>, figureInk: (data.figureInk as FigureInk[]) || [], marginInk: (data.marginInk as MarginInk[]) || [] };
   if (data.format === "vellum-store-1") {
     const records = (data.records as SyncRecord[]) || [];
     const books: BookRecord[] = [];
     const highlights: VaultItem[] = [];
+    const figureInk: FigureInk[] = [];
+    const marginInk: MarginInk[] = [];
     let settings: Record<string, unknown> | undefined;
     for (const record of records) {
       const row = materialize<Record<string, unknown>>(record.id, record.f);
       if (record.kind === "book") books.push(row as never);
       else if (record.kind === "highlight" && !row.deleted) highlights.push(row as never);
       else if (record.kind === "settings") { delete row.id; settings = row; }
+      else if (record.kind === "figure-ink" && !row.deleted) figureInk.push(row as never);
+      else if (record.kind === "margin-ink" && !row.deleted) marginInk.push(row as never);
     }
-    return { books, highlights, settings };
+    return { books, highlights, settings, figureInk, marginInk };
   }
   throw new Error("That file is not a Vellum export.");
 }
@@ -147,6 +156,18 @@ export async function importVault(parsed: Parsed): Promise<{ restored: number; u
       out.updated++;
     } else out.skipped++;
   }
+  // Ink comes back the same way: missing or older here, the file's copy wins.
+  const newer = (a?: { updatedAt?: number; createdAt?: number; deleted?: boolean }, b?: { updatedAt?: number; createdAt?: number }) => !a || a.deleted || (b?.updatedAt || b?.createdAt || 0) > (a.updatedAt || a.createdAt || 0);
+  for (const ink of parsed.figureInk || []) {
+    if (!ink?.id || !ink.bookId || !Array.isArray(ink.strokes)) continue;
+    if (newer(await getFigureInk(ink.id), ink)) await putFigureInk({ ...ink, deleted: undefined, updatedAt: stamp() });
+  }
+  for (const ink of parsed.marginInk || []) {
+    if (!ink?.id || !ink.bookId || !Array.isArray(ink.strokes)) continue;
+    if (newer(await getMarginInk(ink.id), ink)) await putMarginInk({ ...ink, deleted: undefined, updatedAt: stamp() });
+  }
+  if (parsed.figureInk?.length) window.dispatchEvent(new CustomEvent("vellum:figures"));
+  if (parsed.marginInk?.length) window.dispatchEvent(new CustomEvent("vellum:margins"));
   // Screens listen for this to reload (the same signal as changes arriving from another device).
   window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { books: out.books > 0, highlights: out.restored + out.updated > 0 } }));
   return out;
