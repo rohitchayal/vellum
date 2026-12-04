@@ -30,6 +30,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await expect(page.getByTestId("vault")).toBeVisible();
 
   // An idea, typed.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   const field = page.getByTestId("inbox-field");
   await expect(field).toBeFocused();
@@ -38,12 +39,13 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await tap(page, page.getByTestId("inbox-note"));
   await page.keyboard.type("#attention");
   await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Idea kept");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Idea kept");
   const cards = page.getByTestId("inbox-card");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toHaveAttribute("data-kind", "idea");
 
   // A quote, pasted with who said it.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, "“Attention is the rarest and purest form of generosity.” — Simone Weil");
   await expect(page.getByTestId("inbox-quote")).toHaveAttribute("aria-checked", "true");
@@ -56,7 +58,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await tap(page, suggestions.getByTestId("suggestion").first());
   await expect(page.getByTestId("inbox-note")).toHaveValue("#attention ");
   await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Quote kept");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Quote kept");
   const quote = page.getByTestId("vault-item").filter({ has: page.locator("[data-kind=quote]") });
   await expect(quote.locator("blockquote")).toContainText("Attention is the rarest and purest form of generosity.");
   await expect(quote.locator("cite")).toHaveText("— Simone Weil");
@@ -64,25 +66,27 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await expect(quote.getByTestId("connection")).toContainText("Margins are a conversation");
 
   // A link: its title is read (no AI), then it is saved as an article and kept as a card.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, ARTICLE);
   await expect(page.getByTestId("inbox-link-title")).toHaveText("The Quiet Art of Attention", { timeout: 15_000 });
   await expect(page.getByTestId("inbox-article")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/${who}_link_preview.png` });
   await tap(page, page.getByTestId("inbox-article"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
+  await expect(page.getByTestId("capture-toast")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
   const linkCard = page.getByTestId("vault-item").filter({ has: page.locator("[data-kind=link]") });
   await expect(linkCard.getByTestId("inbox-card-link")).toHaveText("The Quiet Art of Attention");
   await expect(linkCard.getByTestId("inbox-card-link")).toHaveAttribute("href", ARTICLE);
   await expect(linkCard.getByTestId("inbox-read")).toBeVisible();
 
   // A link that cannot be read is still kept, by its address.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, MISSING);
   await expect(page.getByTestId("inbox-link")).toHaveAttribute("data-state", /ready|failed/, { timeout: 15_000 });
   await expect(page.getByTestId("inbox-article")).toHaveCount(0);
   await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Link kept");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Link kept");
   await expect(cards).toHaveCount(4);
   const unreadable = page.getByTestId("vault-item").filter({ hasText: "nothing-here.html" });
   await expect(unreadable.getByTestId("inbox-card-article")).toHaveCount(0);
@@ -112,6 +116,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await page.screenshot({ path: `${SHOTS}/${who}_vault_dark.png` });
   await quote.scrollIntoViewIfNeeded();
   await quote.screenshot({ path: `${SHOTS}/${who}_quote_connected_dark.png` });
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await tap(page, field);
   await page.keyboard.type("Second thought");

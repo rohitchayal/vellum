@@ -115,12 +115,12 @@ test("cosmetic tour: chips, answer X, kept menu, vault, brightness, companion", 
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault")).toBeVisible();
   await expect(page.getByTestId("vault-filter")).toBeVisible();
-  await expect(page.getByLabel("Sort")).toBeVisible();
   await expect(page.getByRole("button", { name: "Comments" })).toHaveCount(0);
   await settle(page);
   await page.screenshot({ path: `${shots}/${tag}_vault.png` });
   await page.getByTestId("vault-filter").click();
   await expect(page.getByRole("button", { name: "Comments" })).toBeVisible();
+  await expect(page.getByLabel("Sort")).toBeVisible(); // Sort shares the Filter sheet
   await settle(page);
   await page.screenshot({ path: `${shots}/${tag}_vault_filters.png` });
 });

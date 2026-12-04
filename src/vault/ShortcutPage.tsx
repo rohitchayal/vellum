@@ -22,7 +22,7 @@ async function copy(text: string): Promise<boolean> {
 }
 
 /** Capture keys for the iOS Shortcut: make one per device, see when it was used, revoke it. A key is shown once. */
-export function ShortcutPage({ onBack }: { onBack: () => void }) {
+export function ShortcutPage({ onBack, backLabel = "Vault" }: { onBack: () => void; backLabel?: string }) {
   const [keys, setKeys] = useState<Key[] | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [label, setLabel] = useState("iPhone");
@@ -96,7 +96,7 @@ export function ShortcutPage({ onBack }: { onBack: () => void }) {
     <div className="app shortcut-page" data-testid="shortcut-page">
       <header className="bar">
         <div>
-          <button className="back" onClick={onBack}>‹ Vault</button>
+          <button className="back" onClick={onBack}>‹ {backLabel}</button>
           <h1 className="brand">iPhone Shortcut</h1>
           <div className="count">Share links, text and images into your Vault inbox</div>
         </div>

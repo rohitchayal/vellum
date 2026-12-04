@@ -87,6 +87,7 @@ test("Save to Vault is a chip; it keeps the answer, its follow-ups and the reade
 
   // Comments stay editable in the Vault.
   await search.fill("");
+  await item.getByTestId("card-more").click();
   await item.getByRole("button", { name: "Edit comment" }).click();
   await item.getByLabel("Comment").fill("Edited later #irony #opening");
   await item.getByRole("button", { name: "Save", exact: true }).click();

@@ -143,11 +143,12 @@ test("voice notes on a passage and in the paste box: recorded, kept, transcribed
   await expect(card.getByTestId("comment-tag")).toHaveText(["#attention", "#attention", "#irony"]);
 
   // A stand-alone voice note from the paste box.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-mic"));
   await expect(page.getByTestId("recording")).toHaveAttribute("data-state", "recording");
   await page.screenshot({ path: `${SHOTS}/${who}_vault_recording.png` });
   await tap(page, page.getByTestId("rec-stop"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Voice note kept · transcribing");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Voice note kept · transcribing");
   const inboxVoice = page.getByTestId("vault-item").filter({ has: page.locator("[data-kind=voice]") });
   await expect(inboxVoice.getByTestId("voice-transcript")).toContainText(TRANSCRIPT_START, { timeout: 15_000 });
   await expect(inboxVoice.getByTestId("comment-link")).toHaveText("The Quiet Art of Attention");
@@ -163,6 +164,7 @@ test("voice notes on a passage and in the paste box: recorded, kept, transcribed
   await page.screenshot({ path: `${SHOTS}/${who}_vault_dark.png` });
 
   // The recording state in the dark, then Discard keeps nothing.
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-mic"));
   await expect(page.getByTestId("recording")).toHaveAttribute("data-state", "recording");
   await page.waitForTimeout(400);
@@ -205,6 +207,8 @@ test("laptop: a real recording (WebM) in the paste box, transcribed and playable
   let fail = true;
   await page.route("**/api/transcribe**", (route) => (fail ? route.fulfill({ status: 502, json: { message: "The note could not be transcribed just now. The recording is kept; try again in a moment." } }) : route.continue()));
 
+  await page.getByTestId("capture-open").click();
+
   await page.getByTestId("inbox-mic").click();
   await expect(page.getByTestId("recording")).toHaveAttribute("data-state", "recording");
   await expect(page.getByTestId("rec-time")).toContainText("0:02", { timeout: 6000 });
@@ -233,6 +237,7 @@ test("laptop: a real recording (WebM) in the paste box, transcribed and playable
 
   // The Markdown export lists the transcript.
   const download = page.waitForEvent("download");
+  await page.getByTestId("vault-more").click();
   await page.getByRole("button", { name: "Export Markdown" }).click();
   const path = await (await download).path();
   const zip = readFileSync(path!);

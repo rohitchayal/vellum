@@ -94,6 +94,7 @@ test("comments suggest #tags, cards and concepts; the Vault shows what is connec
   await expect(first).toBeInViewport();
 
   // Vault editor: a third card's comment can use the concept; it then connects through it.
+  await tap(page, first.getByTestId("card-more"));
   await tap(page, first.getByRole("button", { name: "Edit comment" }));
   const editor = first.getByLabel("Comment");
   await editor.press("End");

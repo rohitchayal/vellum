@@ -47,7 +47,8 @@ async function keep(page: Page, comment?: string) {
 
 test("library: the grid uses the width of the window", async ({ page }) => {
   await addBooks(page);
-  const view = page.viewportSize()!;
+  // The window minus the iPad sidebar or rail, if there is one.
+  const view = { width: (await page.locator(".shell-main").boundingBox())!.width };
   const grid = await page.locator(".grid").first().boundingBox();
   expect(grid!.width).toBeGreaterThan(view.width * 0.88);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -164,7 +165,8 @@ test("library: remove a book (with confirmation) and keep its passages in the Va
   await expect(page.getByTestId("source").first()).toContainText("Pride and Prejudice");
   await page.screenshot({ path: `${shots}/${test.info().project.name}_vault_removed.png` });
   // Adding the same file again brings the book back, with its passage linked again.
-  await page.getByText("‹ Library").click();
+  if (test.info().project.name.startsWith("ipad")) await page.getByTestId("nav-library").click(); // the sidebar
+  else await page.getByText("‹ Library").click();
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
   await expect(page.getByTestId("cover-card")).toHaveCount(2);
   await page.getByRole("button", { name: "Vault" }).click();
@@ -184,7 +186,9 @@ test("Vault: a sidebar on wide screens, #tag search and tag chips, no tinted car
   await page.getByRole("button", { name: /Library/ }).first().click();
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
-  const wide = (page.viewportSize()?.width || 0) >= 1000;
+  // Sources and tags sit beside the list on a wide laptop window, and in the detail pane on iPad.
+  const pad = info.project.name.startsWith("ipad");
+  const wide = pad || (page.viewportSize()?.width || 0) >= 1000;
 
   if (wide) {
     const side = page.getByTestId("vault-side");
@@ -192,7 +196,7 @@ test("Vault: a sidebar on wide screens, #tag search and tag chips, no tinted car
     const main = await page.locator(".vault-main").boundingBox();
     const sb = await side.boundingBox();
     expect(sb!.x).toBeGreaterThan(main!.x + main!.width - 2);
-    expect(main!.width).toBeGreaterThan(560);
+    expect(main!.width).toBeGreaterThan(pad ? 300 : 560);
     await page.screenshot({ path: `${shots}/${info.project.name}_vault.png` });
   } else {
     await expect(page.getByTestId("vault-side")).toHaveCount(0);

@@ -229,6 +229,7 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   // 3 · The paste box: a quote with who said it, an idea, and a link kept as an article.
   await toTop(page);
   const field = page.getByTestId("inbox-field");
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, "“Attention is the rarest and purest form of generosity.” — Simone Weil");
   await expect(page.getByTestId("inbox-by")).toHaveValue("Simone Weil");
@@ -236,16 +237,18 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await tap(page, page.getByTestId("inbox-note"));
   await page.keyboard.type("Why close reading feels like kindness #attention");
   await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Quote kept");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Quote kept");
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await page.keyboard.type("Read Persuasion next: Austen on second chances");
   await tap(page, page.getByTestId("inbox-add"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Idea kept");
+  await expect(page.getByTestId("capture-toast")).toHaveText("Idea kept");
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, ARTICLE);
   await expect(page.getByTestId("inbox-link-title")).toHaveText("The Quiet Art of Attention", { timeout: 15_000 });
   await tap(page, page.getByTestId("inbox-article"));
-  await expect(page.getByTestId("inbox-flash")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
+  await expect(page.getByTestId("capture-toast")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
   await page.waitForTimeout(800);
   await reveal(page.getByTestId("source").filter({ hasText: "Pasted and jotted" }));
   await shot(page, "3-paste-inbox_iphone_inbox-cards");
@@ -253,6 +256,7 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   // 5 · A page photo becomes a quote card with its source; the photo is kept.
   await toTop(page);
   const chooser = page.waitForEvent("filechooser");
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-photo"));
   await (await chooser).setFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: PHOTO });
   await expect(page.getByTestId("inbox-photo-preview")).toBeVisible();
@@ -270,6 +274,7 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
 
   // 4 · The iPhone Shortcut page: a revocable capture key for this phone (the key itself is masked).
   await toTop(page);
+  await tap(page, page.getByTestId("vault-more"));
   await tap(page, page.getByTestId("vault-shortcut"));
   await expect(page.getByTestId("shortcut-page")).toBeVisible();
   await tap(page, page.getByTestId("sc-label"));

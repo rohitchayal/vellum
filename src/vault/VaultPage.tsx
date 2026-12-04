@@ -3,7 +3,6 @@ import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
-import { InboxComposer } from "./Inbox";
 import { ScanSheet } from "./ScanSheet";
 import { VoiceBlock } from "../voice/Voice";
 import { transcribe } from "../voice/notes";
@@ -28,7 +27,24 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut }: { onShortcut?: () => void; books: BookRecord[]; onBack: () => void; onJump: (item: Highlight) => void; onSaveArticle?: (url: string) => Promise<string>; onOpenBook?: (id: string) => void }) {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, scanId, onScanDone }: {
+  onShortcut?: () => void;
+  books: BookRecord[];
+  /** Back to the Library (absent on iPad, where the sidebar does it). */
+  onBack?: () => void;
+  onJump: (item: Highlight) => void;
+  onSaveArticle?: (url: string) => Promise<string>;
+  onOpenBook?: (id: string) => void;
+  /** iPad: Backup and the Shortcut also live on the Settings screen. */
+  onSettings?: () => void;
+  /** iPad: a list of passages beside a detail pane. */
+  split?: boolean;
+  initialKind?: Kind;
+  focusSearch?: boolean;
+  /** A photo just captured with "Read text": open the passage picker for it. */
+  scanId?: string;
+  onScanDone?: () => void;
+}) {
   // Inbox cards have no book: a link opens its page (or its saved article), a quote or idea stays here.
   const onJump = (item: Highlight) => {
     if (item.bookId !== INBOX_ID) return openPassage(item);
@@ -38,10 +54,22 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
-  const [kinds, setKinds] = useState<Kind[]>([]);
+  const [kinds, setKinds] = useState<Kind[]>(initialKind ? [initialKind] : []);
   const [order, setOrder] = useState<"source" | "recent">("source");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
+  // The ⋯ menus: "vault" for the page menu, or a card id.
+  const [menu, setMenu] = useState("");
+  // iPad: the passage shown in the detail pane.
+  const [selected, setSelected] = useState("");
+  useEffect(() => {
+    if (!menu) return;
+    const away = (event: PointerEvent) => { if (!(event.target as HTMLElement).closest?.(".more-menu, .more-btn")) setMenu(""); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(""); };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
+  }, [menu]);
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
   const [inkEditing, setInkEditing] = useState("");
@@ -81,6 +109,19 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     return () => window.removeEventListener("vellum:voice", reload);
   }, []);
 
+  // A capture kept from the + sheet while the Vault is open.
+  useEffect(() => {
+    const onCaptured = (event: Event) => {
+      const card = (event as CustomEvent<Highlight>).detail;
+      if (card) setItems((rows) => [card, ...(rows || []).filter((row) => row.id !== card.id)]);
+    };
+    window.addEventListener("vellum:captured", onCaptured);
+    return () => window.removeEventListener("vellum:captured", onCaptured);
+  }, []);
+
+  // Search opened from the sidebar.
+  useEffect(() => { if (focusSearch) searchRef.current?.focus({ preventScroll: true }); }, [focusSearch]);
+
   // Entries from other devices arrive while the Vault is open.
   useEffect(() => {
     const onSynced = (event: Event) => {
@@ -99,7 +140,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     window.addEventListener("vellum:synced", onSynced);
     return () => window.removeEventListener("vellum:synced", onSynced);
   }, [books]);
-  const wide = useWide();
+  const wide = useWide() && !split;
+  // Sources and tags sit beside the list (laptop) or in the iPad detail pane, not in the Filter panel.
+  const sideShown = wide || split;
 
   const titles = useMemo(() => new Map(books.map((book) => [book.id, { title: book.title, author: book.author, kind: book.kind || "book", url: book.url }] as const)), [books]);
   const byId = useMemo(() => new Map((items || []).map((item) => [item.id, item])), [items]);
@@ -281,7 +324,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     const mark = (text: string) => <Marked text={text} terms={terms} />;
     const source = titles.get(item.bookId);
     return (
-      <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id} className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : ""].filter(Boolean).join(" ") || undefined}>
+      <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
+        className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
+        aria-current={split && selected === item.id ? "true" : undefined}
+        onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
           <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
@@ -289,10 +335,19 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </button>
         )}
         <div className="meta-line">
-          <span>{item.chapterTitle}</span>
-          <span>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
-          {editing === item.id ? null : <button className="quiet" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
-          <button className="quiet" onClick={() => void remove(item)} aria-label="Remove from Vault">Remove</button>
+          <span className="meta-text">{[item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
+          <span className="more-wrap card-more">
+            <button type="button" className="more-btn" aria-label="More actions for this card" aria-expanded={menu === item.id} data-testid="card-more" onClick={() => setMenu((value) => (value === item.id ? "" : item.id))}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
+            </button>
+            {menu === item.id ? (
+              <span className="more-menu">
+                {split ? <button type="button" onClick={() => { setMenu(""); setSelected(item.id); }}>Show details</button> : null}
+                {editing === item.id ? null : <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
+                <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Remove</button>
+              </span>
+            ) : null}
+          </span>
         </div>
         {editing === item.id ? (
           <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); }}>
@@ -408,6 +463,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   const [scanning, setScanning] = useState<Highlight | null>(null);
+  useEffect(() => {
+    if (!scanId || !items) return;
+    const card = items.find((row) => row.id === scanId);
+    if (card) setScanning(card);
+    onScanDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanId, items === null]);
   const [notice, setNotice] = useState("");
   const previewing = useRef(new Set<string>());
   const [articleBusy, setArticleBusy] = useState("");
@@ -469,19 +531,102 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     </div>
   );
 
+  const selectedItem = split && selected ? byId.get(selected) : undefined;
+  const sidePanel = (
+    <div className="vault-side" data-testid="vault-side">
+      {allSources.length ? (
+        <div className="filter-group">
+          <span className="filter-label">Sources</span>
+          <ul className="side-sources">
+            <li><button type="button" className={sourceFilter ? "side-source" : "side-source on"} aria-pressed={!sourceFilter} onClick={() => setSourceFilter("")}><span>All sources</span><i>{total}</i></button></li>
+            {allSources.map((source) => (
+              <li key={source.id}>
+                <button type="button" className={sourceFilter === source.id ? "side-source on" : "side-source"} aria-pressed={sourceFilter === source.id} data-testid="side-source" onClick={() => setSourceFilter(sourceFilter === source.id ? "" : source.id)}>
+                  <span>{source.title}{removedIds.has(source.id) ? <em> · removed</em> : null}</span><i>{source.items.length}</i>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
+      {total ? <p className="detail-hint">Tap a card to see it here in full.</p> : null}
+    </div>
+  );
+
+  /** iPad detail pane: the whole passage, its comment, handwriting and AI answer, with Open in book. */
+  function renderDetail(item: Highlight) {
+    const source = titles.get(item.bookId);
+    const inbox = item.bookId === INBOX_ID;
+    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id));
+    return (
+      <article className="detail-card" data-testid="detail-card">
+        <div className="detail-top">
+          <div className="kicker">{inbox ? "Inbox" : source?.kind === "article" ? "Article" : "Book"}</div>
+          <button type="button" className="more-btn detail-close" aria-label="Close the passage" data-testid="detail-close" onClick={() => setSelected("")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+        <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
+        <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
+        {item.text ? <blockquote className="detail-quote">{item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
+        {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
+        {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
+        {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
+        <div className="detail-section">
+          <h3>Your comment</h3>
+          {item.note ? <p className="detail-text">{renderComment(item.note, (text) => text)}</p> : <p className="detail-empty">No comment yet.</p>}
+        </div>
+        {item.answer?.text ? (
+          <div className="detail-section">
+            <h3>{item.answer.label || "AI answer"}</h3>
+            <p className="detail-text">{item.answer.text}</p>
+            {(item.thread || []).map((turn, index) => (
+              <div className="item-turn" key={index}><p className="turn-q">{turn.q}</p><p className="detail-text">{turn.a}</p></div>
+            ))}
+          </div>
+        ) : null}
+        {all.length ? (
+          <div className="detail-section">
+            <h3>Connected to</h3>
+            <ul className="detail-links">
+              {all.map((row) => {
+                const other = byId.get(row.id)!;
+                return <li key={row.id}><button type="button" className="detail-link" onClick={() => { setSelected(row.id); focusCard(row.id); }}>{cardTitle(other.text) || "Untitled"}<span>{row.via.map((how) => (how === "link" ? "linked" : how)).join(" · ")}</span></button></li>;
+              })}
+            </ul>
+          </div>
+        ) : null}
+        <div className="detail-actions">
+          {inbox ? (item.url || item.articleId ? <button type="button" className="detail-primary" onClick={() => onJump(item)}>{item.articleId ? "Read article" : "Open link"}</button> : null)
+            : <button type="button" className="detail-primary" data-testid="detail-open" disabled={removedIds.has(item.bookId)} onClick={() => onJump(item)}>Open in book</button>}
+          <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(item.note || ""); listRef.current?.querySelector(`[data-card="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>{item.note ? "Edit the comment" : "Write a comment"}</button>
+        </div>
+      </article>
+    );
+  }
+
   let position = 0;
   return (
     <div className="app vault" data-testid="vault">
       <header className="bar">
         <div>
-          <button className="back" onClick={onBack}>‹ Library</button>
-          <h1 className="brand">Vault</h1>
+          {onBack ? <button className="back" onClick={onBack}>‹ Library</button> : null}
+          <h1 className="brand">{initialKind === "inbox" ? "Inbox" : "Vault"}</h1>
           <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`} <SyncStatus /></div>
         </div>
-        <div className="tools">
-          <button className="add quiet-add" onClick={() => setDataOpen((value) => !value)} aria-expanded={dataOpen} data-testid="vault-data">Backup</button>
-          {onShortcut ? <button className="add quiet-add" onClick={onShortcut} data-testid="vault-shortcut">iPhone Shortcut</button> : null}
-          <button className="add" onClick={exportAll} disabled={!total}>Export Markdown</button>
+        <div className="tools more-wrap">
+          <button type="button" className="more-btn" aria-label="Vault options" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
+          </button>
+          {menu === "vault" ? (
+            <div className="more-menu" data-testid="vault-menu">
+              <button type="button" onClick={() => { setMenu(""); exportAll(); }} disabled={!total}>Export Markdown</button>
+              <button type="button" data-testid="vault-data" aria-expanded={dataOpen} onClick={() => { setMenu(""); setDataOpen((value) => !value); }}>{dataOpen ? "Hide backup and sync" : "Backup and sync"}</button>
+              {onShortcut ? <button type="button" data-testid="vault-shortcut" onClick={() => { setMenu(""); onShortcut(); }}>iPhone Shortcut</button> : null}
+              {onSettings ? <button type="button" onClick={() => { setMenu(""); onSettings(); }}>All settings</button> : null}
+            </div>
+          ) : null}
         </div>
       </header>
       {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
@@ -501,12 +646,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       ) : null}
       {notice ? <p className="vault-notice" role="status" data-testid="vault-notice">{notice}</p> : null}
       <div className="vault-body" ref={listRef} data-query={deferredQuery}>
-        <div className={wide ? "vault-grid wide" : "vault-grid"}>
+        <div className={split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
-        <InboxComposer onRead={(card) => setScanning(card)} onAdded={(card) => setItems((rows) => [card, ...(rows || []).filter((row) => row.id !== card.id)])} onSaveArticle={async (url) => { if (!onSaveArticle) throw new Error("Articles cannot be added here."); return onSaveArticle(url); }} />
         <div className="vault-search">
-          <input ref={searchRef} type="search" value={query} placeholder="Search passages, comments, answers, handwriting, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-          <div className="vault-toolbar">
+          <div className="search-row">
+          <input ref={searchRef} type="search" value={query} placeholder="Search passages, notes, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
             <button
               type="button"
               className={filtersOpen || kinds.length || sourceFilter ? "filter-toggle on" : "filter-toggle"}
@@ -515,22 +659,23 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               data-testid="vault-filter"
               onClick={() => setFiltersOpen((value) => !value)}
             >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
               Filter{kinds.length || sourceFilter ? ` · ${kinds.length + (sourceFilter ? 1 : 0)}` : ""}
             </button>
-            {!parsed.text ? (
-              <label className="sort-label">
-                <span>Sort</span>
-                <select value={order} aria-label="Sort" onChange={(event) => setOrder(event.target.value as "source" | "recent")}>
-                  <option value="source">By source</option>
-                  <option value="recent">Most recent</option>
-                </select>
-              </label>
-            ) : null}
-            {filtering ? <span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span> : null}
           </div>
+          {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span></div> : null}
         </div>
         {filtersOpen ? (
           <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">
+            {!parsed.text ? (
+              <div className="filter-group">
+                <label className="filter-label" htmlFor="vault-sort">Sort</label>
+                <select id="vault-sort" value={order} aria-label="Sort" onChange={(event) => setOrder(event.target.value as "source" | "recent")}>
+                  <option value="source">By source</option>
+                  <option value="recent">Most recent</option>
+                </select>
+              </div>
+            ) : null}
             <div className="filter-group">
               <span className="filter-label" id="vault-type-label">Type</span>
               <div className="filter-pills" role="group" aria-labelledby="vault-type-label">
@@ -539,7 +684,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 ))}
               </div>
             </div>
-            {!wide && allSources.length > 1 ? (
+            {!sideShown && allSources.length > 1 ? (
               <div className="filter-group">
                 <label className="filter-label" htmlFor="vault-source">Source</label>
                 <select id="vault-source" value={sourceFilter} aria-label="Source" onChange={(event) => setSourceFilter(event.target.value)}>
@@ -548,7 +693,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 </select>
               </div>
             ) : null}
-            {!wide && allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
+            {!sideShown && allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
           </div>
         ) : null}
         {items === null ? <p className="note">Opening the Vault…</p> : null}
@@ -577,7 +722,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         ))}
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
         </div>
-        {wide ? (
+        {split ? (
+          <aside className="vault-detail" data-testid="vault-detail" aria-label={selectedItem ? "Passage" : "Sources and tags"}>
+            {selectedItem ? renderDetail(selectedItem) : sidePanel}
+          </aside>
+        ) : wide ? (
           <aside className="vault-side" data-testid="vault-side" aria-label="Sources and tags">
             {allSources.length ? (
               <div className="filter-group">

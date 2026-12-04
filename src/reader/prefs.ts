@@ -49,6 +49,8 @@ export type Theme = {
   paper: string;
   read: string;
   muted: string;
+  /** #tags and other gold accents: at least 4.5:1 on every surface of the theme. */
+  tag: string;
   panel: string;
   bg: string;
   card: string;
@@ -62,11 +64,11 @@ export type Theme = {
 };
 
 export const THEMES: Record<ThemeName, Theme> = {
-  light: { id: "light", label: "Light", night: false, paper: "#ffffff", read: "#1c1a18", muted: "#69625a", panel: "#f6f4f1", bg: "#f4f1ed", card: "#ffffff", line: "rgba(28,26,24,.13)", hl: "rgba(255,206,30,.40)", flash: "rgba(236,150,20,.5)", ink: "#27466e", shadow: "rgba(20,16,12,.14)" },
-  sepia: { id: "sepia", label: "Paper", night: false, paper: "#f5ecd9", read: "#3a2b1d", muted: "#6f5a44", panel: "#ede1c8", bg: "#efe4cf", card: "#faf4e6", line: "rgba(58,43,29,.16)", hl: "rgba(238,172,28,.36)", flash: "rgba(200,120,20,.48)", ink: "#2b4566", shadow: "rgba(58,43,29,.16)" },
-  grey: { id: "grey", label: "Dim", night: true, paper: "#44413d", read: "#eee9e1", muted: "#cfc8bd", panel: "#4c4945", bg: "#403d39", card: "#4a4743", line: "rgba(238,233,225,.18)", hl: "rgba(232,172,52,.3)", flash: "rgba(240,175,60,.42)", ink: "#b9d3f2", shadow: "rgba(0,0,0,.3)" },
-  dark: { id: "dark", label: "Dark", night: true, paper: "#1b1a19", read: "#e3ddd2", muted: "#a59d91", panel: "#262523", bg: "#1b1a19", card: "#242321", line: "rgba(227,221,210,.15)", hl: "rgba(246,190,64,.30)", flash: "rgba(236,170,60,.42)", ink: "#9fc0ea", shadow: "rgba(0,0,0,.45)" },
-  black: { id: "black", label: "Black", night: true, paper: "#000000", read: "#d2cdc5", muted: "#948e85", panel: "#141414", bg: "#000000", card: "#111111", line: "rgba(210,205,197,.16)", hl: "rgba(240,184,60,.30)", flash: "rgba(226,160,50,.42)", ink: "#8fb3e0", shadow: "rgba(0,0,0,.6)" },
+  light: { id: "light", label: "Light", night: false, paper: "#ffffff", read: "#1c1a18", muted: "#57514a", tag: "#8a5c12", panel: "#f6f4f1", bg: "#f4f1ed", card: "#ffffff", line: "rgba(28,26,24,.13)", hl: "rgba(255,206,30,.40)", flash: "rgba(236,150,20,.5)", ink: "#27466e", shadow: "rgba(20,16,12,.14)" },
+  sepia: { id: "sepia", label: "Paper", night: false, paper: "#f5ecd9", read: "#3a2b1d", muted: "#5c4a36", tag: "#7f520c", panel: "#ede1c8", bg: "#efe4cf", card: "#faf4e6", line: "rgba(58,43,29,.16)", hl: "rgba(238,172,28,.36)", flash: "rgba(200,120,20,.48)", ink: "#2b4566", shadow: "rgba(58,43,29,.16)" },
+  grey: { id: "grey", label: "Dim", night: true, paper: "#44413d", read: "#eee9e1", muted: "#ddd7cd", tag: "#f0c779", panel: "#4c4945", bg: "#403d39", card: "#4a4743", line: "rgba(238,233,225,.18)", hl: "rgba(232,172,52,.3)", flash: "rgba(240,175,60,.42)", ink: "#b9d3f2", shadow: "rgba(0,0,0,.3)" },
+  dark: { id: "dark", label: "Dark", night: true, paper: "#1b1a19", read: "#e3ddd2", muted: "#b8b0a4", tag: "#e0b35e", panel: "#262523", bg: "#1b1a19", card: "#242321", line: "rgba(227,221,210,.15)", hl: "rgba(246,190,64,.30)", flash: "rgba(236,170,60,.42)", ink: "#9fc0ea", shadow: "rgba(0,0,0,.45)" },
+  black: { id: "black", label: "Black", night: true, paper: "#000000", read: "#d2cdc5", muted: "#aaa399", tag: "#d9aa55", panel: "#141414", bg: "#000000", card: "#111111", line: "rgba(210,205,197,.16)", hl: "rgba(240,184,60,.30)", flash: "rgba(226,160,50,.42)", ink: "#8fb3e0", shadow: "rgba(0,0,0,.6)" },
 };
 export const THEME_ORDER: ThemeName[] = ["light", "sepia", "grey", "dark", "black"];
 
@@ -189,7 +191,7 @@ export function frameCss(prefs: ReadingPrefs): string {
 export function chromeVars(name: ThemeName): Record<string, string> {
   const t = THEMES[name];
   return {
-    "--bg": t.bg, "--fg": t.read, "--muted": t.muted, "--line": t.line, "--card": t.card,
+    "--bg": t.bg, "--fg": t.read, "--muted": t.muted, "--tag": t.tag, "--line": t.line, "--card": t.card,
     "--paper": t.paper, "--read": t.read, "--panel": t.panel, "--hl": t.hl, "--pen": t.ink, "--shadow": t.shadow, "--flash": t.flash,
   };
 }

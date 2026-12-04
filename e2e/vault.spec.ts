@@ -283,6 +283,8 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
 
+  await page.getByTestId("vault-more").click();
+
   const [zipDownload] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export Markdown" }).click()]);
   expect(zipDownload.suggestedFilename()).toBe("vellum-vault.zip");
   const files = unzipSync(new Uint8Array(readFileSync(await zipDownload.path())));

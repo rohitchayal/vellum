@@ -149,6 +149,7 @@ test("a highlight, a book and a reading position made on the iPad reach the iPho
   await expect(ipad.page.getByTestId("vault-item")).toHaveCount(2);
   const edit = async (page: Page, row: number, text: string) => {
     const item = page.getByTestId("vault-item").nth(row);
+    await item.getByTestId("card-more").click(); // Edit and Remove sit under ⋯
     await item.getByRole("button", { name: /comment/ }).click();
     await page.getByLabel("Comment").fill(text);
     await page.getByLabel("Comment").press("Control+Enter");
@@ -160,7 +161,9 @@ test("a highlight, a book and a reading position made on the iPad reach the iPho
   await ipad.page.waitForTimeout(40);
   await edit(iphone.page, await rowOf(iphone.page, PHRASE), "iPhone edit (later) #winner");
   await iphone.page.waitForTimeout(40);
-  await ipad.page.getByTestId("vault-item").nth(await rowOf(ipad.page, "Mr. Darcy bowed")).getByRole("button", { name: "Remove from Vault" }).click();
+  const darcy = ipad.page.getByTestId("vault-item").nth(await rowOf(ipad.page, "Mr. Darcy bowed"));
+  await darcy.getByTestId("card-more").click();
+  await darcy.getByRole("button", { name: "Remove from Vault" }).click();
   await edit(iphone.page, await rowOf(iphone.page, "Mr. Darcy bowed"), "comment on the one the iPad deleted");
   await expect(ipad.page.getByTestId("sync-status")).toHaveAttribute("data-state", "offline");
   await expect(iphone.page.getByTestId("sync-status")).toHaveAttribute("data-state", "offline");
@@ -284,6 +287,7 @@ test("export: one Markdown page per book with quotes, answers, comments, #tags, 
   const json = { format: "vellum-vault-1", exportedAt: new Date().toISOString(), origin: SERVER, books: [], highlights: [extra], settings: {} };
   writeFileSync("test-results/import-seed.json", JSON.stringify(json));
   await page.getByRole("button", { name: "Vault" }).click();
+  await page.getByTestId("vault-more").click();
   await page.getByTestId("vault-data").click();
   await page.getByTestId("import-file").setInputFiles("test-results/import-seed.json");
   await expect(page.getByTestId("data-note")).toContainText("Restored 1 passage");
@@ -317,6 +321,7 @@ test("export: one Markdown page per book with quotes, answers, comments, #tags, 
   console.log(`EXPORT ${info.project.name}: ${names.length} files, md ${md.length} chars, png ${png.length} bytes`);
 
   // Restore: remove an entry, import the exported JSON, it is back (and goes back to the server).
+  await page.getByTestId("vault-item").filter({ hasText: PHRASE }).getByTestId("card-more").click();
   await page.getByTestId("vault-item").filter({ hasText: PHRASE }).getByRole("button", { name: "Remove from Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(1);
   await synced(page);

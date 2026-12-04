@@ -32,6 +32,7 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   await page.reload();
   await tap(page, page.getByRole("button", { name: "Vault" }));
   await expect(page.getByTestId("vault")).toBeVisible();
+  await tap(page, page.getByTestId("vault-more"));
   await tap(page, page.getByTestId("vault-shortcut"));
   await expect(page.getByTestId("shortcut-page")).toBeVisible();
   await expect(page.getByTestId("sc-keys")).toContainText("No keys yet.");
@@ -117,6 +118,7 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   await page.screenshot({ path: `${SHOTS}/${who}_vault_dark.png` });
 
   // Revoke: the Shortcut stops at once.
+  await tap(page, page.getByTestId("vault-more"));
   await tap(page, page.getByTestId("vault-shortcut"));
   await expect(page.getByTestId("sc-key")).toContainText("6 sent");
   await tap(page, page.getByTestId("sc-revoke"));

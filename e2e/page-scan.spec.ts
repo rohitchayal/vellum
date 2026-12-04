@@ -35,6 +35,7 @@ test("a page photo or screenshot becomes a quote card with its source, keeping t
 
   // Pick a photo from the paste box (the iPhone offers the library or the camera here).
   const chooser = page.waitForEvent("filechooser");
+  await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-photo"));
   await (await chooser).setFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByTestId("inbox-photo-preview")).toBeVisible();
@@ -134,6 +135,7 @@ test("reading fails gently and can be tried again", async ({ page }, info) => {
   let fail = true;
   await page.route("**/api/scan", (route) => (fail ? route.fulfill({ status: 502, json: { message: "The text could not be read just now. Try again in a moment." } }) : route.continue()));
   const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("capture-open").click();
   await page.getByTestId("inbox-photo").click();
   await (await chooser).setFiles({ name: "page.png", mimeType: "image/png", buffer: PNG });
   await page.getByTestId("inbox-photo-read").click();

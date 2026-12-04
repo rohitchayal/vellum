@@ -28,7 +28,11 @@ const newId = () => `n-${Date.now().toString(36)}${Math.random().toString(36).sl
  * Paste anything into the Vault: a link (its title is fetched; it can become an article), a quote, or an idea.
  * Each becomes a Vault card under Inbox. Nothing here calls the AI.
  */
-export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void }) {
+/**
+ * `big` shows the three choices (Paste or write, Voice, Photo) as large labelled buttons: the Home capture card
+ * and the capture sheet use it. `onKept` hears each kept card with its short confirmation.
+ */
+export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel, variant = "inline" }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void; onKept?: (card: Highlight, message: string) => void; onCancel?: () => void; variant?: "inline" | "big" }) {
   const [open, setOpen] = useState(false);
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [photoError, setPhotoError] = useState("");
@@ -43,6 +47,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
       await putHighlight(card);
       linkWorldChanged();
       onAdded(card);
+      onKept?.(card, "Voice note kept · transcribing");
       setFlash("Voice note kept · transcribing");
       window.setTimeout(() => setFlash(""), 2600);
       void transcribe(id);
@@ -104,6 +109,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
       URL.revokeObjectURL(photo.url);
       setPhoto(null);
       reset(read ? "" : "Image kept");
+      if (!read) onKept?.(card, "Image kept");
       if (read) onRead?.(card);
     } catch (error) {
       setBusy("");
@@ -123,6 +129,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
     linkWorldChanged();
     onAdded(card);
     reset(message);
+    onKept?.(card, message);
   }
 
   async function addText() {
@@ -184,6 +191,22 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
           <button type="button" className="inbox-secondary" data-testid="inbox-photo-keep" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{busy === "photo" ? "Keeping…" : "Keep image"}</button>
           {onRead ? <button type="button" className="inbox-primary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Read text"}</button> : null}
         </div>
+      </div>
+    );
+  }
+
+  const photoIcon = <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>;
+  if (!open && !text && variant === "big") {
+    return (
+      <div className="inbox capture-choices">
+        <button type="button" className="capture-choice" data-testid="inbox-open" onClick={() => flushSync(() => setOpen(true))}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="17" rx="2" /><path d="M9 4.5V3.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 10h6M9 14h6M9 18h3" /></svg>
+          <span>Paste or write</span>
+        </button>
+        <button type="button" className="capture-choice" data-testid="inbox-mic" aria-label="Voice: record a voice note" onClick={() => void rec.start()}>{micIcon}<span>Voice</span></button>
+        <button type="button" className="capture-choice" data-testid="inbox-photo" aria-label="Photo: add a photo or screenshot" onClick={() => picker.current?.click()}>{photoIcon}<span>Photo</span></button>
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
       </div>
     );
   }
@@ -268,7 +291,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead }: { onAdded: (ca
         </>
       ) : null}
       <div className="inbox-actions">
-        <button type="button" className="quiet" onClick={() => { setText(""); setOpen(false); setPeek(null); setKind(null); setNote(""); setAttribution(""); }}>Cancel</button>
+        <button type="button" className="quiet" onClick={() => { setText(""); setOpen(false); setPeek(null); setKind(null); setNote(""); setAttribution(""); onCancel?.(); }}>Cancel</button>
         {!text ? <button type="button" className="quiet" data-testid="inbox-photo-open" onClick={() => picker.current?.click()}>Image…</button> : null}
         <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
         {link ? (

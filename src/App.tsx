@@ -10,7 +10,11 @@ import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
+import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
+import { CaptureButton, CaptureSheet, SideNav, usePadNav, type NavPlace } from "./shell/Nav";
+import { SettingsPage } from "./settings/SettingsPage";
+import type { Highlight } from "./storage/db";
 
 function pathOf() {
   return window.location.pathname + window.location.search;
@@ -67,6 +71,29 @@ function Screens() {
     window.history.pushState({}, "", next);
     setPath(next);
   };
+  const replace = (next: string) => {
+    window.history.replaceState({}, "", next);
+    setPath(next);
+  };
+
+  // One capture sheet for every screen (the + button, or + Capture in the iPad sidebar).
+  const pad = usePadNav();
+  const [capturing, setCapturing] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef(0);
+  const saveArticle = async (url: string) => {
+    const article = await importArticle(url);
+    setBooks((rows) => (rows?.some((row) => row.id === article.id) ? rows : [article, ...(rows || [])]));
+    return article.id;
+  };
+  const captured = (card: Highlight) => window.dispatchEvent(new CustomEvent("vellum:captured", { detail: card }));
+  const kept = (_card: Highlight, message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
+  };
+  // "Read text" on a new photo: the Vault opens with the passage picker for it.
+  const readPhoto = (card: Highlight) => go(`/vault?scan=${encodeURIComponent(card.id)}`);
 
   // Settings apply at once; the write to IndexedDB is coalesced (a slider sends many changes).
   const saveTimer = useRef(0);
@@ -120,26 +147,52 @@ function Screens() {
     );
   }
 
+  const params = new URLSearchParams(search);
+  const frame = (place: NavPlace, screen: React.ReactNode) => (
+    <div className={pad ? `app-shell nav-${pad}` : "app-shell"}>
+      {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
+      <div className="shell-main">{screen}</div>
+      {!pad && !capturing ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
+      {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onSaveArticle={saveArticle} /> : null}
+      {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
+    </div>
+  );
+
   if (pathname === "/vault") {
-    return (
+    const kind = params.get("kind") === "inbox" ? "inbox" : undefined;
+    return frame(kind ? "inbox" : params.get("search") ? "search" : "vault",
       <VaultPage
+        key={kind || "all"}
         books={books}
-        onBack={() => go("/")}
+        split={Boolean(pad)}
+        initialKind={kind}
+        focusSearch={Boolean(params.get("search"))}
+        scanId={params.get("scan") || undefined}
+        onScanDone={() => replace("/vault")}
+        onBack={pad ? undefined : () => go("/")}
+        onSettings={pad ? () => go("/settings") : undefined}
         onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}
-        onSaveArticle={async (url) => {
-          const article = await importArticle(url);
-          setBooks((rows) => (rows?.some((row) => row.id === article.id) ? rows : [article, ...(rows || [])]));
-          return article.id;
-        }}
+        onSaveArticle={saveArticle}
         onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
         onShortcut={() => go("/shortcut")}
-      />
+      />,
     );
   }
 
-  if (pathname === "/shortcut") return <ShortcutPage onBack={() => go("/vault")} />;
+  if (pathname === "/shortcut") {
+    const fromSettings = params.get("from") === "settings";
+    return frame("other", <ShortcutPage backLabel={fromSettings ? "Settings" : "Vault"} onBack={() => go(fromSettings ? "/settings" : "/vault")} />);
+  }
 
-  return <LibraryPage onVault={() => go("/vault")} books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError} />;
+  if (pathname === "/settings") return frame("settings", <SettingsPage books={books} onShortcut={() => go("/shortcut?from=settings")} />);
+
+  return frame("library",
+    <LibraryPage
+      onVault={pad ? undefined : () => go("/vault")}
+      capture={capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
+      books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
+    />,
+  );
 }
 
 function Missing({ onBack }: { onBack: () => void }) {

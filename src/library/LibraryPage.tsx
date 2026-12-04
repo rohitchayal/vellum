@@ -1,5 +1,5 @@
 import { SyncStatus } from "../sync/SyncStatus";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { importArticle } from "./importArticle";
 import { importBook } from "./importBook";
 import { hasLocalBytes, loadBytes } from "../storage/files";
@@ -17,6 +17,7 @@ export function LibraryPage({
   error,
   setError,
   onVault,
+  capture,
 }: {
   books: BookRecord[];
   setBooks: (value: BookRecord[] | ((rows: BookRecord[] | null) => BookRecord[] | null)) => void;
@@ -26,6 +27,8 @@ export function LibraryPage({
   error: string;
   setError: (value: string) => void;
   onVault?: () => void;
+  /** The quick-capture card (Paste or write, Voice, Photo) shown above the shelves. */
+  capture?: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -184,6 +187,7 @@ export function LibraryPage({
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
         </div>
       </header>
+      {capture !== undefined ? <section className="home-capture" aria-label="Quick capture" data-testid="home-capture">{capture}</section> : null}
       {linkOpen ? (
         <form className="link-form" data-testid="link-form" onSubmit={(event) => { event.preventDefault(); void addLink(); }}>
           <input autoFocus type="url" inputMode="url" value={link} placeholder="Paste a link to an article" aria-label="Article link" onChange={(event) => setLink(event.target.value)} disabled={linkBusy} />
