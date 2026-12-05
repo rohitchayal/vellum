@@ -1,23 +1,16 @@
 import { hashColor } from "../spine/color";
 import { getBookRaw, patchBook, putBook, sha256, type BookRecord } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
+import { ARTICLE_FILE, buildArticleHtml, normalizeUrl } from "../../shared/articleDoc";
 
 type ArticlePayload = { url: string; title: string; byline: string; siteName: string; excerpt: string; html: string; chars: number; message?: string };
 
-export const ARTICLE_FILE = "article.html";
+export { ARTICLE_FILE, buildArticleHtml, normalizeUrl };
 
 /** The file(s) that must live in the cloud for this item to open on another device. */
 export function contentNames(book: Pick<BookRecord, "kind" | "coverMime">): string[] {
   if (book.kind === "article") return [ARTICLE_FILE];
   return book.coverMime ? ["book.epub", "cover"] : ["book.epub"];
-}
-
-export function buildArticleHtml(body: Pick<ArticlePayload, "url" | "title" | "byline" | "siteName" | "html">): string {
-  const title = body.title || new URL(body.url).hostname;
-  // Readability often leaves the byline in the body; only add our own when it did not.
-  const inBody = body.byline ? body.html.replace(/<[^>]+>/g, " ").includes(body.byline) : false;
-  const byline = [inBody ? "" : body.byline, body.siteName].filter(Boolean).join(" · ");
-  return `<h1>${escapeHtml(title)}</h1>${byline ? `<p class="byline">${escapeHtml(byline)}</p>` : ""}${body.html}`;
 }
 
 async function fetchArticlePayload(url: string): Promise<ArticlePayload> {
@@ -87,25 +80,6 @@ export async function refetchArticle(book: BookRecord): Promise<ArrayBuffer> {
   const spine = book.spine?.length ? [{ ...book.spine[0], href: ARTICLE_FILE, chars }, ...book.spine.slice(1)] : [{ href: ARTICLE_FILE, title: book.title, chars }];
   await patchBook(book.id, { spine, wordCount: Math.round((body.chars || 0) / 5.5) });
   return bytes;
-}
-
-export function normalizeUrl(raw: string): string {
-  const value = raw.trim();
-  if (!value) throw new Error("Paste a link to an article.");
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
-  let url: URL;
-  try {
-    url = new URL(withScheme);
-  } catch {
-    throw new Error("That does not look like a link.");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only web links can be added.");
-  url.hash = "";
-  return url.toString();
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 }
 
 /** Local file, then the server copy, then (articles with a URL) a fresh fetch. Always keeps the same id. */

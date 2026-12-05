@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, Hono } from "hono";
+import { hashColor } from "../src/spine/color";
+import { ARTICLE_FILE, articleIdFromDigest, buildArticleHtml, normalizeUrl } from "../shared/articleDoc";
 import { classify, inboxCard, type InboxInput } from "../shared/inbox";
 import type { Fields } from "../shared/sync";
-import { peekLink } from "./article";
+import { readLink, type Article } from "./article";
 import type { Store } from "./store";
 
 /**
@@ -49,37 +51,119 @@ function allow(key: string, perMinute = 20): boolean {
   return recent.length <= perMinute;
 }
 
-type Incoming = { url?: string; text?: string; note?: string; as?: string; image?: { bytes: Uint8Array; mime: string } };
+type Incoming = { url?: string; text?: string; note?: string; as?: string; title?: string; image?: { bytes: Uint8Array; mime: string } };
+
+/** What the bytes are, whatever the Shortcut called them: the picture formats Vellum keeps. */
+export function sniffImage(bytes: Uint8Array): string | null {
+  const at = (i: number, ...want: number[]) => want.every((value, k) => bytes[i + k] === value);
+  if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return "image/png";
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif";
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  if (at(4, 0x66, 0x74, 0x79, 0x70)) {
+    const brand = String.fromCharCode(...bytes.slice(8, 12));
+    if (/^(heic|heix|hevc|hevx|heim|heis)/.test(brand)) return "image/heic";
+    if (/^(mif1|msf1|heif)/.test(brand)) return "image/heif";
+  }
+  return null;
+}
+
+/**
+ * A file the Shortcut passed as the body: a link file (.webloc, .url, a saved web archive, a uri-list) gives its
+ * address; any other text is the text. Never invents an address.
+ */
+export function fromFileText(raw: string): { url?: string; text?: string } {
+  const text = raw.replace(/^\uFEFF/, "");
+  const webloc = /<key>\s*URL\s*<\/key>\s*<string>\s*([^<\s]+)\s*<\/string>/i.exec(text);
+  if (webloc) return { url: decodeXml(webloc[1]) };
+  const internet = /^\s*URL\s*=\s*(\S+)/im.exec(text);
+  if (/\[InternetShortcut\]/i.test(text) && internet) return { url: internet[1] };
+  const archive = /<key>\s*WebResourceURL\s*<\/key>\s*<string>\s*([^<\s]+)\s*<\/string>/i.exec(text);
+  if (archive) return { url: decodeXml(archive[1]) };
+  if (/^bplist00/.test(text) || /^<\?xml[^>]*>\s*<!DOCTYPE plist/i.test(text)) {
+    // A binary web archive: the page address is stored as plain text next to its key.
+    const near = /WebResourceURL[^\x21-\x7e]{0,8}(https?:\/\/[\x21-\x7e]+)/.exec(text) || /(https?:\/\/[\x21-\x7e]+)/.exec(text);
+    return near ? { url: near[1].replace(/[\x00-\x1f].*$/s, "") } : {};
+  }
+  // text/uri-list: comment lines start with #.
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  if (lines.length && lines.every((line) => /^https?:\/\/\S+$/i.test(line))) return { url: lines[0] };
+  return { text };
+}
+
+const decodeXml = (value: string) => value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+const decodeBytes = (bytes: Uint8Array): string | null => {
+  if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
+  // Binary plists hold readable ASCII between control bytes, so read them as Latin-1; text files as UTF-8.
+  if (bytes[0] === 0x62 && bytes[1] === 0x70 && bytes[2] === 0x6c && bytes[3] === 0x69) return new TextDecoder("latin1").decode(bytes);
+  if (bytes.slice(0, 4096).includes(0)) return null;
+  return new TextDecoder("utf-8").decode(bytes);
+};
+
+const str = (value: unknown) => (typeof value === "string" ? value : Array.isArray(value) ? value.filter((v) => typeof v === "string").join("\n") : undefined);
+const first = (...values: (string | undefined)[]) => values.find((value) => value && value.trim());
+
+async function incomingFromBytes(bytes: Uint8Array, mime: string, extra: Incoming): Promise<Incoming> {
+  const image = mime.startsWith("image/") ? mime : sniffImage(bytes);
+  if (image) return { ...extra, image: { bytes, mime: image } };
+  const text = decodeBytes(bytes);
+  if (text === null) return extra;
+  const found = fromFileText(text);
+  return { ...extra, url: extra.url || found.url, text: found.text ?? extra.text };
+}
 
 async function readIncoming(c: Context): Promise<Incoming | null> {
   const type = (c.req.header("content-type") || "").toLowerCase();
+  const q = (name: string) => c.req.query(name) || undefined;
+  const fromQuery: Incoming = { url: first(q("url"), q("link")), note: first(q("note"), q("comment")), as: q("as"), title: q("title") };
+  const merge = (body: Incoming): Incoming => ({
+    url: first(body.url, fromQuery.url),
+    text: body.text,
+    note: first(body.note, fromQuery.note),
+    as: first(body.as, fromQuery.as),
+    title: first(body.title, fromQuery.title),
+    image: body.image,
+  });
   if (type.startsWith("image/")) {
     const bytes = new Uint8Array(await c.req.arrayBuffer());
-    return { image: { bytes, mime: type.split(";")[0] }, note: c.req.query("note") || undefined };
+    return merge({ image: { bytes, mime: type.split(";")[0] } });
   }
   if (type.includes("multipart/form-data") || type.includes("application/x-www-form-urlencoded")) {
     const form = await c.req.parseBody().catch(() => null);
     if (!form) return null;
-    const pick = (name: string) => (typeof form[name] === "string" ? (form[name] as string) : undefined);
-    const file = ["image", "file", "photo"].map((name) => form[name]).find((value) => value instanceof File) as File | undefined;
-    const input = pick("input");
-    return {
-      url: pick("url"),
-      text: pick("text") ?? input,
-      note: pick("note") || pick("comment"),
+    const pick = (...names: string[]) => first(...names.map((name) => (typeof form[name] === "string" ? (form[name] as string) : undefined)));
+    const base: Incoming = {
+      url: pick("url", "URL", "link", "href"),
+      text: pick("text", "input", "body", "content"),
+      note: pick("note", "comment"),
       as: pick("as"),
-      image: file ? { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || "image/jpeg" } : undefined,
+      title: pick("title", "name"),
     };
+    // A file part: a picture, or a file that holds a link or some text (a Shortcut "File" field sends Shortcut Input this way).
+    const file = ["image", "file", "photo", "input", "attachment"].map((name) => form[name]).find((value) => value instanceof File) as File | undefined
+      || Object.values(form).find((value) => value instanceof File) as File | undefined;
+    if (file) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const mime = (file.type || "").toLowerCase();
+      return merge(await incomingFromBytes(bytes, mime, base));
+    }
+    return merge(base);
   }
   if (type.includes("json")) {
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) return null;
-    const str = (value: unknown) => (typeof value === "string" ? value : Array.isArray(value) ? value.filter((v) => typeof v === "string").join("\n") : undefined);
-    return { url: str(body.url), text: str(body.text) ?? str(body.input), note: str(body.note) || str(body.comment), as: str(body.as) };
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | string | null;
+    if (typeof body === "string") return merge({ text: body });
+    if (!body || typeof body !== "object") return null;
+    return merge({
+      url: first(str(body.url), str(body.URL), str(body.link), str(body.href), str(body.urls)),
+      text: first(str(body.text), str(body.input), str(body.content), str(body.body)),
+      note: first(str(body.note), str(body.comment)),
+      as: str(body.as),
+      title: first(str(body.title), str(body.name)),
+    });
   }
-  // Plain text body (what "Get Contents of URL" sends with a File/Text body).
-  const text = await c.req.text().catch(() => "");
-  return { text, as: c.req.query("as") || undefined, note: c.req.query("note") || undefined };
+  // A raw body (what "Get Contents of URL" sends with a File or Text body): text, a link file, or a picture with no honest type.
+  const bytes = new Uint8Array(await c.req.arrayBuffer().catch(() => new ArrayBuffer(0)));
+  return merge(await incomingFromBytes(bytes, "", {}));
 }
 
 export const MIME_OF: Record<string, string> = { jpg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif" };
@@ -94,14 +178,66 @@ export function extOf(mime: string): string | null {
   return null;
 }
 
-/** One shared or pasted thing becomes an Inbox card (and its image file), written like a synced edit. */
-export async function keepIncoming(store: Store, incoming: Incoming, from?: string): Promise<{ status: number; body: Record<string, unknown> }> {
+const SITE_SEPARATOR = /\s(?:[-–—|·•]|::)\s\S/;
+/** "Hugging the X-Axis - David Perell": a page title that arrived without its link (not words someone selected). */
+export function looksLikeTitle(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.includes("\n") || t.length > 140 || t.split(/\s+/).length < 2) return false;
+  if (/^["“«„'‘]/.test(t) || /[.!?…:;"”'’]$/.test(t)) return false;
+  return SITE_SEPARATOR.test(t);
+}
 
+const withoutFragment = (raw: string) => { try { return normalizeUrl(raw); } catch { return raw; } };
+const sha256hex = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Save a readable web page into the Library as an article: the same book record and article.html a device makes
+ * with "Save as article", written like a synced edit so every device pulls it. Returns the book id.
+ * Sharing the same address again keeps the one book (a removed one is brought back).
+ */
+export function saveArticleBook(store: Store, article: Article, now = Date.now()): { id: string; title: string; existed: boolean } {
+  const url = normalizeUrl(article.url);
+  const id = articleIdFromDigest(sha256hex(url));
+  const title = article.title || new URL(url).hostname;
+  const row = store.db.prepare("SELECT f FROM records WHERE kind = 'book' AND id = ?").get(id) as { f: string } | undefined;
+  const have = row ? (JSON.parse(row.f) as Fields) : null;
+  if (have && have.deleted?.[0] !== true && store.fileInfo(id, ARTICLE_FILE)) return { id, title: (have.title?.[0] as string) || title, existed: true };
+  const html = buildArticleHtml({ url, title, byline: article.byline, siteName: article.siteName, html: article.html });
+  store.putFile(id, ARTICLE_FILE, new TextEncoder().encode(html));
+  const colors = hashColor(title);
+  const chars = article.chars || html.length;
+  const record: Record<string, unknown> = {
+    title,
+    author: article.byline || article.siteName || new URL(url).hostname.replace(/^www\./, ""),
+    addedAt: now,
+    wordCount: Math.round((article.chars || 0) / 5.5),
+    color: colors.color,
+    ink: colors.ink,
+    progress: 0,
+    spine: [{ href: ARTICLE_FILE, title, chars }],
+    toc: [{ title, href: ARTICLE_FILE, spineIndex: 0 }],
+    kind: "article",
+    url,
+    siteName: article.siteName,
+  };
+  if (have) { record.deleted = false; record.deletedAt = null; }
+  const f: Fields = {};
+  for (const [name, value] of Object.entries(record)) if (value !== undefined) f[name] = [value, now];
+  store.apply([{ kind: "book", id, f }], now);
+  return { id, title, existed: false };
+}
+
+/**
+ * One shared or pasted thing: a readable web page becomes an article in the Library; anything else becomes an
+ * Inbox card (and its image file), written like a synced edit. Whatever happens, the capture is kept.
+ */
+export async function keepIncoming(store: Store, incoming: Incoming, from?: string): Promise<{ status: number; body: Record<string, unknown> }> {
   const id = newCardId();
   const now = Date.now();
   const note = incoming.note?.trim().slice(0, 4000) || undefined;
   let input: InboxInput | null = null;
   let extra: Record<string, unknown> = {};
+  let hint = "";
 
   if (incoming.image && incoming.image.bytes.length) {
     if (incoming.image.bytes.length > MAX_IMAGE) return { status: 413, body: { message: "That image is too large (15 MB at most)." } };
@@ -118,15 +254,40 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
     // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
     const urls = raw.match(/https?:\/\/[^\s<>"]+/gi) || [];
     const lone = !incoming.url && urls.length === 1 && raw.length - urls[0].length <= 200 ? urls[0].replace(/[).,;!?]+$/, "") : "";
-    const guess = incoming.url || lone ? classify(incoming.url || lone) : classify(raw, incoming.as !== "idea");
+    let guess = incoming.url || lone ? classify(incoming.url || lone) : classify(raw, incoming.as !== "idea");
     if (!guess) return { status: 400, body: { message: "Nothing came through." } };
+    // A page title with no address (Safari sent only the name): keep it as a thought, not as someone's words, and say what is missing.
+    if (guess.kind === "quote" && !incoming.as && looksLikeTitle(raw)) {
+      guess = { kind: "idea", text: raw };
+      hint = " (no link came through: in the Shortcut, set Request Body to Form with url = Shortcut Input)";
+    }
     if (guess.kind === "link") {
+      let linkCard: InboxInput;
       try {
-        const peek = await peekLink(guess.url, { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
-        input = { kind: "link", text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
+        const { peek, article } = await readLink(withoutFragment(guess.url), { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
+        if (article) {
+          try {
+            const saved = saveArticleBook(store, article, now);
+            // No Inbox card: the article is in the Library (the thing that was asked for). A note typed with it stays as a card.
+            if (note) {
+              const card = { ...inboxCard({ kind: "link", text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
+              const f: Fields = {};
+              for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
+              store.apply([{ kind: "highlight", id, f }], now);
+            }
+            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
+          } catch (error) {
+            // Never lose the capture: fall back to the link card below.
+            console.warn("capture: saving the article failed, kept as a link card:", error instanceof Error ? error.message : "error");
+          }
+        }
+        // A page that could not be fetched is titled by its address; a title the Shortcut sent is better.
+        const bare = !peek.readable && !peek.excerpt && /^[a-z0-9.-]+(?:\/\S*)?$/i.test(peek.title);
+        linkCard = { kind: "link", text: bare && incoming.title?.trim() ? incoming.title.trim().slice(0, 300) : peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
       } catch {
-        input = { kind: "link", text: guess.url, url: guess.url, readable: false, note };
+        linkCard = { kind: "link", text: incoming.title?.trim() || guess.url, url: guess.url, readable: false, note };
       }
+      input = linkCard;
     } else if (guess.kind === "quote") {
       input = { kind: "quote", text: guess.text, attribution: guess.attribution, note };
     } else {
@@ -139,7 +300,7 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
   for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
   store.apply([{ kind: "highlight", id, f }], now);
   const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "quote" ? "Quote kept" : "Idea kept";
-  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), message: `${what} · in your Vault inbox` } };
+  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), ...(hint ? { titleOnly: true } : {}), message: `${what}${hint} · in your Vault inbox` } };
 }
 
 export function mountCapture(app: Hono, store: Store | null) {

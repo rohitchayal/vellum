@@ -7,6 +7,8 @@ import { mockAi, tapControl } from "./helpers";
 const SERVER = "http://127.0.0.1:4734";
 const SHOTS = "/workspace/ereaders/shots/shortcut";
 const ARTICLE = "http://127.0.0.1:4799/article.html";
+const LONG = "http://127.0.0.1:4799/long-article.html";
+const MISSING = "http://127.0.0.1:4799/nothing-here.html";
 const PNG = readFileSync(new URL("./fixtures/shared-page.png", import.meta.url));
 test.use({ baseURL: SERVER, serviceWorkers: "block" });
 
@@ -61,9 +63,15 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
 
   // What the Shortcut sends: a shared link (as text), a quote, a JSON note, a photo (raw and as a form).
   const auth = { authorization: `Bearer ${token}` };
-  const link = await request.post(`${SERVER}/api/capture`, { headers: { ...auth, "content-type": "text/plain" }, data: `The Quiet Art of Attention\n${ARTICLE}` });
+  // A readable page goes straight into the Library as an article (text body, or a Form with url); one that cannot be read stays an Inbox link card.
+  const article = await request.post(`${SERVER}/api/capture`, { headers: { ...auth, "content-type": "text/plain" }, data: `The Quiet Art of Attention\n${ARTICLE}` });
+  expect(article.status()).toBe(201);
+  expect((await article.json()).message).toBe("Article saved to your Library: The Quiet Art of Attention");
+  const long = await request.post(`${SERVER}/api/capture`, { headers: auth, form: { url: LONG } });
+  expect((await long.json()).message).toBe("Article saved to your Library: On Slow Reading");
+  const link = await request.post(`${SERVER}/api/capture`, { headers: { ...auth, "content-type": "text/plain" }, data: MISSING });
   expect(link.status()).toBe(201);
-  expect((await link.json()).message).toBe("Link kept: The Quiet Art of Attention · in your Vault inbox");
+  expect((await link.json()).kind).toBe("link");
   const quote = await request.post(`${SERVER}/api/capture`, { headers: { ...auth, "content-type": "text/plain; charset=utf-8" }, data: "“Attention is the rarest and purest form of generosity.” — Simone Weil" });
   expect((await quote.json()).kind).toBe("quote");
   const json = await request.post(`${SERVER}/api/capture`, { headers: auth, data: { text: "Read the margins first", note: "#method", as: "idea" } });
@@ -88,7 +96,7 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   const cards = page.getByTestId("inbox-card");
   await expect(cards).toHaveCount(6, { timeout: 20_000 });
   const linkCard = page.getByTestId("vault-item").filter({ has: page.locator("[data-kind=link]") });
-  await expect(linkCard.getByTestId("inbox-card-link")).toHaveText("The Quiet Art of Attention");
+  await expect(linkCard.getByTestId("inbox-card-link")).toContainText("nothing-here");
   await expect(page.locator("[data-kind=quote] cite")).toHaveText("— Simone Weil");
   await expect(page.locator("[data-kind=idea]").filter({ hasText: "Read the margins first" })).toBeVisible();
   // One field: the Shortcut's comment on an idea joins its body, and its #tag is live.
@@ -99,6 +107,16 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   await expect(page.locator("[data-kind=image]").first()).toContainText(`Shared from Rohit's ${deviceName(who)}`);
   await images.first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SHOTS}/${who}_vault_inbox.png` });
+
+  // The two articles are in the Library, readable, with no Inbox card of their own.
+  await tap(page, page.getByRole("button", { name: "Library", exact: true }));
+  await expect(page.getByRole("button", { name: "The Quiet Art of Attention" }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "On Slow Reading" }).first()).toBeVisible();
+  await tap(page, page.getByRole("button", { name: "The Quiet Art of Attention" }).first());
+  await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
+  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("rarest and purest form of generosity", { timeout: 20_000 });
+  await page.goto("/");
+  await tap(page, page.getByRole("button", { name: "Vault" }));
 
   // Dark theme (this device's reading settings): the Vault image card and the Shortcut page stay legible.
   await page.evaluate(() => new Promise<void>((done, fail) => {
@@ -122,7 +140,7 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   // Revoke: the Shortcut stops at once.
   await tap(page, page.getByTestId("vault-more"));
   await tap(page, page.getByTestId("vault-shortcut"));
-  await expect(page.getByTestId("sc-key")).toContainText("6 sent");
+  await expect(page.getByTestId("sc-key")).toContainText("8 sent");
   await tap(page, page.getByTestId("sc-revoke"));
   await page.screenshot({ path: `${SHOTS}/${who}_revoke_confirm_dark.png` });
   await page.getByText("Build the Shortcut").scrollIntoViewIfNeeded();

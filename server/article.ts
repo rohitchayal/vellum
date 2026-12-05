@@ -35,6 +35,11 @@ export type LinkPeek = { url: string; title: string; siteName: string; excerpt: 
  * A page that cannot be read still gets a card (the link and its host name), never an error.
  */
 export async function peekLink(raw: string, options: { allowPrivate?: boolean } = {}): Promise<LinkPeek> {
+  return (await readLink(raw, options)).peek;
+}
+
+/** Like peekLink, but also hands back the readable article it already extracted (one fetch, not two). */
+export async function readLink(raw: string, options: { allowPrivate?: boolean } = {}): Promise<{ peek: LinkPeek; article: Article | null }> {
   const url = parseUrl(raw);
   const host = url.hostname.replace(/^www\./, "");
   let page: { html: string; url: string };
@@ -42,21 +47,23 @@ export async function peekLink(raw: string, options: { allowPrivate?: boolean } 
     page = await fetchPage(url.toString(), options);
   } catch (error) {
     if (error instanceof ArticleError && error.status === 400) throw error;
-    return { url: url.toString(), title: host + (url.pathname.length > 1 ? url.pathname.replace(/\/$/, "") : ""), siteName: host, excerpt: "", readable: false };
+    return { peek: { url: url.toString(), title: host + (url.pathname.length > 1 ? url.pathname.replace(/\/$/, "") : ""), siteName: host, excerpt: "", readable: false }, article: null };
   }
   const { document } = parseHTML(page.html);
   const meta = (name: string) => document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute("content")?.trim() || "";
   const finalHost = new URL(page.url).hostname.replace(/^www\./, "");
-  let readable = false;
   let article: Article | null = null;
-  try { article = extractArticle(page.html, page.url); readable = true; } catch { /* still a link card */ }
+  try { article = extractArticle(page.html, page.url); } catch { /* still a link card */ }
   const title = (meta("og:title") || article?.title || document.querySelector("title")?.textContent?.trim() || finalHost).replace(/\s+/g, " ").slice(0, 300);
   return {
-    url: page.url,
-    title,
-    siteName: (meta("og:site_name") || article?.siteName || finalHost).slice(0, 120),
-    excerpt: (meta("og:description") || meta("description") || article?.excerpt || "").replace(/\s+/g, " ").slice(0, 300),
-    readable,
+    peek: {
+      url: page.url,
+      title,
+      siteName: (meta("og:site_name") || article?.siteName || finalHost).slice(0, 120),
+      excerpt: (meta("og:description") || meta("description") || article?.excerpt || "").replace(/\s+/g, " ").slice(0, 300),
+      readable: Boolean(article),
+    },
+    article,
   };
 }
 
