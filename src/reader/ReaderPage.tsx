@@ -1377,7 +1377,7 @@ export function ReaderPage({
     window.clearTimeout(toastTimer.current);
     const id = Date.now();
     setToast({ id, text, undo });
-    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), 5000);
+    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), undo ? 6500 : 5000);
   }
 
   /** Take a kept passage off the page immediately, then persist the tombstone. Undo puts it back. */
@@ -1389,7 +1389,7 @@ export function ReaderPage({
     // Repaint immediately; do not bump layoutVersion (that reflows the whole chapter and feels laggy).
     repaint(frameRef.current, spineIndexRef.current, rows);
     showToast(undoText, () => restoreKept(item));
-    void deleteHighlight(item.id);
+    void deleteHighlight(item.id, { silent: true });
   }
 
   function restoreKept(item: Highlight) {

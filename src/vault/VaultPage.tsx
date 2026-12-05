@@ -18,6 +18,7 @@ import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type Bo
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
 import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
+import { Bin } from "./Bin";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book" | "inbox";
 const KINDS: { id: Kind; label: string }[] = [
@@ -63,6 +64,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [order, setOrder] = useState<"source" | "recent">("source");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
+  const [binOpen, setBinOpen] = useState(false);
   // The ⋯ menus: "vault" for the page menu, or a card id.
   const [menu, setMenu] = useState("");
   // A ⋯ menu open on a touch screen: the list behind stays put until it closes.
@@ -353,7 +355,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               <span className="more-menu">
                 {split ? <button type="button" onClick={() => { setMenu(""); setSelected(item.id); }}>Show details</button> : null}
                 {editing === item.id ? null : <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
-                <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Remove</button>
+                <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Delete</button>
               </span>
             ) : null}
           </span>
@@ -637,6 +639,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <div className="more-menu" data-testid="vault-menu">
               <button type="button" onClick={() => { setMenu(""); exportAll(); }} disabled={!total}>Export Markdown</button>
               <button type="button" data-testid="vault-data" aria-expanded={dataOpen} onClick={() => { setMenu(""); setDataOpen((value) => !value); }}>{dataOpen ? "Hide backup and sync" : "Backup and sync"}</button>
+              <button type="button" data-testid="vault-bin" onClick={() => { setMenu(""); setBinOpen(true); }}>Recently deleted</button>
               {onShortcut ? <button type="button" data-testid="vault-shortcut" onClick={() => { setMenu(""); onShortcut(); }}>iPhone Shortcut</button> : null}
               {onSettings ? <button type="button" onClick={() => { setMenu(""); onSettings(); }}>All settings</button> : null}
             </div>
@@ -644,6 +647,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
       </header>
       {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
+      {binOpen ? <Bin onClose={() => setBinOpen(false)} /> : null}
       {scanning ? (
         <ScanSheet
           key={scanning.id}

@@ -15,6 +15,7 @@ import { ShortcutPage } from "./vault/ShortcutPage";
 import { CaptureButton, CaptureSheet, SideNav, useHideFab, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
+import { UndoHost } from "./shell/UndoToast";
 
 function pathOf() {
   return window.location.pathname + window.location.search;
@@ -24,6 +25,7 @@ export function App() {
   return (
     <Boundary name="app" fallback={<AppFallback />}>
       <Screens />
+      <UndoHost />
     </Boundary>
   );
 }

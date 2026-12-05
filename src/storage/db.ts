@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from "idb";
-import type { VaultItem } from "../../shared/vault";
+import { BIN_MS, itemLabel, nextNoteHistory, type VaultItem } from "../../shared/vault";
 import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { ReadingSettings } from "../reader/prefs";
@@ -319,11 +319,25 @@ export async function listHighlights(bookId: string): Promise<Highlight[]> {
 export async function putHighlight(highlight: Highlight): Promise<void> {
   const database = await db();
   const tx = database.transaction(["highlights", "outbox"], "readwrite");
-  const before = (await tx.objectStore("highlights").get(highlight.id)) as Record<string, unknown> | undefined;
-  await tx.objectStore("highlights").put(highlight, highlight.id);
-  await queueFields(tx.objectStore("outbox") as never, "highlight", highlight.id, diffFields(before, highlight as never, stamp()));
+  const before = (await tx.objectStore("highlights").get(highlight.id)) as Highlight | undefined;
+  const row: Highlight = { ...highlight };
+  // Callers hold copies that may predate the history; never let a stale copy erase it.
+  if (row.noteHistory === undefined && before?.noteHistory) row.noteHistory = before.noteHistory;
+  // A comment that is cleared is kept as a version (recoverable from the Bin); one that comes back stops being "cleared".
+  if (before && !row.deleted) {
+    const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
+    if (history !== row.noteHistory && JSON.stringify(history) !== JSON.stringify(row.noteHistory)) row.noteHistory = history;
+  }
+  await tx.objectStore("highlights").put(row, row.id);
+  await queueFields(tx.objectStore("outbox") as never, "highlight", row.id, diffFields(before, row as never, stamp()));
   await tx.done;
   wrote();
+  if ((before?.note || "").trim() && !(row.note || "").trim() && !row.deleted) announce("vellum:note-cleared", { id: row.id, text: before!.note });
+}
+
+/** Tell the Undo toast (and tests) that something was just removed. */
+function announce(name: string, detail: unknown) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
 export async function listAllHighlights(): Promise<Highlight[]> {
@@ -340,13 +354,64 @@ export async function getHighlightRaw(id: string): Promise<Highlight | undefined
   return (await db()).get("highlights", id);
 }
 
-/** Deleting keeps a tombstone so the deletion reaches the other devices. */
-export async function deleteHighlight(id: string): Promise<void> {
+/** Deleting moves it to the Bin: a tombstone with the time it happened, which syncs like any other write. */
+export async function deleteHighlight(id: string, options: { silent?: boolean } = {}): Promise<void> {
   const database = await db();
   const tx = database.transaction(["highlights", "outbox"], "readwrite");
   const before = (await tx.objectStore("highlights").get(id)) as Highlight | undefined;
+  let gone = false;
   if (before && !before.deleted) {
-    const next = { ...before, deleted: true };
+    const next = { ...before, deleted: true, deletedAt: Date.now() };
+    await tx.objectStore("highlights").put(next, id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
+    gone = true;
+  }
+  await tx.done;
+  wrote();
+  if (gone && !options.silent) announce("vellum:deleted", { id, label: itemLabel(before!) });
+}
+
+/** Everything the Bin can show: deleted items and items with cleared comments (read only when the Bin opens). */
+export async function listBinSource(): Promise<Highlight[]> {
+  const rows = await (await db()).getAll("highlights");
+  const since = Date.now() - BIN_MS;
+  return rows.filter((row) => !row.purged && (row.deleted ? Boolean(row.deletedAt && row.deletedAt > since) : Boolean(row.noteHistory?.length)));
+}
+
+/** Put a deleted item back. The write is newer than the deletion, so every device brings it back. */
+export async function restoreHighlight(id: string): Promise<Highlight | undefined> {
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const before = (await tx.objectStore("highlights").get(id)) as Highlight | undefined;
+  let next: Highlight | undefined;
+  if (before?.deleted) {
+    next = { ...before, deleted: false, deletedAt: undefined, updatedAt: Date.now() };
+    await tx.objectStore("highlights").put(next, id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
+  }
+  await tx.done;
+  wrote();
+  return next;
+}
+
+/** Bring back a cleared comment. If the card has a comment now, the restored text goes in front of it (nothing is overwritten). */
+export async function restoreNoteVersion(id: string, at: number): Promise<Highlight | undefined> {
+  const before = await (await db()).get("highlights", id);
+  const version = before?.noteHistory?.find((v) => v.at === at);
+  if (!before || before.deleted || !version) return undefined;
+  const note = before.note?.trim() ? `${version.text}\n\n${before.note}` : version.text;
+  const next = { ...before, note, noteHistory: (before.noteHistory || []).filter((v) => v.at !== at), updatedAt: Date.now() };
+  await putHighlight(next);
+  return next;
+}
+
+/** Delete for good from the Bin: hidden on every device. (The server's backups still hold a copy until they rotate out.) */
+export async function purgeHighlight(id: string, noteAt?: number): Promise<void> {
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const before = (await tx.objectStore("highlights").get(id)) as Highlight | undefined;
+  if (before) {
+    const next: Highlight = noteAt === undefined ? { ...before, purged: true } : { ...before, noteHistory: (before.noteHistory || []).filter((v) => v.at !== noteAt) };
     await tx.objectStore("highlights").put(next, id);
     await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
   }

@@ -1081,7 +1081,7 @@ html[data-theme="dark"] .reader-bar .margin-btn.on, html[data-theme="black"] .re
 .more-menu button { min-height: 44px; padding: 0 14px; border-radius: 10px; text-align: left; font-size: 1rem; color: var(--fg); cursor: pointer; white-space: nowrap; }
 .more-menu button:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
 .more-menu button:disabled { opacity: .5; cursor: default; }
-.more-menu .danger { color: #a3372a; }
+.more-menu .danger { color: #a3372a; margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
 html[data-theme="grey"] .more-menu .danger, html[data-theme="dark"] .more-menu .danger, html[data-theme="black"] .more-menu .danger { color: #ffa198; }
 .vault .bar { align-items: flex-start; }
 .vault .tools.more-wrap { padding: 0; flex: none; }
@@ -1373,3 +1373,39 @@ html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
 /* The touch Export button reached 10 px past the card edge (negative right margin); same text position, no overhang. */
 @media (pointer: coarse) { .source-head .source-export { margin-right: 0; padding-right: 0; } }
 .comment-url { color: var(--read); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 25%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+/* ── Undo toast: after a delete or a cleared comment. Sits clear of the + button and the home indicator. ─── */
+.undo-toast {
+  position: fixed; z-index: 70; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--undo-lift, 84px) + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 18px; min-height: 48px; border-radius: 999px;
+  background: var(--fg); color: var(--paper, var(--bg)); font-size: 0.9375rem; box-shadow: 0 8px 24px var(--shadow);
+  max-width: calc(100vw - 24px); animation: undo-in 180ms ease-out; touch-action: manipulation;
+}
+.undo-toast button { color: inherit; font-weight: 700; min-height: 44px; min-width: 64px; padding: 0 14px; border-radius: 999px; background: color-mix(in srgb, var(--paper, var(--bg)) 20%, transparent); cursor: pointer; touch-action: manipulation; }
+@keyframes undo-in { from { opacity: 0; transform: translate(-50%, 10px); } }
+@media (min-width: 700px) { .undo-toast { --undo-lift: 28px; } }
+@media (prefers-reduced-motion: reduce) { .undo-toast { animation: none; } }
+
+/* ── Bin: Recently deleted ─── */
+.bin-body { display: flex; flex-direction: column; min-height: min(56dvh, 420px); padding-bottom: 8px; }
+.bin-note { margin: 0 0 12px; font-size: 0.875rem; color: var(--muted, var(--fg)); opacity: .8; }
+.bin-empty { padding: 36px 8px; text-align: center; color: var(--muted, var(--fg)); }
+.bin-empty strong { display: block; font-size: 1.0625rem; color: var(--fg); margin-bottom: 4px; }
+.bin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bin-row { padding: 14px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.bin-row:first-child { border-top: 0; }
+.bin-kind { font-size: 0.8125rem; font-weight: 600; color: var(--muted, var(--fg)); display: flex; gap: 6px; flex-wrap: wrap; }
+.bin-text { margin: 0; font-size: 1rem; line-height: 1.4; color: var(--fg); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.bin-actions { display: flex; gap: 8px; }
+.bin-actions button { min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; touch-action: manipulation; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+.bin-actions .danger, .bin-confirm .danger { color: #a3372a; }
+html[data-theme="grey"] .bin-actions .danger, html[data-theme="dark"] .bin-actions .danger, html[data-theme="black"] .bin-actions .danger,
+html[data-theme="grey"] .bin-confirm .danger, html[data-theme="dark"] .bin-confirm .danger, html[data-theme="black"] .bin-confirm .danger { color: #ffa198; }
+.bin-confirm { margin: 0 0 12px; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--fg) 6%, transparent); display: flex; flex-direction: column; gap: 10px; }
+.bin-confirm p { margin: 0; font-size: 0.9375rem; line-height: 1.4; }
+.bin-confirm div { display: flex; gap: 8px; }
+.bin-confirm button { min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); touch-action: manipulation; }
+.vsheet-actions .bin-empty-btn { min-height: 44px; padding: 0 12px; font-size: 1rem; font-weight: 600; color: #a3372a; cursor: pointer; }
+html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] .vsheet-actions .bin-empty-btn, html[data-theme="black"] .vsheet-actions .bin-empty-btn { color: #ffa198; }
+.vsheet-actions .bin-empty-btn:disabled { opacity: .4; cursor: default; }

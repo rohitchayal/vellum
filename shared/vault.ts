@@ -64,7 +64,67 @@ export type VaultItem = {
   updatedAt?: number;
   /** Tombstone: the reader deleted it. Kept so the deletion reaches other devices. */
   deleted?: boolean;
+  /** When it went to the Bin (ms). The Bin keeps it for BIN_DAYS; Restore clears both fields. */
+  deletedAt?: number;
+  /** Deleted for good from the Bin (Delete now / Empty Bin). Hidden everywhere; the server keeps it in backups. */
+  purged?: boolean;
+  /** Earlier comment texts that were cleared, newest last. Each is recoverable from the Bin. */
+  noteHistory?: NoteVersion[];
 };
+
+export type NoteVersion = { text: string; at: number };
+
+/** How long the Bin keeps an item before it drops out of the list (the record itself is never removed). */
+export const BIN_DAYS = 30;
+export const BIN_MS = BIN_DAYS * 24 * 60 * 60 * 1000;
+export const MAX_NOTE_VERSIONS = 20;
+
+/** What to call an item in the Undo toast and the Bin. */
+export function itemLabel(item: Pick<VaultItem, "kind" | "voice">): string {
+  if (item.voice || item.kind === "voice") return "Voice note";
+  if (item.kind === "link") return "Link";
+  if (item.kind === "image") return "Photo";
+  if (item.kind === "idea") return "Note";
+  if (item.kind === "quote") return "Quote";
+  return "Passage";
+}
+
+/** A Bin entry: a deleted passage/item, or a comment that was cleared. */
+export type BinEntry =
+  | { key: string; type: "item"; item: VaultItem; at: number }
+  | { key: string; type: "note"; item: VaultItem; at: number; text: string };
+
+/** What the Bin holds right now: deleted items and cleared comments from the last BIN_DAYS, newest first. */
+export function binEntries(items: VaultItem[], now = Date.now()): BinEntry[] {
+  const out: BinEntry[] = [];
+  const since = now - BIN_MS;
+  for (const item of items) {
+    if (item.purged) continue;
+    if (item.deleted) {
+      if (item.deletedAt && item.deletedAt > since) out.push({ key: item.id, type: "item", item, at: item.deletedAt });
+      continue;
+    }
+    for (const version of item.noteHistory || []) {
+      if (version.at > since && version.text.trim() && version.text !== item.note) out.push({ key: `${item.id}@${version.at}`, type: "note", item, at: version.at, text: version.text });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** Days left before an entry drops out of the Bin (whole days, at least 1 while it is still there). */
+export function binDaysLeft(at: number, now = Date.now()): number {
+  return Math.max(1, Math.ceil((at + BIN_MS - now) / (24 * 60 * 60 * 1000)));
+}
+
+/** The note history after a note changed: a cleared comment is kept; a text that comes back is no longer a "cleared" one. */
+export function nextNoteHistory(history: NoteVersion[] | undefined, before: string | undefined, after: string | undefined, at: number): NoteVersion[] | undefined {
+  let list = history ? [...history] : undefined;
+  const was = (before || "").trim();
+  const now = (after || "").trim();
+  if (was && !now) list = [...(list || []).filter((v) => v.text !== before), { text: before!, at }].slice(-MAX_NOTE_VERSIONS);
+  else if (now && list?.length) list = list.filter((v) => v.text.trim() !== now);
+  return list;
+}
 
 export const CONTEXT_CHARS = 48;
 
