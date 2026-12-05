@@ -69,6 +69,10 @@ describe("keeping a message", () => {
     expect((await keepMail(db, mail({ from: "spam@evil.test", subject: "Hi", text: "buy" }))).status).toBe("dropped");
     expect((await keepMail(db, mail({ to: ["inbox@example.com"], subject: "Hi", text: "x" }))).reason).toBe("recipient");
     expect(cards(db)).toHaveLength(0);
+    process.env.VELLUM_MAIL_ADDRESS = "inbox@example.com, inbox@example.com";
+    expect((await keepMail(db, mail({ to: ["inbox@example.com"], key: "both-new", subject: "Hi", text: "kept on the new address" }))).status).toBe("kept");
+    expect((await keepMail(db, mail({ to: ["inbox@example.com"], key: "both-old", subject: "Hi", text: "kept on the old address" }))).status).toBe("kept");
+    expect(cards(db)).toHaveLength(2);
   });
 
   it("turns a note into an idea card with the subject first and the sender kept, once", async () => {

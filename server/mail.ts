@@ -40,14 +40,19 @@ const MAX_BODY = 30 * 1024 * 1024;
 const MAX_IMAGES = 8;
 export const ARTICLE_FILE = "article.html";
 
-const config = () => ({
-  allow: parseAllowlist(process.env.VELLUM_MAIL_ALLOW),
-  address: (process.env.VELLUM_MAIL_ADDRESS || "").trim().toLowerCase(),
-  secret: (process.env.VELLUM_MAIL_SECRET || "").trim(),
-  svix: (process.env.VELLUM_AGENTMAIL_WEBHOOK_SECRET || "").trim(),
-  apiKey: (process.env.VELLUM_AGENTMAIL_API_KEY || "").trim(),
-  private: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1",
-});
+const config = () => {
+  // One or more capture addresses, comma-separated. Settings shows the first (the easy one); the rest still work.
+  const addresses = parseAllowlist(process.env.VELLUM_MAIL_ADDRESS);
+  return {
+    allow: parseAllowlist(process.env.VELLUM_MAIL_ALLOW),
+    addresses,
+    address: addresses[0] || "",
+    secret: (process.env.VELLUM_MAIL_SECRET || "").trim(),
+    svix: (process.env.VELLUM_AGENTMAIL_WEBHOOK_SECRET || "").trim(),
+    apiKey: (process.env.VELLUM_AGENTMAIL_API_KEY || "").trim(),
+    private: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1",
+  };
+};
 
 const same = (a: string, b: string) => {
   const left = createHmac("sha256", "cmp").update(a).digest();
@@ -116,7 +121,10 @@ export async function keepMail(store: Store, mail: Mail, now = Date.now()): Prom
   const cfg = config();
   const sender = parseAddress(mail.from);
   if (!sender || !senderAllowed(mail.from, cfg.allow)) return { status: "dropped", reason: "sender", cards: [] };
-  if (cfg.address && !mail.to.some((to) => parseAddress(to)?.email === cfg.address)) return { status: "dropped", reason: "recipient", cards: [] };
+  if (cfg.addresses.length && !mail.to.some((to) => {
+    const email = parseAddress(to)?.email;
+    return Boolean(email && cfg.addresses.includes(email));
+  })) return { status: "dropped", reason: "recipient", cards: [] };
   const hour = (store.db.prepare("SELECT COUNT(*) AS n FROM mail_seen WHERE at > ?").get(now - 3_600_000) as { n: number }).n;
   if (hour >= 100) return { status: "dropped", reason: "rate", cards: [] };
   const reserved = store.db.prepare("INSERT OR IGNORE INTO mail_seen (key, at) VALUES (?, ?)").run(createHash("sha256").update(mail.key).digest("hex"), now).changes;
