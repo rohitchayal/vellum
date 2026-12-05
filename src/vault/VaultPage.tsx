@@ -16,6 +16,7 @@ import { linkLabel } from "../../shared/inbox";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
+import { useMeaning } from "./meaning";
 import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { Bin } from "./Bin";
@@ -197,6 +198,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   // Typing stays immediate; results follow a beat later if the device is busy (React yields to the next keystroke).
   const deferredQuery = useDeferredValue(query);
   const parsed = useMemo(() => parseQuery(deferredQuery), [deferredQuery]);
+  // Notes that say it in other words: fetched a beat after typing stops, ranked on this device, shown after the keyword hits.
+  const meaning = useMeaning(parsed.text, byId);
 
   const results = useMemo(() => {
     if (!items) return { list: [] as Highlight[], hits: new Map<string, Hit>() };
@@ -207,6 +210,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       const found = search(index.current, parsed.text);
       for (const hit of found) hits.set(hit.id, hit);
       list = found.map((hit) => byId.get(hit.id)).filter((item): item is Highlight => Boolean(item));
+      // Keyword hits keep their order and come first; matches by meaning alone follow, marked.
+      for (const match of meaning.matches) {
+        const item = byId.get(match.id);
+        if (!item || hits.has(match.id)) continue;
+        hits.set(match.id, { id: match.id, score: match.score, terms: [], meaning: match.score });
+        list.push(item);
+      }
     } else if (order === "recent") {
       list = [...items].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     }
@@ -216,7 +226,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
     return { list, hits };
     // indexVersion: results follow index updates.
-  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion]);
+  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion, meaning.matches]);
 
   const flat = Boolean(parsed.text) || order === "recent";
   const view = `${deferredQuery}\u0000${sourceFilter}\u0000${kinds.join(",")}\u0000${order}`;
@@ -361,6 +371,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </button>
         )}
         <div className="meta-line">
+          {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
           <span className="meta-text">{[item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
           <span className="more-wrap card-more">
             <button type="button" className="more-btn" aria-label="More actions for this card" aria-expanded={menu === item.id} data-testid="card-more" onClick={() => setMenu((value) => (value === item.id ? "" : item.id))}>
@@ -761,7 +772,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               Filter{kinds.length || sourceFilter ? ` · ${kinds.length + (sourceFilter ? 1 : 0)}` : ""}
             </button>
           </div>
-          {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span></div> : null}
+          {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{results.list.length} {results.list.length === 1 ? "match" : "matches"}</span>{parsed.text && meaning.state === "offline" ? <span className="meaning-hint" data-testid="meaning-hint" role="status">Meaning search needs a connection</span> : null}</div> : null}
         </div>
         {filtersOpen ? (
           <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">

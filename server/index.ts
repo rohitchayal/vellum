@@ -10,6 +10,7 @@ import { mountMail } from "./mail";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
+import { EmbedWorker, VectorStore, mountMeaning } from "./meaning";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, summaryResponse, transcribeAudio, VOICE_MAX_BYTES, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
@@ -43,6 +44,15 @@ const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris tim
 mountSync(app, store);
 mountCapture(app, store);
 mountMail(app, store);
+
+// Search by meaning: vectors for every Vault entry, made in the background whenever notes change (and once at start-up, which is the backfill).
+const vectors = store && process.env.VELLUM_EMBED !== "0" ? new VectorStore(process.env.VELLUM_DATA_DIR!) : null;
+const embedder = store && vectors ? new EmbedWorker(store, vectors) : null;
+if (store && embedder) {
+  store.onChange = () => embedder.poke();
+  embedder.poke(Number(process.env.VELLUM_EMBED_START_MS ?? 8000));
+}
+mountMeaning(app, vectors, embedder);
 
 app.get("/api/health", (c) =>
   c.json({

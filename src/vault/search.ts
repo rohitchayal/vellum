@@ -49,7 +49,8 @@ export function parseQuery(query: string): { text: string; tags: string[] } {
   return { text, tags };
 }
 
-export type Hit = { id: string; score: number; terms: string[] };
+/** `meaning` is set on a match that came from the meaning search alone (no keyword hit); it is the cosine similarity. */
+export type Hit = { id: string; score: number; terms: string[]; meaning?: number };
 
 export function search(index: MiniSearch<VaultDoc>, text: string): Hit[] {
   if (!text.trim()) return [];

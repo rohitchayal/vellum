@@ -1519,3 +1519,8 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .palette-item kbd { font: inherit; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
 .palette-empty { padding: 12px; color: var(--muted); font-size: 0.9375rem; }
 .nav-laptop .capture-toast { left: 260px; }
+
+/* Search by meaning: a marked "Similar meaning" tag on a match that has no keyword hit, and the offline hint. */
+.meaning-tag { color: var(--muted); font-size: 0.8125rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; line-height: 1.5; white-space: nowrap; }
+.meaning-hint { color: var(--muted); font-size: 0.8125rem; }
+.meaning-hint::before { content: "·"; margin-inline: 0.4rem 0.4rem; }

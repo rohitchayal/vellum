@@ -19,6 +19,8 @@ export class Store {
   readonly db: DatabaseSync;
   readonly root: string;
   readonly filesDir: string;
+  /** Called after a batch of writes was committed (the embedding worker listens here, so every writer is covered). */
+  onChange: ((changed: number) => void) | null = null;
 
   constructor(root: string) {
     this.root = root;
@@ -107,6 +109,7 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (changed) { try { this.onChange?.(changed); } catch { /* a listener never fails a write */ } }
     return changed;
   }
 

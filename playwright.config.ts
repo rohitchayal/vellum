@@ -47,7 +47,7 @@ export default defineConfig({
     },
     {
       // The durable store is on here (VELLUM_DATA_DIR), with the test-only reset route; the other servers stay local-only.
-      command: "rm -rf /tmp/vellum-sync-e2e && VELLUM_PASSWORD= VELLUM_MAIL_ALLOW=me@example.test VELLUM_MAIL_ADDRESS=inbox@example.com VELLUM_MAIL_SECRET=relay-e2e-secret VELLUM_DATA_DIR=/tmp/vellum-sync-e2e VELLUM_TEST_RESET=1 VELLUM_ALLOW_PRIVATE_FETCH=1 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= VELLUM_GEMINI_ORIGIN=http://127.0.0.1:4798 PORT=4734 NODE_ENV=production node dist-server/index.js",
+      command: "rm -rf /tmp/vellum-sync-e2e && VELLUM_PASSWORD= VELLUM_MAIL_ALLOW=me@example.test VELLUM_MAIL_ADDRESS=inbox@example.com VELLUM_MAIL_SECRET=relay-e2e-secret VELLUM_DATA_DIR=/tmp/vellum-sync-e2e VELLUM_TEST_RESET=1 VELLUM_EMBED_DELAY_MS=150 VELLUM_EMBED_START_MS=300 VELLUM_ALLOW_PRIVATE_FETCH=1 VELLUM_GEMINI_API_KEY=fake-test-key GEMINI_API_KEY= VELLUM_GEMINI_ORIGIN=http://127.0.0.1:4798 PORT=4734 NODE_ENV=production node dist-server/index.js",
       port: 4734,
       reuseExistingServer: false,
       timeout: 20_000,

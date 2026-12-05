@@ -20,14 +20,68 @@ let transcript = TRANSCRIPT;
 let lastVoice = null;
 let voiceCount = 0;
 
+
+// Search by meaning: a small, deterministic stand-in for gemini-embedding-2. Words in the same concept group land on the same
+// dimension ("scared" and "fear"), everything else hashes to a dimension, and a shared base component puts unrelated notes near
+// 0.55 cosine like the real model does. POST /__embed-reset zeroes the counters; GET /__embed-count reads them.
+const DIMS = 768;
+const CONCEPTS = [
+  "fear afraid scared anxious anxiety nervous terrified dread worry worried frightened",
+  "fail failing failure flop flopped flopping mistake mistakes",
+  "ship shipping shipped launch launching release publish publishing deliver",
+  "money savings saving cash invest investing interest dividends wealth",
+  "sleep rest nap tired bed insomnia",
+  "slow slowly patient patience deliberate unhurried",
+  "read reading reader books book",
+  "cook cooking recipe recipes kitchen roast",
+  "trip travel holiday passport journey",
+];
+const CONCEPT_OF = new Map(CONCEPTS.flatMap((group, i) => group.split(" ").map((word) => [word, i])));
+const STOP = new Set("a an and are as at be but by for from i in is it of on or that the this to was with you my me".split(" "));
+let embedDocs = 0;
+let embedQueries = 0;
+function hashWord(word) { let h = 2166136261; for (const ch of word) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return Math.abs(h); }
+function embedText(raw) {
+  const text = raw.replace(/^title: .*? \| text: /, "").replace(/^task: search result \| query: /, "").toLowerCase();
+  const v = new Float64Array(DIMS);
+  for (const word of text.match(/[a-z']+/g) || []) {
+    if (STOP.has(word)) continue;
+    const concept = CONCEPT_OF.get(word);
+    if (concept !== undefined) v[concept] += 1;
+    else v[CONCEPTS.length + (hashWord(word) % (DIMS - CONCEPTS.length - 1))] += 0.3;
+  }
+  let norm = Math.hypot(...v);
+  if (!norm) { v[DIMS - 1] = 1; norm = 1; }
+  const out = new Array(DIMS);
+  for (let i = 0; i < DIMS; i++) out[i] = (0.67 * v[i]) / norm;
+  out[DIMS - 2] += 0.74;
+  const total = Math.hypot(...out);
+  return out.map((x) => x / total);
+}
+
 createServer((req, res) => {
   if (req.method === "HEAD" || req.url === "/") { res.writeHead(200); res.end(); return; }
   if (req.url === "/__voice-last") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(lastVoice)); return; }
+  if (req.url === "/__embed-count") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ docs: embedDocs, queries: embedQueries })); return; }
   if (req.url === "/__scan-last") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(lastScan)); return; }
   let body = "";
   req.on("data", (chunk) => { body += chunk; });
   req.on("end", () => {
     if (req.url === "/__voice-text") { transcript = body || TRANSCRIPT; res.writeHead(204); res.end(); return; }
+    if (req.url === "/__embed-reset") { embedDocs = 0; embedQueries = 0; res.writeHead(204); res.end(); return; }
+    if (req.url.includes(":batchEmbedContents")) {
+      const requests = JSON.parse(body).requests || [];
+      embedDocs += requests.length;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ embeddings: requests.map((item) => ({ values: embedText(item.content.parts[0].text) })), usageMetadata: { promptTokenCount: requests.length * 20 } }));
+      return;
+    }
+    if (req.url.includes(":embedContent")) {
+      embedQueries += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ embedding: { values: embedText(JSON.parse(body).content.parts[0].text) } }));
+      return;
+    }
     if (req.url.includes(":streamGenerateContent")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       let i = 0;

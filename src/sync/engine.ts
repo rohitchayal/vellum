@@ -1,6 +1,7 @@
 import { clearSent, applyRemote, enqueueEverything, getMeta, listAllBooks, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
 import { hasLocalBytes, loadLocalBytes, removeLocalFiles } from "../storage/files";
 import { contentNames } from "../library/importArticle";
+import { noteChanged } from "./vectors";
 import { HttpError, deleteRemoteFiles, listRemoteFiles, request, setEnabled, uploadFile } from "./remote";
 import type { Change, SyncRecord } from "../../shared/sync";
 
@@ -23,6 +24,8 @@ let timer = 0;
 let debounce = 0;
 let disabled = false;
 let lastError: "offline" | "signin" | "error" | null = null;
+/** Notes went to or came from the server this round: meaning-search vectors may be new. */
+let notesMoved = false;
 
 export const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
 export const getInfo = () => info;
@@ -133,6 +136,7 @@ async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
       }
       throw error;
     }
+    if (rows.some((row) => row.kind === "highlight")) notesMoved = true;
     await clearSent(rows);
   };
   const flush = async () => {
@@ -167,6 +171,7 @@ async function pull() {
     await setMeta("cursor", since);
     if (!page.more) break;
   }
+  if (touched.highlights) notesMoved = true;
   if (touched.books || touched.highlights || touched.settings) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: touched }));
 }
 
@@ -199,6 +204,7 @@ async function cycle() {
     } while (again);
     failures = 0;
     lastError = null;
+    if (notesMoved) { notesMoved = false; noteChanged(); }
     publish({ lastSync: Date.now(), message: "" });
   } catch (error) {
     failures++;
@@ -240,4 +246,5 @@ export function startSync() {
   document.addEventListener("visibilitychange", wake);
   window.setInterval(() => { if (document.visibilityState === "visible" && !running && !disabled && info.state !== "signin") void cycle(); }, 25_000);
   void cycle();
+  noteChanged(6000);
 }
