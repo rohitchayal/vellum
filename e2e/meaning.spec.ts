@@ -47,9 +47,6 @@ async function openSearch(page: Page) {
   await expect(page.getByTestId("vault")).toBeVisible();
   // The notes arrive by sync; the vectors follow.
   await expect(page.getByTestId("vault-item")).toHaveCount(NOTES.length, { timeout: 20_000 });
-  // On an iPhone, search is its own tab.
-  const search = page.getByTestId("nav-search");
-  if (await search.isVisible()) await tap(page, search);
   const field = page.getByLabel("Search the Vault");
   await expect(field).toBeVisible();
   return field;
@@ -130,8 +127,7 @@ test("search by meaning: 'fear of failing' finds 'scared to ship'; keyword hits 
   await field.fill("xyzzy plugh");
   await expect(page.getByTestId("vault-item")).toHaveCount(0);
   await field.fill("");
-  // The phone's Search tab stays empty until you type; the laptop and iPad list everything.
-  if (info.project.name !== "webkit-iphone") await expect(page.getByTestId("vault-item")).toHaveCount(NOTES.length);
+  await expect(page.getByTestId("vault-item")).toHaveCount(NOTES.length);
 
   // The dark theme: the tag stays readable.
   await darkTheme(page);

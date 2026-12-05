@@ -35,13 +35,12 @@ export function usePhoneLayout(): boolean {
   return phone;
 }
 
-export type NavPlace = "library" | "vault" | "inbox" | "search" | "settings" | "other";
+export type NavPlace = "library" | "vault" | "inbox" | "settings" | "other";
 
 const ICONS: Record<Exclude<NavPlace, "other">, ReactNode> = {
   library: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v16H5.5A1.5 1.5 0 0 1 4 18.5zM9 4h3.5A1.5 1.5 0 0 1 14 5.5V20H9zM15 6.2l2.9-.8a1.5 1.5 0 0 1 1.8 1l3 11.1a1.5 1.5 0 0 1-1 1.8l-2.9.8" /></svg>,
   vault: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.6l-6.5 3.9V5A1.5 1.5 0 0 1 7 3.5z" /></svg>,
   inbox: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5 6 5.5h12l2.5 8v5A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5zM3.5 13.5H8.5l1.2 2.5h4.6l1.2-2.5h5" /></svg>,
-  search: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5.5 5.5" /></svg>,
   settings: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>,
 };
 
@@ -49,16 +48,14 @@ const ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] =
   { id: "library", label: "Library", path: "/" },
   { id: "vault", label: "Vault", path: "/vault" },
   { id: "inbox", label: "Inbox", path: "/vault?kind=inbox" },
-  { id: "search", label: "Search", path: "/vault?search=1" },
   { id: "settings", label: "Settings", path: "/settings" },
 ];
 
 /** The iPad sidebar (landscape) or rail (portrait): + Capture on top, then the places. */
-/** Laptop sidebar (ERE-19 B2): Library, Vault, Search, Settings. Inbox stays an iPad item. */
+/** Laptop sidebar: Library, Vault, Settings. Inbox stays an iPad item. Search lives in the Vault. */
 export const LAPTOP_ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
   { id: "vault", label: "Vault", path: "/vault" },
-  { id: "search", label: "Search", path: "/vault?search=1" },
   { id: "settings", label: "Settings", path: "/settings" },
 ];
 
@@ -117,14 +114,13 @@ export function useHideFab(): boolean {
   return hide;
 }
 
-const TABS: { id: "library" | "vault" | "search"; label: string; path: string }[] = [
+const TABS: { id: "library" | "vault"; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
   { id: "vault", label: "Vault", path: "/vault" },
-  { id: "search", label: "Search", path: "/vault?search=1" },
 ];
 
 /**
- * iPhone navigation (iOS 26 style): a floating tab bar with Library, Vault and Search, and the create
+ * iPhone navigation (iOS 26 style): a floating tab bar with Library and Vault, and the create
  * button beside it rather than a Material FAB. It is not drawn while reading, typing or in a sheet.
  */
 export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path: string) => void; onCapture: () => void }) {
@@ -240,7 +236,14 @@ export function useLaptopShortcuts({ enabled, go, onCapture, onPalette }: { enab
       if (cmd && event.key.toLowerCase() === "k") { event.preventDefault(); onPalette(); return; }
       if (typingInField() || event.altKey || cmd) return;
       if (event.key === "n" || event.key === "N") { event.preventDefault(); onCapture(); return; }
-      if (event.key === "/") { event.preventDefault(); go("/vault?search=1"); }
+      if (event.key === "/") {
+        event.preventDefault();
+        if (location.pathname === "/vault") {
+          const field = document.querySelector<HTMLInputElement>("input[aria-label='Search the Vault']");
+          field?.focus();
+          field?.select();
+        } else go("/vault?search=1");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

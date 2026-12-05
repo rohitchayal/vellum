@@ -59,7 +59,8 @@ test("navigation: a sidebar or rail on iPad; tab bar on iPhone; sidebar on lapto
     await expect(page.getByTestId("vault")).toBeVisible();
     await expect(page.getByText("‹ Library")).toHaveCount(0);
     await expect(page.getByTestId("nav-vault")).toHaveAttribute("aria-current", "page");
-    await tap(page, page.getByTestId("nav-search"));
+    await expect(page.getByTestId("nav-search")).toHaveCount(0);
+    await page.keyboard.press("/");
     await expect(page.getByLabel("Search the Vault")).toBeFocused();
     await tap(page, page.getByTestId("nav-settings"));
     await expect(page.getByTestId("settings-page")).toBeVisible();
@@ -81,7 +82,7 @@ test("navigation: a sidebar or rail on iPad; tab bar on iPhone; sidebar on lapto
     await expect(page.getByText("‹ Library")).toHaveCount(0);
     await expect(page.getByTestId("vault-detail")).toHaveCount(0);
   } else {
-    // Laptop: a left sidebar (Library, Vault, Search, Settings); no floating +; no Inbox item; no back link.
+    // Laptop: a left sidebar (Library, Vault, Settings); no floating +; no Inbox item; no back link.
     await expect(nav).toBeVisible();
     await expect(nav).toHaveClass(/sidebar/);
     await expect(page.getByTestId("library").getByRole("button", { name: "Vault", exact: true })).toHaveCount(0);
@@ -93,7 +94,8 @@ test("navigation: a sidebar or rail on iPad; tab bar on iPhone; sidebar on lapto
     await expect(page.getByText("‹ Library")).toHaveCount(0);
     await expect(page.getByTestId("vault-side")).toBeVisible();
     await expect(page.getByTestId("vault-detail")).toBeVisible();
-    await tap(page, page.getByTestId("nav-search"));
+    await expect(page.getByTestId("nav-search")).toHaveCount(0);
+    await page.keyboard.press("/");
     await expect(page.getByLabel("Search the Vault")).toBeFocused();
     await tap(page, page.getByTestId("nav-settings"));
     await expect(page.getByTestId("settings-page")).toBeVisible();

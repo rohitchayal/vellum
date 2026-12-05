@@ -183,15 +183,15 @@ function Screens() {
 
   if (pathname === "/vault") {
     const kind = params.get("kind") === "inbox" ? "inbox" : undefined;
+    // ?search=1 is an old Search-tab link: open the Vault and focus the box.
     const searching = Boolean(params.get("search"));
-    return frame(kind ? "inbox" : searching ? "search" : "vault",
+    return frame(kind ? "inbox" : "vault",
       <VaultPage
-        key={kind || (searching ? "search" : "all")}
-        searchScreen={phone && searching}
+        key={kind || "all"}
         books={books}
         split={Boolean(pad || laptop)}
         initialKind={kind}
-        focusSearch={searching && !phone}
+        focusSearch={searching}
         skipMetaK={laptop}
         triple={laptop}
         scanId={params.get("scan") || undefined}

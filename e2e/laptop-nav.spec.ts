@@ -25,7 +25,7 @@ test("laptop sidebar, three-pane Vault, N / and ⌘K", async ({ page }, info) =>
   expect(box.width).toBeLessThanOrEqual(260);
   await expect(page.getByTestId("nav-library")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("nav-vault")).toBeVisible();
-  await expect(page.getByTestId("nav-search")).toBeVisible();
+  await expect(page.getByTestId("nav-search")).toHaveCount(0);
   await expect(page.getByTestId("nav-settings")).toBeVisible();
   await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
   await expect(page.getByTestId("tab-bar")).toHaveCount(0);
@@ -66,6 +66,17 @@ test("laptop sidebar, three-pane Vault, N / and ⌘K", async ({ page }, info) =>
   await page.getByTestId("palette-field").fill("sett");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("settings-page")).toBeVisible();
+
+  // / from another screen opens the Vault and focuses search; an old Search link does the same.
+  await page.keyboard.press("/");
+  await expect(page.getByTestId("vault")).toBeVisible();
+  await expect(page.getByLabel("Search the Vault")).toBeFocused();
+  await page.getByTestId("nav-library").click();
+  await page.goto("/vault?search=1");
+  await expect(page.getByTestId("vault")).toBeVisible();
+  await expect(page.getByLabel("Search the Vault")).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Vault", level: 1 })).toBeVisible();
+  await expect.poll(() => page.url()).not.toContain("search=1");
 });
 
 test("iPhone and iPad are unchanged by the laptop sidebar", async ({ page }, info) => {

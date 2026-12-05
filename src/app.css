@@ -1425,12 +1425,13 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
   position: fixed; z-index: 30; left: 0; right: 0;
   bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
   padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
-  display: flex; align-items: center; gap: 10px; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: none;
   animation: tab-in 180ms ease-out;
 }
 @keyframes tab-in { from { opacity: 0; } to { opacity: 1; } }
 .tab-bar {
-  pointer-events: auto; flex: 1; min-width: 0; height: var(--tab-h); padding: 4px; display: flex; gap: 2px;
+  /* Two tabs: a compact capsule, not a stretched bar with empty space. */
+  pointer-events: auto; flex: 0 1 auto; width: min(252px, calc(100% - 74px)); min-width: 196px; height: var(--tab-h); padding: 4px; display: flex; gap: 2px;
   border-radius: calc(var(--tab-h) / 2);
   /* Solid, not a backdrop blur: blurring the shelf while it scrolls cost ~8 ms per frame on iPhone (perf, ERE-19). */
   background: var(--card);
@@ -1463,15 +1464,18 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .gear-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--fg); cursor: pointer; touch-action: manipulation; }
 .gear-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .gear-btn:active { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-/* Search tab. */
-.search-home, .search-books { display: flex; flex-direction: column; gap: 18px; padding: 10px 0 8px; }
-.search-books { gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
-.search-home section { display: flex; flex-direction: column; gap: 8px; }
-.search-home .filter-label, .search-books .filter-label { margin: 0; }
+/* Books and articles at the top of a Vault search. */
+.search-books { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.search-books .filter-label { margin: 0; }
 .has-tabs .side-source { min-height: 44px; align-items: center; font-size: 1rem; color: var(--fg); }
-.search-book { justify-content: flex-start; }
+.search-book { justify-content: flex-start; color: var(--fg); }
 .search-book svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; color: var(--muted); align-self: center; }
-.search-book span { flex: 1; }
+.search-book span { flex: 1; min-width: 0; }
+.search-books-more { align-self: flex-start; min-height: 32px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.search-books-more:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+@media (pointer: coarse) {
+  .search-book, .search-books-more { min-height: 44px; font-size: 1rem; }
+}
 /* Its own compositing layer, so scrolling the shelf underneath never repaints the bar (perf, ERE-19). */
 /* Painted on its own and contained (scrolling the shelf underneath never repaints it); the padding leaves room for the shadows. */
 .tab-dock { will-change: transform; transform: translateZ(0); contain: layout paint; padding-top: 30px; padding-bottom: 24px; bottom: calc(max(12px, calc(env(safe-area-inset-bottom) - 12px)) - 24px); }

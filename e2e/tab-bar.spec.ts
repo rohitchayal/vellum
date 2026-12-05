@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "playwright/test";
 import { tapControl } from "./helpers";
 
-// ERE-19 B1: the iPhone tab bar (Library, Vault, Search) with the create button beside it.
+// ERE-19 B1: the iPhone tab bar (Library and Vault) with the create button beside it.
 test.use({ serviceWorkers: "block" });
 const FIX = "e2e/fixtures";
 const touchy = (page: Page) => page.evaluate(() => navigator.maxTouchPoints > 0);
@@ -19,15 +19,16 @@ async function fresh(page: Page) {
   await expect(page.getByTestId("cover-card")).toHaveCount(1, { timeout: 60_000 });
 }
 
-test("iPhone: tab bar with Library, Vault and Search; + opens capture; hidden while reading, typing and in sheets", async ({ page }, info) => {
+test("iPhone: tab bar with Library and Vault; + opens capture; hidden while reading, typing and in sheets", async ({ page }, info) => {
   test.skip(info.project.name !== "webkit-iphone", "the tab bar is iPhone only");
   test.setTimeout(90_000);
   await fresh(page);
   const bar = page.getByTestId("tab-bar");
   await expect(bar).toBeVisible();
-  // Three tabs, Library current; 44 pt targets, 10–11 pt labels; the bar sits at the bottom, inside the screen.
+  // Two tabs, Library current; 44 pt targets, 10–11 pt labels; the bar sits at the bottom, inside the screen.
   const tabs = bar.locator(".tab");
-  await expect(tabs).toHaveText(["Library", "Vault", "Search"]);
+  await expect(tabs).toHaveText(["Library", "Vault"]);
+  await expect(page.getByTestId("nav-search")).toHaveCount(0);
   await expect(page.getByTestId("nav-library")).toHaveAttribute("aria-current", "page");
   for (const tab of await tabs.all()) {
     const box = (await tab.boundingBox())!;
@@ -65,13 +66,12 @@ test("iPhone: tab bar with Library, Vault and Search; + opens capture; hidden wh
   await page.getByLabel("Search the Vault").blur();
   await expect(bar).toBeVisible();
 
-  // Search tab: its own screen, books found as well as passages.
-  await tap(page, page.getByTestId("nav-search"));
-  await expect(page.getByRole("heading", { name: "Search", level: 1 })).toBeVisible();
-  await expect(page.getByTestId("nav-search")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("search-home")).toBeVisible();
+  // The Vault search box finds books as well as passages; an empty query is the normal Vault.
+  await expect(page.getByRole("heading", { name: "Vault", level: 1 })).toBeVisible();
   await page.getByLabel("Search the Vault").fill("pride");
   await expect(page.getByTestId("search-book")).toContainText("Pride and Prejudice");
+  await page.getByLabel("Search the Vault").fill("");
+  await expect(page.getByTestId("search-books")).toHaveCount(0);
   await page.getByLabel("Search the Vault").blur();
 
   // Settings stays reachable: the gear on Library.
