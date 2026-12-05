@@ -737,12 +737,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         ) : sources.map((source) => (
           <section className="source" key={source.id} data-testid="source">
             <div className="source-head">
-              <div>
-                <div className="kicker">{source.kind === "inbox" ? "Pasted and jotted" : source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
+              <div className="kicker">{source.kind === "inbox" ? "Pasted and jotted" : source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
+              <div className="source-title-row">
                 <h2>{source.title}</h2>
-                <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
+                <button className="quiet source-export" onClick={() => exportOne(allSources.find((full) => full.id === source.id) || source)} aria-label={`Export ${source.title} as Markdown`}>Export</button>
               </div>
-              <button className="quiet" onClick={() => exportOne(allSources.find((full) => full.id === source.id) || source)} aria-label={`Export ${source.title} as Markdown`}>Export</button>
+              <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
             </div>
             <ol className="passages">{source.items.map((item) => renderItem(item, position++, false))}</ol>
           </section>

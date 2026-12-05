@@ -145,6 +145,11 @@ test("the sticky matches row stays solid, Connected to is quiet, and Export clea
   expect(row.height).toBeGreaterThanOrEqual(44);
   const size = parseFloat(await links.first().locator(".connection-title").evaluate((el) => getComputedStyle(el).fontSize));
   expect(size).toBeGreaterThanOrEqual(13);
+  // Visual rhythm is compact (~28–32px between row origins) while the 44pt hit areas overlap.
+  const second = (await links.nth(1).boundingBox())!;
+  const rhythm = Math.round(second.y - row.y);
+  expect(rhythm).toBeGreaterThanOrEqual(26);
+  expect(rhythm).toBeLessThanOrEqual(36);
 
   // The search and "N matches" sit above the list, not in it: scrolling never tucks a title under the bar.
   const list = page.locator(".vault-list");
