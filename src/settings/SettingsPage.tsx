@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { useState } from "react";
 import { fileName, groupBySource, sourceMarkdown, vaultMarkdownFiles } from "../../shared/vault";
+import { EmailToVellum } from "./EmailToVellum";
 import { DataSection } from "../sync/DataSection";
 import { SyncStatus } from "../sync/SyncStatus";
 import { listAllHighlights, type BookRecord } from "../storage/db";
@@ -54,6 +55,7 @@ export function SettingsPage({ books, onShortcut }: { books: BookRecord[]; onSho
           <p className="settings-text">Save links, text and photos to the Vault from the Share Sheet of any app.</p>
           <button type="button" className="settings-action" data-testid="settings-shortcut" onClick={onShortcut}>Set up the iPhone Shortcut</button>
         </section>
+        <EmailToVellum />
         <section className="settings-card">
           <h2>Export</h2>
           <p className="settings-text">Every passage, comment and answer as Markdown files (one per book or article).</p>

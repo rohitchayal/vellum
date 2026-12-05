@@ -104,9 +104,10 @@ describe("keeping a message", () => {
       { filename: "logo.png", contentType: "image/png", size: 500, inline: true, bytes: new Uint8Array(500) },
       { filename: "a.pdf", contentType: "application/pdf", size: 5, inline: false, bytes: new Uint8Array(5) },
     ] }));
-    expect(result.cards.map((c) => c.kind)).toEqual(["idea", "image"]);
+    expect(result.cards.map((c) => c.kind)).toEqual(["image"]);
     const image = cards(db).find((c) => c.kind === "image")!;
-    expect(db.fileInfo(String(image.id ?? result.cards[1].id), "image.png")?.size).toBe(png.length);
+    expect(db.fileInfo(result.cards[0].id, "image.png")?.size).toBe(png.length);
+    expect(image.note).toBe("Whiteboard");
   });
 
   it("reads a raw message with an image", async () => {
@@ -119,7 +120,7 @@ describe("keeping a message", () => {
     expect(parsed).toMatchObject({ from: expect.stringContaining("me@example.com"), subject: "Photo", text: expect.stringContaining("See attached") });
     expect(parsed.attachments[0].size).toBe(15_000);
     const db = store();
-    expect((await keepMail(db, parsed)).cards.map((c) => c.kind)).toEqual(["idea", "image"]);
+    expect((await keepMail(db, parsed)).cards.map((c) => c.kind)).toEqual(["idea", "image"]); // the words and the photo
   });
 });
 

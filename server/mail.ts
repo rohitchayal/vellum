@@ -165,8 +165,10 @@ export async function keepMail(store: Store, mail: Mail, now = Date.now()): Prom
       keepCard({ kind: "link", text: title, siteName, excerpt, readable: true }, { articleId: id });
       kept = true;
     } else {
-      keepCard({ kind: "idea", text: plan.text });
-      kept = true;
+      // A photo sent with only a subject: the subject goes on the photo, not on a card of its own.
+      const photos = mail.attachments.some((file) => /^image\//i.test(file.contentType) && !(file.inline && file.size < 10 * 1024));
+      if (plan.text === subject && photos) kept = false;
+      else { keepCard({ kind: "idea", text: plan.text }); kept = true; }
     }
 
     let images = 0;
@@ -186,6 +188,8 @@ export async function keepMail(store: Store, mail: Mail, now = Date.now()): Prom
       cards.push({ id, kind: "image" });
       images += 1;
     }
+    // The photos could not be kept after all: do not lose the subject.
+    if (!cards.length && plan.kind === "note" && plan.text) keepCard({ kind: "idea", text: plan.text });
     store.db.prepare("UPDATE mail_seen SET cards = ? WHERE key = ?").run(cards.length, createHash("sha256").update(mail.key).digest("hex"));
     return { status: "kept", cards };
   } catch (error) {

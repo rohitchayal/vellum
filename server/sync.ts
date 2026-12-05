@@ -71,6 +71,7 @@ export function mountSync(app: Hono, store: Store | null) {
   if (process.env.VELLUM_TEST_RESET === "1") {
     app.post("/api/__reset", (c) => {
       store.db.exec("DELETE FROM records; DELETE FROM files; DELETE FROM capture_tokens; UPDATE meta SET value = '0' WHERE key = 'seq'");
+      store.db.exec("CREATE TABLE IF NOT EXISTS mail_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL, cards INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID; DELETE FROM mail_seen");
       store.newEpoch();
       return c.json({ ok: true });
     });

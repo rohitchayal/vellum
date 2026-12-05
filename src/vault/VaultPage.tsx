@@ -429,7 +429,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       const saved = item.articleId && books.some((book) => book.id === item.articleId);
       return (
         <div className="inbox-card link" data-testid="inbox-card" data-kind="link">
-          <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{mark(linkLabel(item.text, item.url))}</a>
+          {item.url ? (
+            <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{mark(linkLabel(item.text, item.url))}</a>
+          ) : (
+            // A newsletter by email has no web address: its title opens the saved article.
+            <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" disabled={!saved} onClick={() => onOpenBook?.(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
+          )}
           {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
           <div className="inbox-card-actions">
             {saved ? <button type="button" className="quiet strong" data-testid="inbox-read" onClick={() => onOpenBook?.(item.articleId!)}>Read article</button> : null}
