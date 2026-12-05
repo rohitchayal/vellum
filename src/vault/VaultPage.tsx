@@ -12,6 +12,7 @@ import { VoiceBlock } from "../voice/Voice";
 import { transcribe } from "../voice/notes";
 import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
+import { linkLabel } from "../../shared/inbox";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -409,7 +410,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       const saved = item.articleId && books.some((book) => book.id === item.articleId);
       return (
         <div className="inbox-card link" data-testid="inbox-card" data-kind="link">
-          <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link">{mark(item.text)}</a>
+          <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{mark(linkLabel(item.text, item.url))}</a>
           {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
           <div className="inbox-card-actions">
             {saved ? <button type="button" className="quiet strong" data-testid="inbox-read" onClick={() => onOpenBook?.(item.articleId!)}>Read article</button> : null}
@@ -502,7 +503,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     return commentParts(note).map((part, index) => {
       if (part.kind === "tag") return <button key={index} type="button" className="inline-tag" data-testid="comment-tag" onClick={() => toggleTag(part.value)}>{mark(part.text)}</button>;
       if (part.kind === "link") return <button key={index} type="button" className="inline-link" data-testid="comment-link" onClick={() => followLink(part.value)}>{mark(part.value)}</button>;
-      return <span key={index}>{mark(part.text)}</span>;
+      return <span key={index}>{withWebLinks(part.text, mark)}</span>;
     });
   }
 
@@ -579,7 +580,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
-        {item.text ? <blockquote className="detail-quote">{item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
+        {item.text ? <blockquote className="detail-quote">{item.kind === "link" ? linkLabel(item.text, item.url) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
         {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
@@ -837,4 +838,21 @@ function download(name: string, blob: Blob) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/** Web addresses in a comment read as a short domain/path link; the full address opens on tap. */
+function withWebLinks(text: string, mark: (text: string) => ReactNode): ReactNode {
+  const parts = text.split(/(https?:\/\/[^\s<>"]+)/g);
+  if (parts.length === 1) return mark(text);
+  return parts.map((piece, index) => {
+    if (index % 2 === 0) return piece ? <span key={index}>{mark(piece)}</span> : null;
+    const url = piece.replace(/[.,;:!?)\]]+$/, "");
+    const tail = piece.slice(url.length);
+    return (
+      <span key={index}>
+        <a className="comment-url" href={url} target="_blank" rel="noopener noreferrer" title={url} data-testid="comment-url">{linkLabel(url, url)}</a>
+        {tail}
+      </span>
+    );
+  });
 }

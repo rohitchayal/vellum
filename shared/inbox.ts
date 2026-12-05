@@ -44,3 +44,24 @@ export function inboxCard(input: InboxInput, id: string, now = Date.now()): Vaul
   if (input.kind === "link" && input.readable === false) card.readable = false;
   return card;
 }
+
+const BARE_URL = /^(?:https?:\/\/|www\.)\S+$/i;
+/** "quora.com/Some-long-path" — what the server keeps as a title when a page will not say its own. */
+const HOST_PATH = /^[a-z0-9.-]+\.[a-z0-9-]+(?::\d+)?\/\S*$/i;
+
+/** How a saved link reads in a list: its page title, or — when all we have is the address — the domain and a short path. */
+export function linkLabel(text: string, url?: string, max = 40): string {
+  const shown = text.trim();
+  if (shown && !BARE_URL.test(shown) && !HOST_PATH.test(shown)) return shown;
+  const raw = shown || url || "";
+  try {
+    const parsed = new URL(/^https?:/i.test(raw) ? raw : `https://${raw}`);
+    const host = parsed.hostname.replace(/^www\./, "");
+    let path = parsed.pathname.replace(/\/+$/, "").replace(/^\/+/, "");
+    try { path = decodeURIComponent(path); } catch { /* keep it encoded */ }
+    if (!path) return host;
+    return `${host}/${path.length > max ? `${path.slice(0, max - 1).replace(/[-_/.]+$/, "")}…` : path}`;
+  } catch {
+    return raw.length > max + 20 ? `${raw.slice(0, max + 19)}…` : raw;
+  }
+}

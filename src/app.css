@@ -1360,3 +1360,16 @@ html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
 /* The create button: an iOS 26-style 50 pt circle, 20 pt from the safe area (Apple uses a toolbar button, not a 58 pt FAB). */
 .capture-fab { width: 50px; height: 50px; right: calc(20px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
 .capture-fab svg { width: 24px; height: 24px; }
+
+/* ── ERE-21: nothing in the Vault can push the page sideways ── */
+/* Long words and bare addresses wrap anywhere instead of widening their card. */
+.passages li, .vault-detail, .vault-side, .inbox-card, .item-note, .quote, .detail-quote, .detail-text, .item-turn, .voice-text, .inline-link, .inline-tag { overflow-wrap: anywhere; word-break: normal; }
+/* Flex and grid children may shrink below their content. */
+.vault-body, .vault-grid, .vault-grid > *, .vault-list, .passages, .passages li, .passages li > *, .meta-line > *, .inbox-quote-row > *, .inbox-card-actions > *, .source-head > * { min-width: 0; }
+.passages li { max-width: 100%; }
+/* And the scrollers clip sideways, so even a stray wide child cannot scroll the list. */
+.app, .vault-body, .vault-grid { overflow-x: clip; }
+.vault-list, .vault-detail { overflow-x: hidden; }
+/* The touch Export button reached 10 px past the card edge (negative right margin); same text position, no overhang. */
+@media (pointer: coarse) { .source-head .source-export { margin-right: 0; padding-right: 0; } }
+.comment-url { color: var(--read); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 25%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }

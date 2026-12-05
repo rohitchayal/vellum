@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, inboxCard } from "../shared/inbox";
+import { classify, inboxCard, linkLabel } from "../shared/inbox";
 import { groupBySource, sourceMarkdown, INBOX_ID } from "../shared/vault";
 
 describe("Vault inbox", () => {
@@ -27,5 +27,31 @@ describe("Vault inbox", () => {
     expect(md).toContain("- > Attention is generosity.\n  - Source: Simone Weil");
     expect(md).not.toContain("Open in Vellum");
     expect(md).not.toContain("source:");
+  });
+});
+
+describe("linkLabel", () => {
+  it("keeps a real page title", () => {
+    expect(linkLabel("The Quiet Art of Attention", "https://example.com/a")).toBe("The Quiet Art of Attention");
+  });
+  it("turns a bare address into a domain and a short path", () => {
+    const url = `https://www.quora.com/${"What-are-the-habits-of-people-who-learn-Math-".repeat(5)}Dispatch?share=a925b6ee&srid=uWRk6`;
+    const label = linkLabel(url, url);
+    expect(label.startsWith("quora.com/What-are-the-habits")).toBe(true);
+    expect(label.endsWith("…")).toBe(true);
+    expect(label.length).toBeLessThanOrEqual(60);
+    expect(label).not.toContain("share=");
+  });
+  it("shows just the domain for a home page", () => {
+    expect(linkLabel("https://www.example.com/")).toBe("example.com");
+  });
+});
+
+describe("linkLabel, server fallback titles", () => {
+  it("shortens a host/path title the server made for a page that would not load", () => {
+    const title = `quora.com/${"What-are-the-habits-of-people-who-learn-Math-".repeat(4)}Dispatch`;
+    const label = linkLabel(title, `https://www.${title}?share=1`);
+    expect(label.startsWith("quora.com/What-are")).toBe(true);
+    expect(label.length).toBeLessThanOrEqual(60);
   });
 });
