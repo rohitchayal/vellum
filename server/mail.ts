@@ -70,8 +70,21 @@ export function htmlToText(html: string): string {
   return (document.body.textContent || "").replace(/[ \t]+/g, " ").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** One line about an article: its first paragraph of real sentences (not the title or a heading), cut at a word. */
+export function firstParagraph(text: string, title = "", max = 200): string {
+  const blocks = text.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const pick = blocks.find((line) => line !== title && words(line) >= 8) || blocks.find((line) => line !== title) || "";
+  if (pick.length <= max) return pick;
+  return `${pick.slice(0, max).replace(/\s+\S*$/, "")}…`;
+}
+
 /** A newsletter's HTML as reader-safe article HTML: tracking pixels and unreachable inline images removed. */
 export function newsletterHtml(html: string, text: string, base: string): string {
+  // The forward banner a mail app puts on top ("---------- Forwarded message ---------", From/Date/To lines) is not the article.
+  html = html
+    .replace(/<div[^>]*class=["'][^"']*gmail_attr[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, "")
+    .replace(/-{5,}\s*Forwarded message\s*-{5,}/gi, "")
+    .replace(/Begin forwarded message:/gi, "");
   let body = "";
   try {
     body = extractArticle(html, base).html;
@@ -161,7 +174,7 @@ export async function keepMail(store: Store, mail: Mail, now = Date.now()): Prom
       const f: Fields = {};
       for (const [name, value] of Object.entries(record)) f[name] = [value, now];
       store.apply([{ kind: "book", id, f }], now);
-      const excerpt = words(htmlToText(body)) ? htmlToText(body).replace(/\s+/g, " ").slice(0, 280) : "";
+      const excerpt = firstParagraph(htmlToText(body), title);
       keepCard({ kind: "link", text: title, siteName, excerpt, readable: true }, { articleId: id });
       kept = true;
     } else {

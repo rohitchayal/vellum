@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanSubject, forwardedFrom, parseAddress, planMail, plainBody, senderAllowed } from "../shared/mail";
-import { keepMail, mailFromMime, mountMail, svixValid, type Mail } from "../server/mail";
+import { firstParagraph, keepMail, mailFromMime, newsletterHtml, mountMail, svixValid, type Mail } from "../server/mail";
 import { Store } from "../server/store";
 
 const dirs: string[] = [];
@@ -97,6 +97,9 @@ describe("keeping a message", () => {
     expect(saved).toContain("<h1>The Weekly</h1>");
     expect(saved).not.toContain("pixel.gif");
     expect(saved).not.toContain("Forwarded message");
+    expect(newsletterHtml('<div class="gmail_attr">---------- Forwarded message ---------<br>From: x</div><p>' + "word ".repeat(60) + "</p>", "", "https://a.test/")).not.toMatch(/Forwarded|From: x/);
+    expect(firstParagraph("The Weekly\nBig news\n" + "alpha ".repeat(60), "The Weekly").length).toBeLessThanOrEqual(201);
+    expect(firstParagraph("The Weekly\nBig news\nthis is a real sentence with many words in it", "The Weekly")).toBe("this is a real sentence with many words in it");
     const [card] = cards(db);
     expect(card).toMatchObject({ kind: "link", text: "The Weekly", articleId: book.id, capturedFrom: "Rohit" });
   });

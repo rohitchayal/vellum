@@ -38,7 +38,8 @@ test("Settings shows the private address with Copy, and mail from the allowed se
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const box = (await page.getByTestId("mail-copy").boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(who === "laptop" ? 24 : 44);
-  await card.scrollIntoViewIfNeeded();
+  await page.getByTestId("mail-allow").scrollIntoViewIfNeeded();
+  await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollTop + 120; });
   await page.screenshot({ path: `${SHOTS}/${who}_settings.png` });
   await tap(page, page.getByTestId("mail-copy"));
   await expect(page.getByTestId("mail-copy")).toHaveText(/Copied|Copy/);
@@ -46,6 +47,41 @@ test("Settings shows the private address with Copy, and mail from the allowed se
     await expect(page.getByTestId("mail-copy")).toHaveText("Copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ADDRESS);
   }
+
+  // Offline (or the server unreachable): the address this device saw last is still there to copy.
+  await page.route("**/api/mail/status", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByTestId("mail-address")).toHaveText(ADDRESS);
+  await page.unroute("**/api/mail/status");
+
+  // Dark theme: the row stays legible.
+  await page.evaluate(() => new Promise<void>((done, fail) => {
+    const open = indexedDB.open("vellum");
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("kv", "readwrite");
+      const kv = tx.objectStore("kv");
+      const get = kv.get("settings");
+      get.onsuccess = () => { kv.put({ ...(get.result || { fontSize: 20, view: "grid" }), theme: "dark", auto: false }, "settings"); };
+      tx.oncomplete = () => { open.result.close(); done(); };
+    };
+  }));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByTestId("mail-allow").scrollIntoViewIfNeeded();
+  await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollTop + 120; });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/${who}_settings_dark.png` });
+  await page.evaluate(() => new Promise<void>((done) => {
+    const open = indexedDB.open("vellum");
+    open.onsuccess = () => {
+      const tx = open.result.transaction("kv", "readwrite");
+      const kv = tx.objectStore("kv");
+      const get = kv.get("settings");
+      get.onsuccess = () => { kv.put({ ...get.result, theme: "light" }, "settings"); };
+      tx.oncomplete = () => { open.result.close(); done(); };
+    };
+  }));
 
   // Mail: only the allowed sender, to the right address, with the right secret.
   const send = (data: Record<string, unknown>, headers: Record<string, string> = AUTH) => request.post(`${SERVER}/api/mail/in`, { headers, data });
