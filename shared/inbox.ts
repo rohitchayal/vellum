@@ -18,6 +18,24 @@ export function classify(raw: string, pasted = false): Pasted | null {
   return { kind: "idea", text };
 }
 
+/**
+ * The one capture field, Logseq style: a link on the first line (what follows is the reader's note on it), or a
+ * note. A pasted quote, with "— who said it", is read from the first paragraph; whatever is written after it stays
+ * in the body. #tags and [[links]] can be anywhere.
+ */
+export type Capture = { kind: "link"; url: string; note?: string } | { kind: "quote" | "idea"; text: string; attribution?: string };
+export function readCapture(raw: string, pasted = false): Capture | null {
+  const text = raw.replace(/\r/g, "").trim();
+  if (!text) return null;
+  const lines = text.split("\n");
+  const first = classify(lines[0], false);
+  if (first?.kind === "link") return { kind: "link", url: first.url, note: lines.slice(1).join("\n").trim() || undefined };
+  const blocks = text.split(/\n[ \t]*\n/);
+  const head = classify(blocks[0], pasted);
+  if (head?.kind === "quote") return { kind: "quote", text: [head.text, blocks.slice(1).join("\n\n").trim()].filter(Boolean).join("\n\n"), attribution: head.attribution };
+  return { kind: "idea", text };
+}
+
 export type InboxInput = { kind: "quote" | "idea" | "link" | "image" | "voice"; text: string; note?: string; attribution?: string; url?: string; siteName?: string; excerpt?: string; readable?: boolean };
 
 /** A Vault card for the inbox (synced like any highlight; it has no book, so it never opens the reader). */
@@ -36,7 +54,11 @@ export function inboxCard(input: InboxInput, id: string, now = Date.now()): Vaul
     sourceKind: "inbox",
     kind: input.kind,
   };
-  if (input.note?.trim()) card.note = input.note.trim();
+  // Ideas and quotes are one field: anything written as a "comment" joins the body (iPhone Shortcut, older clients).
+  if (input.note?.trim()) {
+    if (input.kind === "idea" || input.kind === "quote") card.text = card.text ? `${card.text}\n\n${input.note.trim()}` : input.note.trim();
+    else card.note = input.note.trim();
+  }
   if (input.attribution?.trim()) card.attribution = input.attribution.trim();
   if (input.url) card.url = input.url;
   if (input.siteName) card.siteName = input.siteName;

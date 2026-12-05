@@ -91,6 +91,8 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   await expect(linkCard.getByTestId("inbox-card-link")).toHaveText("The Quiet Art of Attention");
   await expect(page.locator("[data-kind=quote] cite")).toHaveText("— Simone Weil");
   await expect(page.locator("[data-kind=idea]").filter({ hasText: "Read the margins first" })).toBeVisible();
+  // One field: the Shortcut's comment on an idea joins its body, and its #tag is live.
+  await expect(page.locator("[data-kind=idea]").filter({ hasText: "Read the margins first" }).getByTestId("comment-tag")).toHaveText("#method");
   const images = page.locator("[data-kind=image] img");
   await expect(images).toHaveCount(2);
   await expect.poll(() => images.first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(900);

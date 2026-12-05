@@ -1,5 +1,5 @@
 import MiniSearch, { type SearchResult } from "minisearch";
-import { tagsOf, type VaultItem } from "../../shared/vault";
+import { tagsOf, writing, type VaultItem } from "../../shared/vault";
 
 /**
  * Vault search on MiniSearch (MIT): full text with prefix and fuzzy matching
@@ -18,7 +18,7 @@ export function docOf(item: VaultItem, title = "", author = ""): VaultDoc {
     answer: item.answer?.text || "",
     thread: (item.thread || []).map((turn) => `${turn.q} ${turn.a}`).join(" "),
     ink: item.ink?.text || "",
-    tags: tagsOf(item.note, item.ink?.text, item.voice?.transcript).join(" "),
+    tags: tagsOf(...writing(item)).join(" "),
     title: title || item.sourceTitle || item.work || "",
     author: author || item.sourceAuthor || item.attribution || "",
     chapter: item.chapterTitle || "",

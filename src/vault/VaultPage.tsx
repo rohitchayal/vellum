@@ -2,7 +2,7 @@ import { DataSection } from "../sync/DataSection";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
+import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, writing, isOneField, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
 import { useScrollLock } from "../shell/sheet";
 import { NoteSheet } from "../shell/NoteSheet";
@@ -205,7 +205,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     } else if (order === "recent") {
       list = [...items].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     }
-    if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(item.note, item.ink?.text, item.voice?.transcript); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
+    if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(...writing(item)); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
     if (sourceFilter) list = list.filter((item) => item.bookId === sourceFilter);
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
@@ -224,7 +224,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const ordered = flat ? shown : sources.flatMap((source) => source.items);
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const item of items || []) for (const tag of tagsOf(item.note, item.ink?.text, item.voice?.transcript)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    for (const item of items || []) for (const tag of tagsOf(...writing(item))) counts.set(tag, (counts.get(tag) || 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
   }, [items]);
 
@@ -309,6 +309,14 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
+  /** Save what is being edited: the body of a one-field note, else the comment. An empty body keeps the old one. */
+  async function saveDraft(item: Highlight, value = draft) {
+    if (isOneField(item)) {
+      if (!value.trim()) return;
+      await patch(item, { text: value.trim(), note: undefined });
+    } else await patch(item, { note: value.trim() || undefined });
+  }
+
   async function remove(item: Highlight) {
     await deleteHighlight(item.id);
     setItems((rows) => rows?.filter((row) => row.id !== item.id) || rows);
@@ -340,7 +348,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
         className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
         aria-current={split && selected === item.id ? "true" : undefined}
-        onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
+        onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
           <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
@@ -356,21 +364,23 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             {menu === item.id ? (
               <span className="more-menu">
                 {split ? <button type="button" onClick={() => { setMenu(""); setSelected(item.id); }}>Show details</button> : null}
-                {editing === item.id ? null : <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
+                {editing === item.id ? null : isOneField(item)
+                  ? <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.text); }}>Edit note</button>
+                  : <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
                 <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Delete</button>
               </span>
             ) : null}
           </span>
         </div>
         {editing === item.id && !phoneSheet ? (
-          <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); }}>
-            <textarea ref={noteRef} autoFocus value={draft} aria-label="Comment" placeholder="Your comment — #tags and [[links]] work" autoCapitalize="sentences"
+          <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void saveDraft(item).then(() => setEditing("")); }}>
+            <textarea ref={noteRef} autoFocus value={draft} aria-label={isOneField(item) ? "Note" : "Comment"} placeholder={isOneField(item) ? "Write — #tags and [[links]] anywhere" : "Your comment — #tags and [[links]] work"} autoCapitalize="sentences"
               onChange={(event) => { setDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); growNote(event.currentTarget); }}
               onInput={(event) => growNote(event.currentTarget)}
               onFocus={(event) => growNote(event.currentTarget)}
               onSelect={() => suggestNote.refresh()}
               onBlur={() => suggestNote.close()}
-              onKeyDown={(event) => { if (suggestNote.onKeyDown(event)) return; if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
+              onKeyDown={(event) => { if (suggestNote.onKeyDown(event)) return; if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void saveDraft(item).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
             {suggestNote.list}
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
@@ -445,12 +455,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
       );
     }
-    if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{mark(item.text)}</p>;
+    if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{renderComment(item.text, mark)}</p>;
     const source = [item.attribution, item.work].filter(Boolean) as string[];
     return (
       <div className={item.image ? "inbox-quote-row with-photo" : "inbox-quote-row"}>
         <blockquote className="inbox-card quote-card" data-testid="inbox-card" data-kind="quote">
-          <span>{mark(item.text)}</span>
+          <span>{renderComment(item.text, mark)}</span>
           {source.length ? <cite data-testid="quote-source">— {item.attribution ? mark(item.attribution) : null}{item.attribution && item.work ? ", " : null}{item.work ? <i>{mark(item.work)}</i> : null}</cite> : null}
           {item.image ? <button type="button" className="quiet scan-again" data-testid="scan-again" onClick={() => setScanning(item)}>Pick again</button> : null}
         </blockquote>
@@ -506,7 +516,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   function renderComment(note: string, mark: (text: string) => ReactNode) {
     return commentParts(note).map((part, index) => {
       if (part.kind === "tag") return <button key={index} type="button" className="inline-tag" data-testid="comment-tag" onClick={() => toggleTag(part.value)}>{mark(part.text)}</button>;
-      if (part.kind === "link") return <button key={index} type="button" className="inline-link" data-testid="comment-link" onClick={() => followLink(part.value)}>{mark(part.value)}</button>;
+      // A span, not a button: a long [[link]] wraps with the sentence instead of becoming a centred box.
+      if (part.kind === "link") return <span key={index} role="button" tabIndex={0} className="inline-link" data-testid="comment-link" onClick={() => followLink(part.value)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); followLink(part.value); } }}>{mark(part.value)}</span>;
       return <span key={index}>{withWebLinks(part.text, mark)}</span>;
     });
   }
@@ -623,14 +634,16 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
-        {item.text ? <blockquote className="detail-quote">{item.kind === "link" ? linkLabel(item.text, item.url) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
+        {item.text ? <blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? linkLabel(item.text, item.url) : isOneField(item) ? renderComment(item.text, (text) => text) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
         {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
+        {isOneField(item) ? null : (
         <div className="detail-section">
           <h3>Your comment</h3>
           {item.note ? <p className="detail-text">{renderComment(item.note, (text) => text)}</p> : <p className="detail-empty">No comment yet.</p>}
         </div>
+        )}
         {item.answer?.text ? (
           <div className="detail-section">
             <h3>{item.answer.label || "AI answer"}</h3>
@@ -654,7 +667,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className="detail-actions">
           {inbox ? (item.url || item.articleId ? <button type="button" className="detail-primary" onClick={() => onJump(item)}>{item.articleId ? "Read article" : "Open link"}</button> : null)
             : <button type="button" className="detail-primary" data-testid="detail-open" disabled={removedIds.has(item.bookId)} onClick={() => onJump(item)}>Open in book</button>}
-          <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(item.note || ""); listRef.current?.querySelector(`[data-card="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>{item.note ? "Edit the comment" : "Write a comment"}</button>
+          <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(isOneField(item) ? item.text : item.note || ""); listRef.current?.querySelector(`[data-card="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>{isOneField(item) ? "Edit the note" : item.note ? "Edit the comment" : "Write a comment"}</button>
         </div>
       </article>
     );
@@ -706,15 +719,18 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       {notice ? <p className="vault-notice" role="status" data-testid="vault-notice">{notice}</p> : null}
       {editingItem ? (
         <NoteSheet
-          quote={editingItem.text}
+          quote={isOneField(editingItem) ? "" : editingItem.text}
           createdAt={editingItem.createdAt}
           value={draft}
           onChange={(value, caret) => { setDraft(value); suggestNote.refresh(value, caret); }}
-          onSave={(value) => void patch(editingItem, { note: value.trim() || undefined })}
+          onSave={(value) => void saveDraft(editingItem, value)}
           onClose={() => setEditing("")}
           fieldRef={noteRef}
           suggest={suggestNote.list}
           onKeyDown={(event) => suggestNote.onKeyDown(event)}
+          label={isOneField(editingItem) ? "Note" : "Comment"}
+          multiline={isOneField(editingItem)}
+          placeholder={isOneField(editingItem) ? "Write — #tags and [[links]] anywhere" : undefined}
         />
       ) : null}
       <div className="vault-body" data-query={deferredQuery}>

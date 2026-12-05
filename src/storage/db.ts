@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from "idb";
-import { BIN_MS, itemLabel, nextNoteHistory, type VaultItem } from "../../shared/vault";
+import { BIN_MS, INBOX_ID, itemLabel, mergeOneField, nextNoteHistory, type VaultItem } from "../../shared/vault";
 import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { ReadingSettings } from "../reader/prefs";
@@ -333,6 +333,30 @@ export async function putHighlight(highlight: Highlight): Promise<void> {
   await tx.done;
   wrote();
   if ((before?.note || "").trim() && !(row.note || "").trim() && !row.deleted) announce("vellum:note-cleared", { id: row.id, text: before!.note });
+}
+
+/**
+ * One-field notes (ERE-22): an Inbox idea or quote with a separate comment gets the comment merged into its body
+ * (text, blank line, comment). Synced like any edit and safe to run again. Nothing is removed, so there is no
+ * Undo toast and no Bin version. Returns how many cards changed.
+ */
+export async function migrateOneField(): Promise<number> {
+  const database = await db();
+  const rows = (await database.getAllFromIndex("highlights", "bookId", INBOX_ID)) as Highlight[];
+  if (!rows.some((row) => mergeOneField(row))) return 0;
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  let changed = 0;
+  for (const row of rows) {
+    const before = (await tx.objectStore("highlights").get(row.id)) as Highlight | undefined;
+    const next = before && mergeOneField(before);
+    if (!before || !next) continue;
+    await tx.objectStore("highlights").put(next, next.id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", next.id, diffFields(before, next as never, stamp()));
+    changed++;
+  }
+  await tx.done;
+  if (changed) wrote();
+  return changed;
 }
 
 /** Tell the Undo toast (and tests) that something was just removed. */

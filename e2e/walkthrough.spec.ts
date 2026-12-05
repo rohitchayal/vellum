@@ -232,9 +232,12 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await tap(page, page.getByTestId("capture-open"));
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, "“Attention is the rarest and purest form of generosity.” — Simone Weil");
-  await expect(page.getByTestId("inbox-by")).toHaveValue("Simone Weil");
+  await expect(page.getByTestId("inbox-by")).toHaveText("— Simone Weil");
   await shot(page, "3-paste-inbox_iphone_quote-with-author-split-out");
-  await tap(page, page.getByTestId("inbox-note"));
+  // One field: the thought goes right below the quote.
+  await field.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
   await page.keyboard.type("Why close reading feels like kindness #attention");
   await tap(page, page.getByTestId("inbox-add"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Quote kept");

@@ -47,10 +47,9 @@ test("a 300-character link never makes the Vault scroll sideways", async ({ page
   await tap(page, page.getByTestId("inbox-open"));
   const field = page.getByTestId("inbox-field");
   await field.evaluate((node) => node.dispatchEvent(new Event("paste", { bubbles: true })));
-  await field.fill(LONG_URL);
+  // One field: the link on the first line, the note below it.
+  await field.fill(`${LONG_URL}\nfrom ${LONG_URL}`);
   await expect(page.getByTestId("inbox-link")).toHaveAttribute("data-state", /ready|failed/, { timeout: 15_000 });
-  await tap(page, page.getByTestId("inbox-note"));
-  await page.keyboard.type(`from ${LONG_URL}`);
   await tap(page, page.getByTestId("inbox-add"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Link kept");
 

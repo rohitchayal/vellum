@@ -36,8 +36,11 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await expect(field).toBeFocused();
   await page.keyboard.type("Margins are a conversation with the author");
   await expect(page.getByTestId("inbox-idea")).toHaveAttribute("aria-checked", "true");
-  await tap(page, page.getByTestId("inbox-note"));
+  // One field, Logseq style: Enter writes on below; #tags go anywhere in it. There is no comment field.
+  await page.keyboard.press("Enter");
   await page.keyboard.type("#attention");
+  await expect(field).toHaveValue("Margins are a conversation with the author\n#attention");
+  await expect(page.getByTestId("inbox-note")).toHaveCount(0);
   await tap(page, page.getByTestId("inbox-add"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Idea kept");
   const cards = page.getByTestId("inbox-card");
@@ -49,14 +52,16 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await tap(page, page.getByTestId("inbox-open"));
   await paste(field, "“Attention is the rarest and purest form of generosity.” — Simone Weil");
   await expect(page.getByTestId("inbox-quote")).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("inbox-by")).toHaveValue("Simone Weil");
-  await tap(page, page.getByTestId("inbox-note"));
+  await expect(page.getByTestId("inbox-by")).toHaveText("— Simone Weil");
+  await field.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
   await page.keyboard.type("#att");
   const suggestions = page.getByTestId("inbox").getByTestId("link-suggest");
   await expect(suggestions.getByTestId("suggestion").first()).toContainText("attention");
   await page.screenshot({ path: `${SHOTS}/${who}_quote_composer.png` });
   await tap(page, suggestions.getByTestId("suggestion").first());
-  await expect(page.getByTestId("inbox-note")).toHaveValue("#attention ");
+  await expect(field).toHaveValue("“Attention is the rarest and purest form of generosity.” — Simone Weil\n\n#attention ");
   await tap(page, page.getByTestId("inbox-add"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Quote kept");
   const quote = page.getByTestId("vault-item").filter({ has: page.locator("[data-kind=quote]") });
@@ -121,7 +126,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await tap(page, field);
   await page.keyboard.type("Second thought");
   await expect(field).toHaveValue("Second thought");
-  await tap(page, page.getByTestId("inbox-note"));
+  await page.keyboard.press("Enter");
   await page.keyboard.type("see [[Attention");
   await expect(page.getByTestId("inbox").getByTestId("link-suggest")).toBeVisible();
   await page.waitForTimeout(200);

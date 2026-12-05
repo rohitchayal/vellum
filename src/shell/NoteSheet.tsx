@@ -20,6 +20,8 @@ export function NoteSheet({
   suggest,
   onKeyDown,
   testId = "vault-note-sheet",
+  label = "Comment",
+  multiline = false,
 }: {
   quote: string;
   createdAt?: number;
@@ -32,6 +34,10 @@ export function NoteSheet({
   suggest?: ReactNode;
   onKeyDown?: (event: ReactKey<HTMLTextAreaElement>) => boolean | void;
   testId?: string;
+  /** What the field is called ("Note" when it is the body of a one-field note). */
+  label?: string;
+  /** Return writes a new line (a one-field note, Logseq style) instead of putting the keyboard away. */
+  multiline?: boolean;
 }) {
   const card = useRef<HTMLDivElement>(null);
   const localField = useRef<HTMLTextAreaElement>(null);
@@ -89,7 +95,7 @@ export function NoteSheet({
             </button>
           </div>
         </div>
-        <blockquote className="note-quote" data-testid="note-quote">{quote}</blockquote>
+        {quote ? <blockquote className="note-quote" data-testid="note-quote">{quote}</blockquote> : null}
         <div className="pop-kept">
           {suggest}
           <div className="pop-composer">
@@ -97,16 +103,16 @@ export function NoteSheet({
               ref={field as RefObject<HTMLTextAreaElement>}
               className="pop-comment"
               data-testid="comment"
-              rows={3}
+              rows={multiline ? 6 : 3}
               value={value}
               placeholder={placeholder}
-              aria-label="Comment"
-              enterKeyHint="done"
+              aria-label={label}
+              enterKeyHint={multiline ? "enter" : "done"}
               autoCapitalize="sentences"
               onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? undefined)}
               onKeyDown={(event) => {
                 if (onKeyDown?.(event)) return;
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (event.key === "Enter" && !event.shiftKey && !multiline) {
                   event.preventDefault();
                   live.current.onSave(live.current.value);
                   event.currentTarget.blur();

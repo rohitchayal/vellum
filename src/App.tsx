@@ -8,7 +8,7 @@ import { AppFallback, Boundary } from "./Boundary";
 import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
-import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Settings } from "./storage/db";
+import { getBook, getSettings, listBooks, migrateOneField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
@@ -48,7 +48,21 @@ function Screens() {
     }).catch(() => setError("The library could not be opened."));
     startSync();
     startPersistence();
-    return () => window.removeEventListener("popstate", onPop);
+    // One-field notes: merge old separate comments into the body, now and whenever sync brings cards in.
+    let migrating = false;
+    const migrate = () => {
+      if (migrating) return;
+      migrating = true;
+      const run = () => migrateOneField()
+        .then((n) => { if (n) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } })); })
+        .catch(() => undefined)
+        .finally(() => { migrating = false; });
+      ("requestIdleCallback" in window ? window.requestIdleCallback : (fn: () => void) => window.setTimeout(fn, 400))(() => void run());
+    };
+    const onCards = (event: Event) => { if ((event as CustomEvent).detail?.highlights) migrate(); };
+    migrate();
+    window.addEventListener("vellum:synced", onCards);
+    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vellum:synced", onCards); };
   }, []);
 
   // Another device changed something: refresh what is on screen. Settings are applied outside the reader so a

@@ -258,6 +258,33 @@ export function groupBySource(items: VaultItem[], titles: Map<string, { title: s
   return [...map.values()].sort((a, b) => b.latest - a.latest);
 }
 
+/**
+ * A note written in one field (an Inbox idea or quote, Logseq style): its body is the note, and #tags and
+ * [[links]] anywhere in it count. Book passages, links, photos and voice notes keep a separate comment.
+ */
+export function isOneField(item: { bookId?: string; kind?: string; image?: unknown }): boolean {
+  // A quote read from a photo keeps the photo's caption as its comment (re-picking the passage replaces the body).
+  return item.bookId === INBOX_ID && (item.kind === "idea" || item.kind === "quote") && !item.image;
+}
+
+/** Everything the reader wrote on a card, where #tags and [[links]] are read from. */
+export function writing(item: { bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string } }): (string | undefined)[] {
+  return [isOneField(item) ? item.text : undefined, item.note, item.ink?.text, item.voice?.transcript];
+}
+
+/**
+ * One-field migration: an Inbox idea or quote that still has a separate comment gets it merged into its body
+ * (the text, a blank line, then the comment). Nothing is dropped; null when there is nothing to do.
+ */
+export function mergeOneField<T extends { bookId?: string; kind?: string; image?: unknown; text: string; note?: string; updatedAt?: number; deleted?: boolean; purged?: boolean }>(item: T, now = Date.now()): T | null {
+  if (!isOneField(item) || item.purged) return null;
+  const note = (item.note || "").trim();
+  if (!note) return item.note === undefined ? null : { ...item, note: undefined, updatedAt: now };
+  const body = item.text.trimEnd();
+  const text = body.endsWith(note) ? body : body ? `${body}\n\n${note}` : note;
+  return { ...item, text, note: undefined, updatedAt: now };
+}
+
 /** #tags in a comment or handwriting text: letters, digits, - and _. Lower-cased, unique. */
 export function tagsOf(...texts: (string | undefined)[]): string[] {
   const tags = new Set<string>();
@@ -307,12 +334,15 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
   ].filter((line) => line !== "");
   const blocks = source.items.map((item) => {
     const inbox = item.bookId === INBOX_ID;
-    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(item.text)}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(item.text)}`];
+    // A one-field note: its first paragraph is the block, the paragraphs after it are child blocks (Logseq style).
+    const [lead, ...more] = isOneField(item) ? item.text.replace(/\r/g, "").split(/\n[ \t]*\n/).filter((part) => part.trim()) : [item.text];
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(lead || "")}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(lead || "")}`];
     if (inbox) {
       const source = [item.attribution, item.work ? `*${norm(item.work)}*` : ""].filter(Boolean).join(", ");
       if (source) lines.push(`  - Source: ${norm(source)}`);
       if (item.image && item.kind === "quote") lines.push("  - From a photo (kept in Vellum)");
       if (item.kind === "link" && item.excerpt) lines.push(`  - ${norm(item.excerpt)}`);
+      for (const part of more) lines.push(`  - ${norm(part)}`);
     } else {
       const where = [item.chapterTitle, item.cfi || cfiFor(item.spineIndex, item.start, item.end)].filter(Boolean).join(" · ");
       lines.push(`  - Location: ${where}`);
@@ -330,7 +360,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
       const image = options.inkImages?.get(item.id);
       if (image) lines.push(`    - ![Handwriting](${image})`);
     }
-    const tags = tagsOf(item.note, item.ink?.text, item.voice?.transcript);
+    const tags = tagsOf(...writing(item));
     if (tags.length) lines.push(`  - Tags: ${tags.map((tag) => `#${tag}`).join(" ")}`);
     lines.push(`  - Saved: [[${day(item.createdAt)}]]`);
     return lines.join("\n");

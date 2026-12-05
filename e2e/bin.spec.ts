@@ -33,11 +33,23 @@ async function addIdea(page: Page, text: string, note = "") {
   await expect(page.getByTestId("inbox-field")).toBeFocused();
   await page.keyboard.type(text);
   if (note) {
-    await tap(page, page.getByTestId("inbox-note"));
+    // One field (Logseq style): Enter goes on writing below.
+    await page.keyboard.press("Enter");
     await page.keyboard.type(note);
   }
   await tap(page, page.getByTestId("inbox-add"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Idea kept");
+}
+
+/** A link with the reader's note on the lines below it: links keep a separate comment. */
+async function addLink(page: Page, url: string, note: string) {
+  await tap(page, page.getByTestId("capture-open"));
+  await tap(page, page.getByTestId("inbox-open"));
+  const field = page.getByTestId("inbox-field");
+  await field.fill(`${url}\n${note}`);
+  await expect(page.getByTestId("inbox-link")).toHaveAttribute("data-state", /ready|failed/, { timeout: 15_000 });
+  await tap(page, page.getByTestId("inbox-add"));
+  await expect(page.getByTestId("capture-toast")).toHaveText("Link kept");
 }
 
 const card = (page: Page, text: string) => page.getByTestId("vault-item").filter({ hasText: text });
@@ -125,9 +137,10 @@ test("clearing a comment keeps the old text: Undo, then the Bin's Restore", asyn
   test.skip(!COVERED.includes(info.project.name), "laptop, iPhone and iPad cover it");
   test.setTimeout(90_000);
   await fresh(page);
-  await addIdea(page, "Reading is thinking", "My long thought about reading #think");
+  // Ideas are one field now; a link still carries a separate comment.
+  await addLink(page, "https://reading-is-thinking.invalid/essay", "My long thought about reading #think");
   const clear = async () => {
-    const item = card(page, "Reading is thinking");
+    const item = card(page, "reading-is-thinking");
     await tap(page, item.getByTestId("card-more"));
     await tap(page, item.getByRole("button", { name: /comment/i }));
     const sheet = page.getByTestId("vault-note-sheet");
@@ -137,11 +150,11 @@ test("clearing a comment keeps the old text: Undo, then the Bin's Restore", asyn
     else await item.getByRole("button", { name: "Save", exact: true }).click();
   };
   await clear();
-  await expect(card(page, "Reading is thinking")).not.toContainText("My long thought");
+  await expect(card(page, "reading-is-thinking")).not.toContainText("My long thought");
   const toast = page.getByTestId("undo-toast");
   await expect(toast).toContainText("Comment cleared");
   await tap(page, page.getByTestId("undo-toast-button"));
-  await expect(card(page, "Reading is thinking")).toContainText("My long thought about reading");
+  await expect(card(page, "reading-is-thinking")).toContainText("My long thought about reading");
   // Undo took it out of the Bin: nothing is waiting there.
   await openBin(page);
   await expect(page.getByTestId("bin-none")).toBeVisible();
@@ -157,7 +170,7 @@ test("clearing a comment keeps the old text: Undo, then the Bin's Restore", asyn
   await expect(row).toContainText("My long thought about reading #think");
   await tap(page, page.getByTestId("bin-restore"));
   await closeBin(page);
-  await expect(card(page, "Reading is thinking")).toContainText("My long thought about reading");
+  await expect(card(page, "reading-is-thinking")).toContainText("My long thought about reading");
 });
 
 test("Delete now and Empty Bin ask first, and what is deleted for good stays gone", async ({ page }, info) => {
