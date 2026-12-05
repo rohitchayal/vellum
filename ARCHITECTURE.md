@@ -167,3 +167,15 @@ MiniSearch (MIT) indexes passage (boost 3), comment (2.5), handwriting text (2.5
 - **Off by default.** Without `VELLUM_DATA_DIR` the server answers `/api/sync/status` with `enabled:false` and the app behaves exactly as the local-only version (this is how the dev server and most e2e servers run).
 - **Backups.** See README. `VACUUM INTO` gives a consistent snapshot while the app writes; the tarball carries the gzipped database and a manifest (counts, database SHA-256, blob SHAs). Book and article files live once in `backups/blobs/`, hard-linked from the live store when possible. `verify` and `restore` check that every blob hashes to its file name.
 - **Measured.** See the report in the commit message / README test notes: 2,000 entries (15% handwritten, 1.4 MB) reach a new device in under 2 s on desktop WebKit/Chromium emulation.
+
+## Email to Vellum
+
+Mail from an allowed sender to a private address becomes Vault Inbox cards (`server/mail.ts`, pure rules in `shared/mail.ts`).
+
+- **Receiving.** Two doors, both shut (404) until configured in `/etc/vellum/vellum.env` (root, 0600):
+  - `POST /api/mail/agentmail`: an AgentMail webhook (`message.received`), checked with its Svix signature (`VELLUM_AGENTMAIL_WEBHOOK_SECRET`). AgentMail inbox is the private address (`VELLUM_MAIL_ADDRESS`, a random user name, so the address itself is a secret). Optional `VELLUM_AGENTMAIL_API_KEY` lets photo attachments be fetched.
+  - `POST /api/mail/in`: any relay (for example a Cloudflare Email Worker): `Authorization: Bearer $VELLUM_MAIL_SECRET`, body raw MIME (`message/rfc822`, envelope sender in `X-Envelope-From`) or JSON.
+  - The login gate lets only these two POST paths through without a cookie; each checks its own signature or secret.
+- **Checks, in order.** Signature or secret; sender on `VELLUM_MAIL_ALLOW` (exact address or `@domain`; empty list admits nobody); mail is for `VELLUM_MAIL_ADDRESS`; not seen before (`mail_seen`, keyed by event or Message-ID); at most 100 mails an hour. Anything else is dropped with a generic 202. Mail content and secrets are never logged.
+- **Cards.** A link and under ~200 characters around it → link card (existing link preview). A long HTML message that reads like a newsletter (list header, 3+ links, or a forward) → an article book (`a-<sha256 of mail:key>`, `article.html` in the file store, synced like any article) plus a link card with `articleId`. Otherwise an idea card: subject, blank line, body. Picture attachments → image cards (inline pictures under 10 KB are skipped). `capturedFrom` is the sender's name or address.
+- **Setup.** `VELLUM_MAIL_ADDRESS=… VELLUM_MAIL_ALLOW=a@x,b@y VELLUM_AGENTMAIL_WEBHOOK_SECRET=whsec_… scripts/deploy-contabo.sh --mail` rewrites only the mail lines and restarts. Settings shows the "Email to Vellum" card once the status route reports an address.

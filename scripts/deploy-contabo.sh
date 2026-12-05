@@ -4,7 +4,10 @@
 #   scripts/deploy-contabo.sh            build, upload, back up the data, install units, switch, restart, health-check
 #   scripts/deploy-contabo.sh --setup    first time only: user, Node, systemd unit, Caddy site, env file; then deploy
 #   scripts/deploy-contabo.sh --purge-book <id>   hard-delete one TEST book (smoke-test leftovers) after a backup; counts before/after
-#   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart
+#   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart (keeps the VELLUM_MAIL_* lines)
+#   scripts/deploy-contabo.sh --mail     set up Email to Vellum from VELLUM_MAIL_ADDRESS, VELLUM_MAIL_ALLOW and
+#                                        VELLUM_AGENTMAIL_WEBHOOK_SECRET (optional: VELLUM_AGENTMAIL_API_KEY, VELLUM_MAIL_SECRET)
+#                                        in the environment; replaces only the mail lines in the env file, then restarts
 #
 # Reads the Gemini key from VELLUM_GEMINI_API_KEY in the environment and the gate password from
 # $PASSWORD_FILE (created with a random password on first use). Both go to the server over ssh stdin
@@ -23,7 +26,23 @@ SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "root@$HOST")
 
 mode="${1:-deploy}"
 
+# The mail settings already on the server, so --env never drops them.
+kept_mail_env() { "${SSH[@]}" 'grep -E "^VELLUM_(MAIL|AGENTMAIL)_" /etc/vellum/vellum.env 2>/dev/null || true'; }
+
+push_mail_env() {
+  : "${VELLUM_MAIL_ADDRESS:?VELLUM_MAIL_ADDRESS is not set}"
+  : "${VELLUM_MAIL_ALLOW:?VELLUM_MAIL_ALLOW is not set}"
+  if [ -z "${VELLUM_AGENTMAIL_WEBHOOK_SECRET:-}" ] && [ -z "${VELLUM_MAIL_SECRET:-}" ]; then echo "set VELLUM_AGENTMAIL_WEBHOOK_SECRET (AgentMail) or VELLUM_MAIL_SECRET (a relay)" >&2; exit 2; fi
+  {
+    for name in VELLUM_MAIL_ADDRESS VELLUM_MAIL_ALLOW VELLUM_MAIL_SECRET VELLUM_AGENTMAIL_WEBHOOK_SECRET VELLUM_AGENTMAIL_API_KEY; do
+      [ -n "${!name:-}" ] && printf '%s=%s\n' "$name" "${!name}"
+    done
+  } | "${SSH[@]}" 'umask 077; set -e; test -f /etc/vellum/vellum.env; { grep -vE "^VELLUM_(MAIL|AGENTMAIL)_" /etc/vellum/vellum.env; cat; } > /etc/vellum/vellum.env.new; chmod 600 /etc/vellum/vellum.env.new; mv /etc/vellum/vellum.env.new /etc/vellum/vellum.env; chown root:root /etc/vellum/vellum.env'
+  echo "mail settings written (values not shown)"
+}
+
 push_env() {
+  local mail_lines; mail_lines="$(kept_mail_env)"
   if [ ! -s "$PASSWORD_FILE" ]; then
     mkdir -p "$(dirname "$PASSWORD_FILE")"
     (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 24 > "$PASSWORD_FILE")
@@ -35,6 +54,7 @@ push_env() {
     printf 'VELLUM_RATE_LIMIT=30\nVELLUM_DAILY_CAP=%s\n' "$DAILY_CAP"
     printf 'VELLUM_GEMINI_API_KEY=%s\n' "$VELLUM_GEMINI_API_KEY"
     printf 'VELLUM_PASSWORD=%s\n' "$(cat "$PASSWORD_FILE")"
+    [ -n "$mail_lines" ] && printf '%s\n' "$mail_lines"
   } | "${SSH[@]}" 'umask 077; mkdir -p /etc/vellum && cat > /etc/vellum/vellum.env.new && chmod 600 /etc/vellum/vellum.env.new && mv /etc/vellum/vellum.env.new /etc/vellum/vellum.env'
   # the password also lives on the server, root-only, for reference
   "${SSH[@]}" 'umask 077; grep ^VELLUM_PASSWORD= /etc/vellum/vellum.env | cut -d= -f2- > /etc/vellum/password.txt'
@@ -170,11 +190,12 @@ deploy() {
 
 case "$mode" in
   --setup) setup; push_env; deploy ;;
+  --mail) push_mail_env; "${SSH[@]}" 'systemctl restart vellum' ;;
   --env) push_env; "${SSH[@]}" 'systemctl restart vellum' ;;
   --purge-book)
     id="${2:?usage: $0 --purge-book <book id>}"
     [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad id" >&2; exit 2; }
     "${SSH[@]}" "set -e; cd /opt/vellum/current && runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning dist-server/admin.js purge-book $id" ;;
   deploy|"") deploy ;;
-  *) echo "usage: $0 [--setup|--env]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--setup|--env|--mail]" >&2; exit 2 ;;
 esac
