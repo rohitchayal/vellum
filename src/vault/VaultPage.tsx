@@ -5,6 +5,9 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
 import { useScrollLock } from "../shell/sheet";
+import { NoteSheet } from "../shell/NoteSheet";
+import { isIPad } from "../device";
+import { usePhoneLayout } from "../shell/Nav";
 import { VoiceBlock } from "../voice/Voice";
 import { transcribe } from "../voice/notes";
 import { isHeic, shownImage, uploadPreview } from "./images";
@@ -85,6 +88,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const searchRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const suggestNote = useLinkSuggest({ value: draft, setValue: setDraft, field: noteRef, excludeId: editing });
+  // iPhone (a narrow window that is not an iPad): edit or add a note on the Apple Books sheet.
+  const phoneSheet = usePhoneLayout() && !isIPad();
   // Which card's "Connected to" list is opened in full, and which card was just jumped to.
   const [moreLinks, setMoreLinks] = useState("");
   const [focused, setFocused] = useState("");
@@ -352,10 +357,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             ) : null}
           </span>
         </div>
-        {editing === item.id ? (
+        {editing === item.id && !phoneSheet ? (
           <form className="note-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); }}>
             <textarea ref={noteRef} autoFocus value={draft} aria-label="Comment" placeholder="Your comment — #tags and [[links]] work" autoCapitalize="sentences"
-              onChange={(event) => { setDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); }}
+              onChange={(event) => { setDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); growNote(event.currentTarget); }}
+              onInput={(event) => growNote(event.currentTarget)}
+              onFocus={(event) => growNote(event.currentTarget)}
               onSelect={() => suggestNote.refresh()}
               onBlur={() => suggestNote.close()}
               onKeyDown={(event) => { if (suggestNote.onKeyDown(event)) return; if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void patch(item, { note: draft.trim() || undefined }).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
@@ -502,25 +509,25 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   function renderConnected(item: Highlight) {
     const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id));
     if (!all.length) return null;
-    const shown = moreLinks === item.id ? all : all.slice(0, 3);
+    const shown = moreLinks === item.id ? all : all.slice(0, 2);
     return (
       <div className="connected" data-testid="connected">
-        <span className="connected-label">Connected to</span>
         <ul>
           {shown.map((row) => {
             const other = byId.get(row.id)!;
-            const via = row.via.map((how) => (how === "link" ? "linked" : how)).join(" · ");
+            const via = row.via.filter((how) => how !== "link").join(" · ");
             return (
               <li key={row.id}>
                 <button type="button" className="connection" data-testid="connection" onClick={() => focusCard(row.id)}>
+                  <svg className="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.2 11.8a3.2 3.2 0 0 1 0-4.5l2.1-2.1a3.2 3.2 0 0 1 4.5 4.5l-1.2 1.2" /><path d="M11.8 8.2a3.2 3.2 0 0 1 0 4.5l-2.1 2.1a3.2 3.2 0 1 1-4.5-4.5l1.2-1.2" /></svg>
                   <span className="connection-title">{cardTitle(other.text)}</span>
-                  <span className="connection-via">{via}{other.bookId !== item.bookId ? ` · ${titles.get(other.bookId)?.title || other.sourceTitle || ""}` : ""}</span>
+                  {via ? <span className="connection-via">{via}</span> : null}
                 </button>
               </li>
             );
           })}
         </ul>
-        {all.length > 3 ? <button type="button" className="quiet connected-more" onClick={() => setMoreLinks((value) => (value === item.id ? "" : item.id))}>{moreLinks === item.id ? "Show fewer" : `${all.length - 3} more`}</button> : null}
+        {all.length > 2 ? <button type="button" className="quiet connected-more" onClick={() => setMoreLinks((value) => (value === item.id ? "" : item.id))}>{moreLinks === item.id ? "Show fewer" : `+${all.length - 2} more`}</button> : null}
       </div>
     );
   }
@@ -609,8 +616,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     );
   }
 
+  const editingItem = editing && phoneSheet ? byId.get(editing) : undefined;
+
   let position = 0;
   return (
+
     <div className="app vault" data-testid="vault">
       <header className="bar">
         <div>
@@ -648,7 +658,20 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         />
       ) : null}
       {notice ? <p className="vault-notice" role="status" data-testid="vault-notice">{notice}</p> : null}
-      <div className="vault-body" ref={listRef} data-query={deferredQuery}>
+      {editingItem ? (
+        <NoteSheet
+          quote={editingItem.text}
+          createdAt={editingItem.createdAt}
+          value={draft}
+          onChange={(value, caret) => { setDraft(value); suggestNote.refresh(value, caret); }}
+          onSave={(value) => void patch(editingItem, { note: value.trim() || undefined })}
+          onClose={() => setEditing("")}
+          fieldRef={noteRef}
+          suggest={suggestNote.list}
+          onKeyDown={(event) => suggestNote.onKeyDown(event)}
+        />
+      ) : null}
+      <div className="vault-body" data-query={deferredQuery}>
         <div className={split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
         <div className="vault-search">
@@ -699,6 +722,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             {!sideShown && allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
           </div>
         ) : null}
+        <div className="vault-list" ref={listRef}>
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total ? (
           <div className="empty vault-empty">
@@ -724,6 +748,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </section>
         ))}
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
+        </div>
         </div>
         {split ? (
           <aside className="vault-detail" data-testid="vault-detail" aria-label={selectedItem ? "Passage" : "Sources and tags"}>
@@ -785,6 +810,14 @@ function hasTerm(text: string, terms: string[]): boolean {
 function Marked({ text, terms }: { text: string; terms: string[] }): ReactNode {
   if (!terms.length) return text;
   return markParts(text, terms).map((part, index) => (part.hit ? <mark key={index}>{part.text}</mark> : part.text));
+}
+
+/** Grow an inline Vault note so it is never shorter than about five lines, and never covers the page. */
+function growNote(node: HTMLTextAreaElement) {
+  node.style.height = "auto";
+  const min = 5 * 1.5 * 16; // five lines at 16px / 1.5
+  const max = Math.max(min, Math.round(window.innerHeight * 0.45));
+  node.style.height = `${Math.min(max, Math.max(min, node.scrollHeight))}px`;
 }
 
 function hostOf(url: string) {

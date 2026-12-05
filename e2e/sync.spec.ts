@@ -1,7 +1,7 @@
 import { test, expect, devices, type Browser, type BrowserContext, type Page } from "playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
-import { bringIntoView, mockAi, openBook, select } from "./helpers";
+import { bringIntoView, mockAi, openBook, saveVaultComment, select } from "./helpers";
 import { encodeStroke } from "../shared/ink";
 
 // Durable store and cross-device sync, against a server with VELLUM_DATA_DIR set (port 4734, see playwright.config.ts).
@@ -152,7 +152,7 @@ test("a highlight, a book and a reading position made on the iPad reach the iPho
     await item.getByTestId("card-more").click(); // Edit and Remove sit under ⋯
     await item.getByRole("button", { name: /comment/ }).click();
     await page.getByLabel("Comment").fill(text);
-    await page.getByLabel("Comment").press("Control+Enter");
+    await saveVaultComment(page, item);
   };
   const order = async (page: Page) => page.getByTestId("vault-item").evaluateAll((els) => els.map((el) => el.textContent || ""));
   const rowOf = async (page: Page, phrase: string) => (await order(page)).findIndex((text) => text.includes(phrase));

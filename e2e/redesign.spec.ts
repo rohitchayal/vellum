@@ -168,8 +168,14 @@ test("Vault: ⋯ menus, and on iPad a list beside a detail pane", async ({ page 
   await tap(page, first.getByTestId("card-more"));
   await expect(first.getByRole("button", { name: "Edit comment" })).toBeVisible();
   await tap(page, first.getByRole("button", { name: "Edit comment" }));
-  await expect(first.getByLabel("Comment")).toBeFocused();
-  await first.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByLabel("Comment")).toBeFocused();
+  const sheet = page.getByTestId("vault-note-sheet");
+  if (await sheet.count()) {
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  } else {
+    await first.getByRole("button", { name: "Cancel" }).click();
+  }
   // Remove (from the second card).
   const second = page.getByTestId("vault-item").filter({ hasText: "tolerable" });
   await tap(page, second.getByTestId("card-more"));

@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "playwright/test";
-import { bringIntoView, goToChapter, mockAi, openBook, select, tapControl as realTap } from "./helpers";
+import { bringIntoView, goToChapter, mockAi, openBook, saveVaultComment, select, tapControl as realTap } from "./helpers";
 
 // #tag and [[link]] autocomplete in comments, and "Connected to" on Vault cards (phase 2, feature 2).
 const SHOTS = "/workspace/ereaders/shots/links";
@@ -84,7 +84,7 @@ test("comments suggest #tags, cards and concepts; the Vault shows what is connec
   const first = page.getByTestId("vault-item").filter({ hasText: "The opening irony" });
   const second = page.getByTestId("vault-item").filter({ hasText: "Echoes" });
   await expect(first.getByTestId("connected")).toContainText("Chapter 3, passage 1");
-  await expect(first.getByTestId("connection")).toContainText("linked · #attention");
+  await expect(first.getByTestId("connection")).toContainText("#attention");
   await expect(second.getByTestId("connected")).toContainText("Chapter 2, passage 1");
   await expect(second.getByTestId("comment-link").first()).toHaveText("Chapter 2, passage 1");
   await page.screenshot({ path: `${SHOTS}/${label(info)}_vault_connected.png`, fullPage: false });
@@ -96,15 +96,15 @@ test("comments suggest #tags, cards and concepts; the Vault shows what is connec
   // Vault editor: a third card's comment can use the concept; it then connects through it.
   await tap(page, first.getByTestId("card-more"));
   await tap(page, first.getByRole("button", { name: "Edit comment" }));
-  const editor = first.getByLabel("Comment");
+  const editor = page.getByLabel("Comment");
   await editor.press("End");
   await page.keyboard.type(" [[slow");
-  const vaultList = first.getByTestId("link-suggest");
+  const vaultList = page.getByTestId("link-suggest");
   await expect(vaultList.locator("[data-kind=concept]").first()).toContainText("Slow reading");
   await page.screenshot({ path: `${SHOTS}/${label(info)}_vault_suggest.png` });
   await tap(page, vaultList.locator("[data-kind=concept]").first());
   await expect(editor).toHaveValue("The opening irony #attention [[Slow reading]] ");
-  await tap(page, first.getByRole("button", { name: "Save" }));
+  await saveVaultComment(page, first);
   await expect(first.getByTestId("connection")).toContainText("[[Slow reading]]");
   // A tag in a comment filters the Vault.
   await tap(page, first.getByTestId("comment-tag"));

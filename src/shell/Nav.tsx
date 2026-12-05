@@ -76,6 +76,39 @@ export function SideNav({ mode, active, go, onCapture }: { mode: "sidebar" | "ra
   );
 }
 
+/** Hide the floating + while a field is focused or a sheet is open, so it never covers Save, Export or the keyboard. */
+export function useHideFab(): boolean {
+  const [hide, setHide] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const el = document.activeElement as HTMLElement | null;
+      const type = (el?.getAttribute("type") || "text").toLowerCase();
+      const field = !!el && (
+        el.tagName === "TEXTAREA" ||
+        el.tagName === "SELECT" ||
+        (el.tagName === "INPUT" && !["button", "submit", "checkbox", "radio", "file", "hidden", "reset", "range", "color"].includes(type)) ||
+        el.isContentEditable
+      );
+      const lock = document.documentElement.classList.contains("keyboard-open")
+        || document.documentElement.classList.contains("sheet-stacked")
+        || document.documentElement.classList.contains("scroll-locked");
+      setHide(Boolean(field || lock));
+    };
+    const later = () => { window.setTimeout(check, 0); };
+    document.addEventListener("focusin", check);
+    document.addEventListener("focusout", later);
+    const mo = new MutationObserver(later);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    check();
+    return () => {
+      document.removeEventListener("focusin", check);
+      document.removeEventListener("focusout", later);
+      mo.disconnect();
+    };
+  }, []);
+  return hide;
+}
+
 /** The floating + (iPhone and laptop, where there is no sidebar). */
 export function CaptureButton({ onCapture }: { onCapture: () => void }) {
   return (

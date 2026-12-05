@@ -158,3 +158,18 @@ export async function highlightCount(page: Page) {
     return view.CSS?.highlights?.get("vellum")?.size || 0;
   });
 }
+
+
+/** An iPhone-sized Playwright project (the Vault note sheet is for this layout, not iPad). */
+export const phoneProject = (name: string) => name === "webkit-iphone";
+
+/** Finish editing a Vault comment: the phone uses the note sheet's ✓; iPad and laptop use Save. */
+export async function saveVaultComment(page: Page, item: Locator) {
+  const sheet = page.getByTestId("vault-note-sheet");
+  if (await sheet.count()) {
+    await sheet.getByTestId("note-done").click();
+    await expect(sheet).toHaveCount(0);
+    return;
+  }
+  await item.getByRole("button", { name: "Save", exact: true }).click();
+}

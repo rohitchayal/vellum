@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "playwright/test";
-import { FOLLOW_ANSWER, goToChapter, mockAi, openBook, select } from "./helpers";
+import { FOLLOW_ANSWER, goToChapter, mockAi, openBook, saveVaultComment, select } from "./helpers";
 import { draw, wordStrokes } from "./pen";
 
 const dir = "e2e/fixtures";
@@ -90,8 +90,8 @@ test("Save to Vault is a chip; it keeps the answer, its follow-ups and the reade
   await search.fill("");
   await item.getByTestId("card-more").click();
   await item.getByRole("button", { name: "Edit comment" }).click();
-  await item.getByLabel("Comment").fill("Edited later #irony #opening");
-  await item.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByLabel("Comment").fill("Edited later #irony #opening");
+  await saveVaultComment(page, item);
   await expect(item.getByTestId("item-comment")).toHaveText("Edited later #irony #opening");
   await page.getByTestId("vault-filter").click();
   await page.getByTestId("tag-chip").filter({ hasText: "#opening" }).first().click();

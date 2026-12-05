@@ -12,7 +12,7 @@ import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Set
 import { importArticle } from "./library/importArticle";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
-import { CaptureButton, CaptureSheet, SideNav, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
+import { CaptureButton, CaptureSheet, SideNav, useHideFab, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
 
@@ -80,6 +80,7 @@ function Screens() {
   const pad = usePadNav();
   const phone = usePhoneLayout() && !pad;
   const [capturing, setCapturing] = useState(false);
+  const hideFab = useHideFab();
   const [toast, setToast] = useState("");
   const toastTimer = useRef(0);
   const saveArticle = async (url: string) => {
@@ -153,7 +154,7 @@ function Screens() {
     <div className={pad ? `app-shell nav-${pad}` : "app-shell"}>
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
-      {!pad && !capturing ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
+      {!pad && !capturing && !hideFab ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
       {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onSaveArticle={saveArticle} /> : null}
       {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
     </div>

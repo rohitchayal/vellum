@@ -230,7 +230,7 @@ test("Vault: a sidebar on wide screens, #tag search and tag chips, no tinted car
   const head = await page.getByTestId("source").first().boundingBox();
   expect(head!.y).toBeGreaterThanOrEqual(panel!.y + panel!.height - 1);
   await page.screenshot({ path: `${shots}/${info.project.name}_vault_filter.png` });
-  await page.evaluate(() => document.querySelector(".vault-body")!.scrollTo(0, 200));
+  await page.evaluate(() => document.querySelector(".vault-list")!.scrollTo(0, 200));
   const sticky = await page.locator(".vault-search").boundingBox();
   const panel2 = await page.getByTestId("filter-panel").boundingBox();
   expect(sticky!.y + sticky!.height).toBeLessThanOrEqual(panel2 ? Math.max(panel2.y + panel2.height, sticky!.y + sticky!.height) : 9999);

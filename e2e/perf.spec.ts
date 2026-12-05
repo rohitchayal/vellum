@@ -126,7 +126,7 @@ test("Vault with ~2,000 entries: open, index, search, scroll, and reader open", 
         setter.call(input, q);
         input.dispatchEvent(new Event("input", { bubbles: true }));
         // Results are rendered for this query (the list carries the query it shows), then painted.
-        const body = document.querySelector<HTMLElement>(".vault-body")!;
+        const body = document.querySelector<HTMLElement>(".vault-list")!;
         while (body.dataset.query !== q) await new Promise((r) => setTimeout(r, 1));
         await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
         return performance.now() - start;
@@ -161,7 +161,7 @@ test("Vault with ~2,000 entries: open, index, search, scroll, and reader open", 
   for (let i = 0; i < 60; i++) {
     const count = await page.getByTestId("vault-item").count();
     if (count >= N) break;
-    await page.evaluate(() => { const body = document.querySelector(".vault-body")!; body.scrollTop = body.scrollHeight; });
+    await page.evaluate(() => { const body = document.querySelector(".vault-list")!; body.scrollTop = body.scrollHeight; });
     await page.waitForTimeout(30);
   }
   const allRendered = await page.getByTestId("vault-item").count();
@@ -171,7 +171,7 @@ test("Vault with ~2,000 entries: open, index, search, scroll, and reader open", 
     const gaps: number[] = [];
     let last = performance.now();
     const end = last + 1500;
-    const body = document.querySelector(".vault-body")!;
+    const body = document.querySelector(".vault-list")!;
     const height = body.scrollHeight - body.clientHeight;
     await new Promise<void>((resolve) => {
       const step = () => {
@@ -187,7 +187,7 @@ test("Vault with ~2,000 entries: open, index, search, scroll, and reader open", 
     return { frames: gaps.length, p50: gaps[gaps.length >> 1], p95: gaps[Math.floor(gaps.length * 0.95)], max: gaps[gaps.length - 1] };
   });
   if (info.project.name.startsWith("ipad")) {
-    await page.evaluate(() => { document.querySelector(".vault-body")!.scrollTop = 0; });
+    await page.evaluate(() => { document.querySelector(".vault-list")!.scrollTop = 0; });
     await search.fill("tide");
     await afterPaint(page);
     await page.screenshot({ path: `/workspace/ereaders/shots/${info.project.name.replace(/-/g, "_")}_perf_vault_search.png` });

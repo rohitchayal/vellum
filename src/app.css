@@ -226,9 +226,12 @@ p, h1, h2 { margin: 0; }
 .vault .back { color: var(--muted); font-size: 0.875rem; margin-bottom: 16px; cursor: pointer; display: block; }
 .vault .brand { font-weight: 560; letter-spacing: -0.02em; }
 .vault .count { margin-top: 4px; }
-.vault-body { flex: 1; min-height: 0; overflow: auto; padding: 16px clamp(16px, 3vw, 56px) 96px; width: 100%; }
+.vault-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 16px clamp(16px, 3vw, 56px) 0; width: 100%; }
+.vault-body .vault-grid { flex: 1; min-height: 0; width: min(760px, 100%); margin: 0 auto; display: flex; flex-direction: column; overflow: hidden; }
 .vault-grid { width: min(760px, 100%); margin: 0 auto; }
-.vault-grid.wide { width: min(1180px, 100%); display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: clamp(32px, 4vw, 72px); align-items: start; }
+.vault-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.vault-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 96px; scroll-padding-bottom: 128px; }
+.vault-grid.wide { width: min(1180px, 100%); display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: clamp(32px, 4vw, 72px); align-items: stretch; }
 .vault-main { min-width: 0; }
 .vault-side { position: sticky; top: 16px; max-height: calc(100dvh - 190px); overflow: auto; padding: 8px 4px 24px 0; }
 .vault-side .filter-group + .filter-group { margin-top: 26px; }
@@ -241,7 +244,7 @@ p, h1, h2 { margin: 0; }
 .side-source.on { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); font-weight: 520; }
 .removed-badge { text-transform: none; letter-spacing: 0; }
 .quote:disabled { cursor: default; }
-.vault-search { position: sticky; top: 0; z-index: 2; padding: 8px 0 14px; background: linear-gradient(var(--bg) 75%, transparent); }
+.vault-search { flex: none; padding: 0 0 12px; background: var(--bg); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent); position: relative; z-index: 2; }
 .vault-search input { width: 100%; height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 1rem; outline: none; -webkit-appearance: none; }
 .vault-search input:focus { border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
 .vault-empty { padding: 80px 0; }
@@ -259,9 +262,9 @@ p, h1, h2 { margin: 0; }
 .quiet { color: var(--muted); cursor: pointer; font-size: 0.8125rem; }
 .quiet:hover, .quiet.strong { color: var(--fg); }
 .item-note { margin: 10px 0 0 14px; font-size: 0.9375rem; line-height: 1.5; }
-.note-edit { margin: 10px 0 0 14px; }
-.note-edit textarea { width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); resize: vertical; font-size: 0.9375rem; outline: none; }
-.note-edit div { display: flex; gap: 14px; margin-top: 6px; }
+.note-edit { margin: 10px 0 0 14px; padding-bottom: 8px; }
+.note-edit textarea { width: 100%; min-height: 7.5em; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); resize: none; font-size: max(16px, 1rem); line-height: 1.5; outline: none; overflow: hidden; }
+.note-edit div { display: flex; gap: 14px; margin-top: 10px; }
 .item-answer { margin: 10px 0 0 14px; font-size: 0.875rem; color: var(--muted); }
 .item-answer summary { cursor: pointer; font-size: 0.875rem; list-style: none; }
 .item-answer summary::before { content: "AI · "; }
@@ -271,7 +274,7 @@ p, h1, h2 { margin: 0; }
   .pop { padding: 12px 12px 10px; }
   .pop .chip { font-size: 0.875rem; padding: 8px 12px; }
   .link-form { padding: 4px 16px 12px; }
-  .vault-body { padding: 12px 18px 80px; }
+  .vault-body { padding: 12px 18px 0; }
   .quote { font-size: 1.0625rem; }
   .source h2 { font-size: 1.375rem; }
   .passages li { padding: 14px 14px 16px; border-radius: 12px; }
@@ -349,7 +352,7 @@ p, h1, h2 { margin: 0; }
 }
 
 /* Vault search: one Filter control, a labelled Type row, and a Sort control. */
-.vault-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 12px; font-size: 0.8125rem; }
+.vault-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 8px; font-size: 0.8125rem; }
 .filter-toggle { height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; font-weight: 530; cursor: pointer; }
 .filter-toggle.on { background: color-mix(in srgb, var(--fg) 8%, transparent); border-color: color-mix(in srgb, var(--fg) 28%, transparent); }
 .sort-label { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); }
@@ -704,21 +707,19 @@ p, h1, h2 { margin: 0; }
 .inline-link { color: var(--read); font-weight: 550; border-radius: 4px; padding: 0 2px; background: color-mix(in srgb, var(--hl) 30%, transparent); box-shadow: inset 0 -1px 0 color-mix(in srgb, #c08a2e 55%, transparent); }
 .inline-link::before { content: "↗ "; font-size: .8em; color: var(--muted); }
 
-/* ── Connected to: backlinks through shared #tags and [[links]] ─── */
-.connected { margin: 14px 0 0 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--read) 7%, transparent); }
-.connected-label { display: block; font-size: 0.8125rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
-.connected ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.passages .connected li, .passages .connected li + li { padding: 0; border: 0; background: none; border-radius: 0; }
+/* ── Connected to: one quiet line per link (glyph, snippet, tag) ─── */
+.connected { margin: 8px 0 0 14px; padding-top: 6px; }
+.connected ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.passages .connected li, .passages .connected li + li { padding: 0; border: 0; background: none; border-radius: 0; box-shadow: none; }
 .connection {
-  display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; margin-left: -8px; border-radius: 8px;
-  text-align: left; background: transparent; color: var(--read); font: inherit; cursor: pointer; touch-action: manipulation;
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 4px 0 0; margin: 0;
+  text-align: left; background: transparent; color: var(--muted); font: inherit; cursor: pointer; touch-action: manipulation;
 }
-@media (pointer: coarse) { .connection { min-height: 44px; } }
-.connection:hover { background: color-mix(in srgb, var(--read) 4%, transparent); }
-.connection-title { flex: 1; min-width: 0; font-family: Newsreader, Georgia, serif; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.connection-title::before { content: "❝ "; color: color-mix(in srgb, #c08a2e 70%, transparent); }
-.connection-via { flex: none; max-width: 45%; font-size: 0.8125rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.connected-more { margin-top: 4px; font-size: 0.8125rem; }
+.connection:hover { color: var(--read); }
+.connection-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.connection-title { flex: 1; min-width: 0; font-family: Outfit, sans-serif; font-size: max(13px, 0.8125rem); font-weight: 450; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connection-via { flex: none; max-width: 40%; font-size: max(13px, 0.8125rem); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connected-more { margin-top: 0; min-height: 44px; font-size: max(13px, 0.8125rem); color: var(--muted); }
 .passages li.focused { animation: card-focus 1.6s ease-out; }
 @keyframes card-focus { 0%, 40% { box-shadow: 0 0 0 2px color-mix(in srgb, #c08a2e 70%, transparent); background: color-mix(in srgb, var(--hl) 22%, var(--card)); } 100% { box-shadow: 0 0 0 0 transparent; } }
 
@@ -1063,8 +1064,8 @@ html[data-theme="dark"] .reader-bar .margin-btn.on, html[data-theme="black"] .re
 @media (max-width: 560px) { .home-capture { padding: 4px 16px 10px; } .home-capture .capture-choice { flex-direction: column; gap: 4px; min-height: 70px; font-size: 0.9375rem; } }
 .capture-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom)); margin: 0; padding: 12px 20px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 0.9375rem; font-weight: 540; box-shadow: 0 6px 20px var(--shadow); white-space: nowrap; }
 /* Room under the last row for the floating + (58 pt, 18 pt above the home indicator). */
-.app-shell:not(.nav-sidebar):not(.nav-rail) .stage { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-.app-shell:not(.nav-sidebar):not(.nav-rail) .vault-body { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+.app-shell:not(.nav-sidebar):not(.nav-rail) .stage { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
+.app-shell:not(.nav-sidebar):not(.nav-rail) .vault-list { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
 
 /* ⋯ menus (the Vault page, and each card). */
 .more-wrap { position: relative; }
@@ -1094,7 +1095,7 @@ html[data-theme="grey"] .more-menu .danger, html[data-theme="dark"] .more-menu .
 .filter-group select { min-height: 44px; }
 
 /* iPad: list beside a detail pane, in portrait and landscape. */
-.vault-grid.split { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 44%); gap: 22px; align-items: start; }
+.vault-grid.split { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 44%); gap: 22px; align-items: stretch; }
 .nav-sidebar .vault-grid.split { grid-template-columns: minmax(0, 1fr) minmax(320px, 46%); }
 .vault-detail { position: sticky; top: 8px; max-height: calc(100dvh - 140px); overflow: auto; padding: 18px 20px 22px; border-radius: 18px; background: var(--card); border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent); }
 .vault-detail .vault-side { position: static; max-height: none; overflow: visible; padding: 0; }
@@ -1304,3 +1305,12 @@ html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
 /* Premium pass (iPad/laptop Home): the capture row loses its outline for the same hairline ring as the cards. */
 .home-capture .capture-choice { border-color: transparent; box-shadow: 0 0 0 .5px color-mix(in srgb, var(--fg) 12%, transparent), 0 1px 2px rgba(0, 0, 0, .04); transition: box-shadow .18s ease, opacity .18s ease; }
 .home-capture .capture-choice:hover { border-color: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, #c08a2e 45%, transparent), 0 2px 8px rgba(0, 0, 0, .06); }
+
+/* Vault's Apple Books note sheet (portaled): fill from the sliver of page down to the keyboard. */
+.pop.note-sheet[data-testid="vault-note-sheet"] {
+  height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 16px) !important;
+}
+
+/* Export (and other right-side source actions) stay clear of the floating +. */
+.app-shell:not(.nav-sidebar):not(.nav-rail) .source-head { padding-right: 72px; }
+.app-shell:not(.nav-sidebar):not(.nav-rail) .source-head > .quiet { margin-right: 0; }

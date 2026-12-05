@@ -78,9 +78,13 @@ test("a book and a highlight made on an iPad reach an iPhone through the live se
   // And back the other way: a comment edited on the iPhone shows on the iPad.
   await b.getByRole("button", { name: "Vault" }).click();
   await b.getByRole("searchbox", { name: "Search the Vault" }).fill(tag);
-  await b.getByTestId("vault-item").getByRole("button", { name: "Edit comment" }).click();
+  const card = b.getByTestId("vault-item");
+  await card.getByTestId("card-more").click();
+  await card.getByRole("button", { name: "Edit comment" }).click();
   await b.getByLabel("Comment").fill(`edited on the iPhone ${tag}`);
-  await b.getByLabel("Comment").press("Control+Enter");
+  const sheet = b.getByTestId("vault-note-sheet");
+  if (await sheet.count()) await sheet.getByTestId("note-done").click();
+  else await card.getByRole("button", { name: "Save", exact: true }).click();
   await synced(b);
   await a.getByRole("button", { name: "Vault" }).click();
   await poke(a);
