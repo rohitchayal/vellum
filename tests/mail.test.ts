@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -92,6 +92,11 @@ describe("keeping a message", () => {
     expect(book.id).toMatch(/^a-[a-f0-9]{64}$/);
     const file = db.fileInfo(book.id, "article.html");
     expect(file?.size).toBeGreaterThan(500);
+    const saved = readFileSync(file!.path, "utf8");
+    expect(saved).toContain("sentence10");
+    expect(saved).toContain("<h1>The Weekly</h1>");
+    expect(saved).not.toContain("pixel.gif");
+    expect(saved).not.toContain("Forwarded message");
     const [card] = cards(db);
     expect(card).toMatchObject({ kind: "link", text: "The Weekly", articleId: book.id, capturedFrom: "Rohit" });
   });

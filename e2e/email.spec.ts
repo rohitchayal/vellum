@@ -68,7 +68,8 @@ test("Settings shows the private address with Copy, and mail from the allowed se
   await expect(cards).toHaveCount(4, { timeout: 25_000 });
   await expect(page.locator("[data-kind=idea]").filter({ hasText: "Ship the margins first" })).toBeVisible();
   await expect(page.locator("[data-kind=idea]").filter({ hasText: "Margins" }).getByTestId("comment-tag")).toHaveText("#product");
-  await expect(page.getByTestId("inbox-card-link").filter({ hasText: "Quiet Art" }).or(page.getByTestId("inbox-card-link").first())).toBeVisible();
+  await expect(page.locator("a[data-testid=inbox-card-link]").filter({ hasText: "Quiet Art" })).toBeVisible();
+  await expect(page.getByTestId("vault-item").filter({ hasText: "Quiet Art" }).filter({ hasText: "Read later" })).toBeVisible(); // the subject rides along as the note
   const weekly = page.getByTestId("vault-item").filter({ hasText: "The Weekly Letter" });
   await expect(weekly.getByTestId("inbox-read")).toBeVisible();
   await expect.poll(() => page.locator("[data-kind=image] img").evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1);

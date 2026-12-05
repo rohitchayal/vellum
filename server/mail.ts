@@ -64,7 +64,7 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
 /** Plain text of an HTML message (when it came without a text part). */
 export function htmlToText(html: string): string {
   if (!html) return "";
-  const { document } = parseHTML(`<body>${html.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")}</body>`);
+  const { document } = parseHTML(`<!doctype html><html><body>${html.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")}</body></html>`);
   for (const br of document.querySelectorAll("br")) br.replaceWith("\n");
   for (const block of document.querySelectorAll("p,div,tr,li,h1,h2,h3,h4,blockquote")) block.append("\n");
   return (document.body.textContent || "").replace(/[ \t]+/g, " ").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -77,7 +77,7 @@ export function newsletterHtml(html: string, text: string, base: string): string
     body = extractArticle(html, base).html;
   } catch { /* table-layout newsletters often defeat Readability: use the whole body below */ }
   if (!body || words(htmlToText(body)) < 80) {
-    const { document } = parseHTML(`<body>${html.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")}</body>`);
+    const { document } = parseHTML(`<!doctype html><html><body>${html.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")}</body></html>`);
     for (const node of document.querySelectorAll("[width],[height]")) {
       if (node.tagName === "TABLE" || node.tagName === "TD") { node.removeAttribute("width"); node.removeAttribute("height"); }
     }
