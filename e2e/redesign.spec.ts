@@ -4,7 +4,7 @@ import { tapControl } from "./helpers";
 
 // Dec 2026 redesign, iPad release: sidebar (landscape) or rail (portrait), one capture sheet, a list beside a
 // detail pane in the Vault, Settings, calmer cards, 13 pt text and 44 pt touch targets. iPhone and laptop keep
-// their navigation (a + button, the Vault link) until their own releases.
+// their own navigation (iPhone tab bar, laptop sidebar).
 const shots = "/workspace/ereaders/shots/redesign/e2e";
 mkdirSync(shots, { recursive: true });
 test.use({ serviceWorkers: "block" });
@@ -46,7 +46,7 @@ async function withBookAndPassage(page: Page) {
   await expect(page.getByTestId("library")).toBeVisible();
 }
 
-test("navigation: a sidebar or rail on iPad only; iPhone and laptop keep theirs", async ({ page }, info) => {
+test("navigation: a sidebar or rail on iPad; tab bar on iPhone; sidebar on laptop", async ({ page }, info) => {
   await withBookAndPassage(page);
   const nav = page.getByTestId("side-nav");
   if (pad(info.project.name)) {
@@ -81,12 +81,27 @@ test("navigation: a sidebar or rail on iPad only; iPhone and laptop keep theirs"
     await expect(page.getByText("‹ Library")).toHaveCount(0);
     await expect(page.getByTestId("vault-detail")).toHaveCount(0);
   } else {
-    await expect(nav).toHaveCount(0);
-    await expect(page.getByTestId("capture-open")).toBeVisible(); // the floating +
-    await tap(page, page.getByRole("button", { name: "Vault", exact: true }));
+    // Laptop: a left sidebar (Library, Vault, Search, Settings); no floating +; no Inbox item; no back link.
+    await expect(nav).toBeVisible();
+    await expect(nav).toHaveClass(/sidebar/);
+    await expect(page.getByTestId("library").getByRole("button", { name: "Vault", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("capture-open")).toHaveCount(1);
+    await expect(page.locator(".capture-fab")).toHaveCount(0);
+    await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
+    await tap(page, page.getByTestId("nav-vault"));
     await expect(page.getByTestId("vault")).toBeVisible();
-    await expect(page.getByText("‹ Library")).toBeVisible();
-    await expect(page.getByTestId("vault-detail")).toHaveCount(0);
+    await expect(page.getByText("‹ Library")).toHaveCount(0);
+    await expect(page.getByTestId("vault-side")).toBeVisible();
+    await expect(page.getByTestId("vault-detail")).toBeVisible();
+    await tap(page, page.getByTestId("nav-search"));
+    await expect(page.getByLabel("Search the Vault")).toBeFocused();
+    await tap(page, page.getByTestId("nav-settings"));
+    await expect(page.getByTestId("settings-page")).toBeVisible();
+    await tap(page, page.getByTestId("nav-library"));
+    await expect(page.getByTestId("library")).toBeVisible();
+    await tap(page, page.getByRole("button", { name: /Pride and Prejudice/ }).first());
+    await expect(page.getByTestId("reader")).toBeVisible();
+    await expect(nav).toHaveCount(0);
   }
 });
 
@@ -168,7 +183,7 @@ test("Vault: ⋯ menus, and on iPad a list beside a detail pane", async ({ page 
   // Backup, Shortcut and Export are in the ⋯ menu, not a row of buttons.
   await expect(page.getByTestId("vault-data")).toHaveCount(0);
   await tap(page, page.getByTestId("vault-more"));
-  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(pad(info.project.name) || info.project.name === "webkit-iphone" ? 5 : 4); // + Recently deleted; + All settings where there is a sidebar or a tab bar
+  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(5); // Export, Backup, Recently deleted, Shortcut, All settings
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("vault-menu")).toHaveCount(0);
   // Card actions sit under ⋯.
@@ -191,9 +206,15 @@ test("Vault: ⋯ menus, and on iPad a list beside a detail pane", async ({ page 
   await tap(page, second.getByRole("button", { name: "Remove from Vault" }));
   await expect(page.getByTestId("vault-item")).toHaveCount(1);
 
-  if (!pad(info.project.name)) { await expect(page.getByTestId("vault-detail")).toHaveCount(0); return; }
+  const laptop = !pad(info.project.name) && info.project.name !== "webkit-iphone";
+  if (!pad(info.project.name) && !laptop) { await expect(page.getByTestId("vault-detail")).toHaveCount(0); return; }
   const detail = page.getByTestId("vault-detail");
-  await expect(detail.getByTestId("vault-side")).toBeVisible(); // nothing picked yet: sources and tags
+  if (laptop) {
+    await expect(page.getByTestId("vault-side")).toBeVisible();
+    await expect(detail).toContainText("Select a passage");
+  } else {
+    await expect(detail.getByTestId("vault-side")).toBeVisible(); // nothing picked yet: sources and tags
+  }
   await tap(page, first.locator(".meta-text"));
   await expect(first).toHaveAttribute("aria-current", "true");
   await expect(detail.getByTestId("detail-card")).toContainText("universally acknowledged");

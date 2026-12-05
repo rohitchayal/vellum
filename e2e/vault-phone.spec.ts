@@ -174,7 +174,8 @@ test("the sticky matches row stays solid, Connected to is quiet, and Export clea
   expect(paint.alpha, "the matches bar must be an opaque surface").toBeGreaterThanOrEqual(0.99);
   expect(paint.image === "none" || !paint.image.includes("gradient")).toBeTruthy();
 
-  // The last Export sits clear of the floating +.
+  // The last Export sits clear of the floating +. On a laptop the + lives in the
+  // left sidebar, not under the list, so only the overlap check applies there.
   if (!info.project.name.startsWith("ipad")) {
     await expect(page.getByTestId("capture-open")).toBeVisible();
     const lastExport = page.getByRole("button", { name: /Export / }).last();
@@ -184,6 +185,7 @@ test("the sticky matches row stays solid, Connected to is quiet, and Export clea
     const fab = (await page.getByTestId("capture-open").boundingBox())!;
     const overlap = !(exp.x + exp.width <= fab.x || fab.x + fab.width <= exp.x || exp.y + exp.height <= fab.y || fab.y + fab.height <= exp.y);
     expect(overlap, "the + must not cover Export").toBe(false);
-    expect(exp.y + exp.height).toBeLessThanOrEqual(fab.y + 1);
+    const laptop = !info.project.name.includes("iphone") && !info.project.name.startsWith("ipad");
+    if (!laptop) expect(exp.y + exp.height).toBeLessThanOrEqual(fab.y + 1);
   }
 });

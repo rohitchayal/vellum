@@ -54,7 +54,15 @@ const ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] =
 ];
 
 /** The iPad sidebar (landscape) or rail (portrait): + Capture on top, then the places. */
-export function SideNav({ mode, active, go, onCapture }: { mode: "sidebar" | "rail"; active: NavPlace; go: (path: string) => void; onCapture: () => void }) {
+/** Laptop sidebar (ERE-19 B2): Library, Vault, Search, Settings. Inbox stays an iPad item. */
+export const LAPTOP_ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] = [
+  { id: "library", label: "Library", path: "/" },
+  { id: "vault", label: "Vault", path: "/vault" },
+  { id: "search", label: "Search", path: "/vault?search=1" },
+  { id: "settings", label: "Settings", path: "/settings" },
+];
+
+export function SideNav({ mode, active, go, onCapture, items = ITEMS }: { mode: "sidebar" | "rail"; active: NavPlace; go: (path: string) => void; onCapture: () => void; items?: { id: Exclude<NavPlace, "other">; label: string; path: string }[] }) {
   return (
     <nav className={`side-nav ${mode}`} aria-label="Vellum" data-testid="side-nav">
       {mode === "sidebar" ? <div className="side-brand"><img src="/icon-192.png" width="30" height="30" alt="" /><span>Vellum</span></div> : null}
@@ -63,7 +71,7 @@ export function SideNav({ mode, active, go, onCapture }: { mode: "sidebar" | "ra
         <span>Capture</span>
       </button>
       <ul>
-        {ITEMS.map((item) => (
+        {items.map((item) => (
           <li key={item.id}>
             <button type="button" className={active === item.id ? "side-item on" : "side-item"} aria-current={active === item.id ? "page" : undefined} data-testid={`nav-${item.id}`} onClick={() => go(item.path)}>
               {ICONS[item.id]}
@@ -138,7 +146,7 @@ export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path:
   );
 }
 
-/** The floating + (laptop, where there is no sidebar yet). */
+/** The floating + (only used if a layout has no sidebar or tab bar). */
 export function CaptureButton({ onCapture }: { onCapture: () => void }) {
   return (
     <button type="button" className="capture-fab" data-testid="capture-open" aria-label="New capture" title="New capture" onClick={onCapture}>
@@ -164,4 +172,77 @@ export function CaptureSheet({ onClose, onAdded, onKept, onRead, onSaveArticle }
       <InboxComposer variant="big" sheet={sheet} onAdded={onAdded} onKept={(card, message) => { onKept(card, message); onClose(); }} onRead={(card) => { onClose(); onRead(card); }} onSaveArticle={onSaveArticle} />
     </Sheet>
   );
+}
+
+
+function typingInField() {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  const type = (el.getAttribute("type") || "text").toLowerCase();
+  return el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable
+    || (el.tagName === "INPUT" && !["button", "submit", "checkbox", "radio", "file", "hidden", "reset", "range", "color"].includes(type));
+}
+
+type PaletteAction = { id: string; label: string; hint?: string; run: () => void };
+
+/** ⌘K on a laptop: jump, capture, or open Settings. Escape or a click outside closes it. */
+export function CommandPalette({ open, onClose, go, onCapture }: { open: boolean; onClose: () => void; go: (path: string) => void; onCapture: () => void }) {
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const field = useRef<HTMLInputElement>(null);
+  const actions: PaletteAction[] = [
+    { id: "capture", label: "New capture", hint: "N", run: onCapture },
+    { id: "search", label: "Search the Vault", hint: "/", run: () => go("/vault?search=1") },
+    { id: "library", label: "Library", run: () => go("/") },
+    { id: "vault", label: "Vault", run: () => go("/vault") },
+    { id: "settings", label: "Settings", run: () => go("/settings") },
+    { id: "backup", label: "Backup and sync", run: () => go("/settings") },
+  ];
+  const list = actions.filter((a) => !q.trim() || a.label.toLowerCase().includes(q.trim().toLowerCase()));
+  useEffect(() => { if (open) { setQ(""); setActive(0); field.current?.focus(); } }, [open]);
+  useEffect(() => { setActive(0); }, [q]);
+  if (!open) return null;
+  const run = (action?: PaletteAction) => { if (!action) return; onClose(); action.run(); };
+  return (
+    <div className="palette-root" data-testid="command-palette">
+      <div className="palette-backdrop" onPointerDown={onClose} />
+      <div className="palette" role="dialog" aria-label="Command palette" aria-modal="true">
+        <input ref={field} className="palette-field" data-testid="palette-field" value={q} placeholder="Search commands…" aria-label="Search commands" autoComplete="off" spellCheck={false}
+          onChange={(event) => setQ(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); onClose(); }
+            if (event.key === "ArrowDown") { event.preventDefault(); setActive((n) => Math.min(list.length - 1, n + 1)); }
+            if (event.key === "ArrowUp") { event.preventDefault(); setActive((n) => Math.max(0, n - 1)); }
+            if (event.key === "Enter") { event.preventDefault(); run(list[active]); }
+          }} />
+        <ul className="palette-list">
+          {list.map((action, index) => (
+            <li key={action.id}>
+              <button type="button" className={index === active ? "palette-item on" : "palette-item"} data-testid="palette-item" onMouseEnter={() => setActive(index)} onClick={() => run(action)}>
+                <span>{action.label}</span>
+                {action.hint ? <kbd>{action.hint}</kbd> : null}
+              </button>
+            </li>
+          ))}
+          {list.length === 0 ? <li className="palette-empty">Nothing matches</li> : null}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** Laptop shortcuts: N captures, / searches, ⌘K opens the palette. Ignored while typing (⌘K still opens). */
+export function useLaptopShortcuts({ enabled, go, onCapture, onPalette }: { enabled: boolean; go: (path: string) => void; onCapture: () => void; onPalette: () => void }) {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      const cmd = event.metaKey || event.ctrlKey;
+      if (cmd && event.key.toLowerCase() === "k") { event.preventDefault(); onPalette(); return; }
+      if (typingInField() || event.altKey || cmd) return;
+      if (event.key === "n" || event.key === "N") { event.preventDefault(); onCapture(); return; }
+      if (event.key === "/") { event.preventDefault(); go("/vault?search=1"); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enabled, go, onCapture, onPalette]);
 }

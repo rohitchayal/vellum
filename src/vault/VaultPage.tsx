@@ -33,7 +33,7 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, searchScreen = false, scanId, onScanDone }: {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, searchScreen = false, scanId, onScanDone, skipMetaK = false, triple = false }: {
   onShortcut?: () => void;
   books: BookRecord[];
   /** Back to the Library (absent on iPad, where the sidebar does it). */
@@ -45,6 +45,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   onSettings?: () => void;
   /** iPad: a list of passages beside a detail pane. */
   split?: boolean;
+  /** Laptop ⌘K opens the command palette instead of focusing search. */
+  skipMetaK?: boolean;
+  /** Laptop: sources · list · detail. iPad stays a two-pane split. */
+  triple?: boolean;
   initialKind?: Kind;
   focusSearch?: boolean;
   /** iPhone Search tab: the same search, on its own screen, with books too and tags to start from. */
@@ -153,7 +157,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     window.addEventListener("vellum:synced", onSynced);
     return () => window.removeEventListener("vellum:synced", onSynced);
   }, [books]);
-  const wide = useWide() && !split;
+  const wide = useWide();
+  const three = triple && wide;
   // Sources and tags sit beside the list (laptop) or in the iPad detail pane, not in the Filter panel.
   const sideShown = wide || split;
 
@@ -274,7 +279,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName);
-      if ((event.key === "/" && !typing) || (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))) {
+      if ((event.key === "/" && !typing) || (!skipMetaK && event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))) {
         event.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -734,7 +739,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         />
       ) : null}
       <div className="vault-body" data-query={deferredQuery}>
-        <div className={split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
+        <div className={three ? "vault-grid split triple" : split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
         <div className="vault-search">
           <div className="search-row">
@@ -815,11 +820,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </>}
         </div>
         </div>
-        {split ? (
-          <aside className="vault-detail" data-testid="vault-detail" aria-label={selectedItem ? "Passage" : "Sources and tags"}>
-            {selectedItem ? renderDetail(selectedItem) : sidePanel}
-          </aside>
-        ) : wide ? (
+        {three || (wide && !split) ? (
           <aside className="vault-side" data-testid="vault-side" aria-label="Sources and tags">
             {allSources.length ? (
               <div className="filter-group">
@@ -837,6 +838,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               </div>
             ) : null}
             {allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
+          </aside>
+        ) : null}
+        {split ? (
+          <aside className="vault-detail" data-testid="vault-detail" aria-label={selectedItem ? "Passage" : "Passage details"}>
+            {selectedItem ? renderDetail(selectedItem) : three ? <p className="detail-empty">Select a passage to read it here.</p> : sidePanel}
           </aside>
         ) : null}
         </div>

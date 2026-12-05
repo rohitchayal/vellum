@@ -60,8 +60,9 @@ test("library: wide laptop screen", async ({ page }, info) => {
   test.skip(info.project.name !== "chromium", "one wide check is enough");
   await page.setViewportSize({ width: 1728, height: 1000 });
   await addBooks(page);
+  const view = { width: (await page.locator(".shell-main").boundingBox())!.width };
   const grid = await page.locator(".grid").first().boundingBox();
-  expect(grid!.width).toBeGreaterThan(1728 * 0.88);
+  expect(grid!.width).toBeGreaterThan(view.width * 0.88);
   await page.screenshot({ path: `${shots}/laptop_library_wide.png` });
 });
 
@@ -165,7 +166,7 @@ test("library: remove a book (with confirmation) and keep its passages in the Va
   await expect(page.getByTestId("source").first()).toContainText("Pride and Prejudice");
   await page.screenshot({ path: `${shots}/${test.info().project.name}_vault_removed.png` });
   // Adding the same file again brings the book back, with its passage linked again.
-  if (test.info().project.name.startsWith("ipad") || test.info().project.name === "webkit-iphone") await page.getByTestId("nav-library").click(); // the sidebar or the tab bar
+  if (await page.getByTestId("nav-library").count()) await page.getByTestId("nav-library").click();
   else await page.getByText("‹ Library").click();
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
   await expect(page.getByTestId("cover-card")).toHaveCount(2);
@@ -195,8 +196,16 @@ test("Vault: a sidebar on wide screens, #tag search and tag chips, no tinted car
     await expect(side).toBeVisible();
     const main = await page.locator(".vault-main").boundingBox();
     const sb = await side.boundingBox();
-    expect(sb!.x).toBeGreaterThan(main!.x + main!.width - 2);
-    expect(main!.width).toBeGreaterThan(pad ? 300 : 560);
+    // Laptop three-pane: sources | list | detail. iPad (and the older wide layout) keep sources to the right of the list.
+    const laptop = !pad && (page.viewportSize()?.width || 0) >= 700 && !info.project.name.includes("iphone");
+    if (laptop) {
+      expect(sb!.x + sb!.width).toBeLessThanOrEqual(main!.x + 2);
+      const detail = await page.getByTestId("vault-detail").boundingBox();
+      expect(detail!.x).toBeGreaterThan(main!.x + main!.width - 2);
+    } else {
+      expect(sb!.x).toBeGreaterThan(main!.x + main!.width - 2);
+    }
+    expect(main!.width).toBeGreaterThan(pad ? 300 : 360);
     await page.screenshot({ path: `${shots}/${info.project.name}_vault.png` });
   } else {
     await expect(page.getByTestId("vault-side")).toHaveCount(0);

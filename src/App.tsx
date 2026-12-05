@@ -12,7 +12,7 @@ import { getBook, getSettings, listBooks, migrateOneField, putSettings, type Boo
 import { importArticle } from "./library/importArticle";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
-import { CaptureButton, CaptureSheet, SideNav, TabBar, useHideFab, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
+import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
 import { UndoHost } from "./shell/UndoToast";
@@ -95,8 +95,11 @@ function Screens() {
   // One capture sheet for every screen (the + button, or + Capture in the iPad sidebar).
   const pad = usePadNav();
   const phone = usePhoneLayout() && !pad;
+  const laptop = !pad && !phone;
   const [capturing, setCapturing] = useState(false);
+  const [palette, setPalette] = useState(false);
   const hideFab = useHideFab();
+  useLaptopShortcuts({ enabled: laptop && !capturing && !palette, go, onCapture: () => setCapturing(true), onPalette: () => setPalette(true) });
   const [toast, setToast] = useState("");
   const toastTimer = useRef(0);
   const saveArticle = async (url: string) => {
@@ -167,12 +170,13 @@ function Screens() {
 
   const params = new URLSearchParams(search);
   const frame = (place: NavPlace, screen: React.ReactNode) => (
-    <div className={pad ? `app-shell nav-${pad}` : phone ? "app-shell has-tabs" : "app-shell"}>
+    <div className={pad ? `app-shell nav-${pad}` : laptop ? "app-shell nav-sidebar nav-laptop" : phone ? "app-shell has-tabs" : "app-shell"}>
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
+      {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
       {phone && !capturing && !hideFab ? <TabBar active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
-      {!pad && !phone && !capturing && !hideFab ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
       {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onSaveArticle={saveArticle} /> : null}
+      {palette ? <CommandPalette open onClose={() => setPalette(false)} go={(path) => { setPalette(false); go(path); }} onCapture={() => { setPalette(false); setCapturing(true); }} /> : null}
       {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
     </div>
   );
@@ -185,13 +189,15 @@ function Screens() {
         key={kind || (searching ? "search" : "all")}
         searchScreen={phone && searching}
         books={books}
-        split={Boolean(pad)}
+        split={Boolean(pad || laptop)}
         initialKind={kind}
         focusSearch={searching && !phone}
+        skipMetaK={laptop}
+        triple={laptop}
         scanId={params.get("scan") || undefined}
         onScanDone={() => replace("/vault")}
-        onBack={pad || phone ? undefined : () => go("/")}
-        onSettings={pad || phone ? () => go("/settings") : undefined}
+        onBack={pad || phone || laptop ? undefined : () => go("/")}
+        onSettings={pad || phone || laptop ? () => go("/settings") : undefined}
         onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}
         onSaveArticle={saveArticle}
         onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
@@ -209,7 +215,7 @@ function Screens() {
 
   return frame("library",
     <LibraryPage
-      onVault={pad || phone ? undefined : () => go("/vault")}
+      onVault={pad || phone || laptop ? undefined : () => go("/vault")}
       onOpenSettings={phone ? () => go("/settings") : undefined}
       // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
       capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
