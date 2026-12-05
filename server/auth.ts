@@ -106,6 +106,8 @@ export const gate: MiddlewareHandler = async (c, next) => {
   if (OPEN.has(path)) return next();
   // The iOS Shortcut: no session cookie; the route itself checks a per-device capture key (Bearer).
   if (path === "/api/capture" && c.req.method === "POST") return next();
+  // Email to Vellum: no cookie; each door checks its own signature or secret, and stays shut until configured.
+  if ((path === "/api/mail/agentmail" || path === "/api/mail/in") && c.req.method === "POST") return next();
   const wantsPage = c.req.method === "GET" && (c.req.header("accept") || "").includes("text/html");
   return wantsPage ? c.html(page(), 401) : c.json({ message: "Sign in required." }, 401);
 };

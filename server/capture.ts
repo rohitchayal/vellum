@@ -12,13 +12,13 @@ import type { Store } from "./store";
  * Key values are never logged.
  */
 const PREFIX = "vc_";
-const MAX_IMAGE = 15 * 1024 * 1024;
+export const MAX_IMAGE = 15 * 1024 * 1024;
 const MAX_TEXT = 20_000;
 
 type TokenRow = { id: string; label: string; hash: string; created_at: number; last_used_at: number | null; uses: number; revoked_at: number | null };
 
 const hash = (secret: string) => createHash("sha256").update(`vellum-capture:${secret}`).digest("hex");
-const newCardId = () => `n-${Date.now().toString(36)}${randomBytes(4).toString("hex")}`;
+export const newCardId = () => `n-${Date.now().toString(36)}${randomBytes(4).toString("hex")}`;
 
 export function makeToken(store: Store, label: string): { id: string; token: string } {
   const id = randomBytes(6).toString("hex");
@@ -84,7 +84,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
 
 export const MIME_OF: Record<string, string> = { jpg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif" };
 
-function extOf(mime: string): string | null {
+export function extOf(mime: string): string | null {
   if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
   if (mime === "image/png") return "png";
   if (mime === "image/heic") return "heic";

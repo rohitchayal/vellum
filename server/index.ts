@@ -6,6 +6,7 @@ import { gate } from "./auth";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
+import { mountMail } from "./mail";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
@@ -41,6 +42,7 @@ const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris tim
 
 mountSync(app, store);
 mountCapture(app, store);
+mountMail(app, store);
 
 app.get("/api/health", (c) =>
   c.json({

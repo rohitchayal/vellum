@@ -121,7 +121,7 @@ function parseUrl(raw: string): URL {
   return url;
 }
 
-async function assertPublic(url: URL, allowPrivate?: boolean) {
+export async function assertPublic(url: URL, allowPrivate?: boolean) {
   if (allowPrivate) return;
   const host = url.hostname.replace(/^\[|\]$/g, "");
   let addresses: string[];
