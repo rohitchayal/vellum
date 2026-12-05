@@ -165,7 +165,7 @@ test("library: remove a book (with confirmation) and keep its passages in the Va
   await expect(page.getByTestId("source").first()).toContainText("Pride and Prejudice");
   await page.screenshot({ path: `${shots}/${test.info().project.name}_vault_removed.png` });
   // Adding the same file again brings the book back, with its passage linked again.
-  if (test.info().project.name.startsWith("ipad")) await page.getByTestId("nav-library").click(); // the sidebar
+  if (test.info().project.name.startsWith("ipad") || test.info().project.name === "webkit-iphone") await page.getByTestId("nav-library").click(); // the sidebar or the tab bar
   else await page.getByText("‹ Library").click();
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`]);
   await expect(page.getByTestId("cover-card")).toHaveCount(2);

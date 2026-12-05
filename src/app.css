@@ -1409,3 +1409,60 @@ html[data-theme="grey"] .bin-confirm .danger, html[data-theme="dark"] .bin-confi
 .vsheet-actions .bin-empty-btn { min-height: 44px; padding: 0 12px; font-size: 1rem; font-weight: 600; color: #a3372a; cursor: pointer; }
 html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] .vsheet-actions .bin-empty-btn, html[data-theme="black"] .vsheet-actions .bin-empty-btn { color: #ffa198; }
 .vsheet-actions .bin-empty-btn:disabled { opacity: .4; cursor: default; }
+
+/* ── ERE-19 B1: iPhone tab bar (iOS 26: a floating bar, the create button beside it) ── */
+.tab-dock {
+  --tab-h: 62px;
+  position: fixed; z-index: 30; left: 0; right: 0;
+  bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
+  padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+  animation: tab-in 180ms ease-out;
+}
+@keyframes tab-in { from { opacity: 0; } to { opacity: 1; } }
+.tab-bar {
+  pointer-events: auto; flex: 1; min-width: 0; height: var(--tab-h); padding: 4px; display: flex; gap: 2px;
+  border-radius: calc(var(--tab-h) / 2);
+  /* Solid, not a backdrop blur: blurring the shelf while it scrolls cost ~8 ms per frame on iPhone (perf, ERE-19). */
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+  box-shadow: none;
+}
+.tab {
+  flex: 1; min-width: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  border-radius: calc((var(--tab-h) - 8px) / 2); color: var(--fg); opacity: .72;
+  font-family: Outfit, system-ui, sans-serif; font-size: 0.6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1.1;
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.tab svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.tab.on { opacity: 1; color: var(--fg); background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.tab.on svg { stroke-width: 2; }
+.tab:focus-visible, .tab-create:focus-visible { outline: 2px solid color-mix(in srgb, #c08a2e 75%, transparent); outline-offset: 2px; }
+.tab-create {
+  pointer-events: auto; flex: none; width: var(--tab-h); height: var(--tab-h); border-radius: 50%;
+  display: grid; place-items: center; background: var(--fg); color: var(--bg);
+  box-shadow: none; cursor: pointer; touch-action: manipulation;
+}
+.tab-create svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.tab-create:active, .tab:active { transform: scale(.96); }
+/* Content clears the bar; toasts sit above it. */
+.has-tabs .stage, .has-tabs .settings-body { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+.has-tabs .vault-list { padding-bottom: calc(112px + env(safe-area-inset-bottom)); scroll-padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+.has-tabs .capture-toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+.has-tabs .library-toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+/* Library gear (Settings) on iPhone. */
+.gear-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--fg); cursor: pointer; touch-action: manipulation; }
+.gear-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.gear-btn:active { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+/* Search tab. */
+.search-home, .search-books { display: flex; flex-direction: column; gap: 18px; padding: 10px 0 8px; }
+.search-books { gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.search-home section { display: flex; flex-direction: column; gap: 8px; }
+.search-home .filter-label, .search-books .filter-label { margin: 0; }
+.has-tabs .side-source { min-height: 44px; align-items: center; font-size: 1rem; color: var(--fg); }
+.search-book { justify-content: flex-start; }
+.search-book svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; color: var(--muted); align-self: center; }
+.search-book span { flex: 1; }
+/* Its own compositing layer, so scrolling the shelf underneath never repaints the bar (perf, ERE-19). */
+/* Painted on its own and contained (scrolling the shelf underneath never repaints it); the padding leaves room for the shadows. */
+.tab-dock { will-change: transform; transform: translateZ(0); contain: layout paint; padding-top: 30px; padding-bottom: 24px; bottom: calc(max(12px, calc(env(safe-area-inset-bottom) - 12px)) - 24px); }

@@ -12,7 +12,7 @@ import { getBook, getSettings, listBooks, putSettings, type BookRecord, type Set
 import { importArticle } from "./library/importArticle";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
-import { CaptureButton, CaptureSheet, SideNav, useHideFab, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
+import { CaptureButton, CaptureSheet, SideNav, TabBar, useHideFab, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
 import { UndoHost } from "./shell/UndoToast";
@@ -153,10 +153,11 @@ function Screens() {
 
   const params = new URLSearchParams(search);
   const frame = (place: NavPlace, screen: React.ReactNode) => (
-    <div className={pad ? `app-shell nav-${pad}` : "app-shell"}>
+    <div className={pad ? `app-shell nav-${pad}` : phone ? "app-shell has-tabs" : "app-shell"}>
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
-      {!pad && !capturing && !hideFab ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
+      {phone && !capturing && !hideFab ? <TabBar active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
+      {!pad && !phone && !capturing && !hideFab ? <CaptureButton onCapture={() => setCapturing(true)} /> : null}
       {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onSaveArticle={saveArticle} /> : null}
       {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
     </div>
@@ -164,17 +165,19 @@ function Screens() {
 
   if (pathname === "/vault") {
     const kind = params.get("kind") === "inbox" ? "inbox" : undefined;
-    return frame(kind ? "inbox" : params.get("search") ? "search" : "vault",
+    const searching = Boolean(params.get("search"));
+    return frame(kind ? "inbox" : searching ? "search" : "vault",
       <VaultPage
-        key={kind || "all"}
+        key={kind || (searching ? "search" : "all")}
+        searchScreen={phone && searching}
         books={books}
         split={Boolean(pad)}
         initialKind={kind}
-        focusSearch={Boolean(params.get("search"))}
+        focusSearch={searching && !phone}
         scanId={params.get("scan") || undefined}
         onScanDone={() => replace("/vault")}
-        onBack={pad ? undefined : () => go("/")}
-        onSettings={pad ? () => go("/settings") : undefined}
+        onBack={pad || phone ? undefined : () => go("/")}
+        onSettings={pad || phone ? () => go("/settings") : undefined}
         onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}
         onSaveArticle={saveArticle}
         onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
@@ -192,7 +195,8 @@ function Screens() {
 
   return frame("library",
     <LibraryPage
-      onVault={pad ? undefined : () => go("/vault")}
+      onVault={pad || phone ? undefined : () => go("/vault")}
+      onOpenSettings={phone ? () => go("/settings") : undefined}
       // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
       capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
       books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}

@@ -33,7 +33,7 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, scanId, onScanDone }: {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, searchScreen = false, scanId, onScanDone }: {
   onShortcut?: () => void;
   books: BookRecord[];
   /** Back to the Library (absent on iPad, where the sidebar does it). */
@@ -47,6 +47,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   split?: boolean;
   initialKind?: Kind;
   focusSearch?: boolean;
+  /** iPhone Search tab: the same search, on its own screen, with books too and tags to start from. */
+  searchScreen?: boolean;
   /** A photo just captured with "Read text": open the passage picker for it. */
   scanId?: string;
   onScanDone?: () => void;
@@ -544,6 +546,45 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     </div>
   );
 
+  // The Search tab: before you type, tags and sources to start from; as you type, matching books first.
+  const searchIdle = searchScreen && !query.trim() && !kinds.length && !sourceFilter;
+  const bookHits = useMemo(() => {
+    const text = parsed.text.trim().toLowerCase();
+    if (!searchScreen || text.length < 2) return [];
+    return books.filter((book) => `${book.title} ${book.author || ""}`.toLowerCase().includes(text)).slice(0, 6);
+  }, [searchScreen, parsed.text, books]);
+  function renderSearchTop() {
+    if (searchIdle) {
+      return (
+        <div className="search-home" data-testid="search-home">
+          {allTags.length ? <section><h2 className="filter-label">Tags</h2>{tagChips}</section> : null}
+          {allSources.length ? (
+            <section>
+              <h2 className="filter-label">Sources</h2>
+              <ul className="side-sources">
+                {allSources.map((source) => (
+                  <li key={source.id}><button type="button" className="side-source" data-testid="search-source" onClick={() => setSourceFilter(source.id)}><span>{source.title}</span><i>{source.items.length}</i></button></li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {!allTags.length && !allSources.length ? <p className="note">Search your books, passages and notes.</p> : null}
+        </div>
+      );
+    }
+    if (!bookHits.length) return null;
+    return (
+      <section className="search-books" data-testid="search-books">
+        <h2 className="filter-label">Books</h2>
+        <ul className="side-sources">
+          {bookHits.map((book) => (
+            <li key={book.id}><button type="button" className="side-source search-book" data-testid="search-book" onClick={() => onOpenBook?.(book.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H18v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H18" /></svg><span>{book.title}</span><i>{book.author || (book.kind === "article" ? "Article" : "")}</i></button></li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+
   const selectedItem = split && selected ? byId.get(selected) : undefined;
   const sidePanel = (
     <div className="vault-side" data-testid="vault-side">
@@ -628,10 +669,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <header className="bar">
         <div>
           {onBack ? <button className="back" onClick={onBack}>‹ Library</button> : null}
-          <h1 className="brand">{initialKind === "inbox" ? "Inbox" : "Vault"}</h1>
-          <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`} <SyncStatus /></div>
+          <h1 className="brand">{searchScreen ? "Search" : initialKind === "inbox" ? "Inbox" : "Vault"}</h1>
+          {searchScreen ? <div className="count">Passages, notes, #tags and books</div> : <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`} <SyncStatus /></div>}
         </div>
-        <div className="tools more-wrap">
+        {searchScreen ? null : <div className="tools more-wrap">
           <button type="button" className="more-btn" aria-label="Vault options" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
           </button>
@@ -644,7 +685,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               {onSettings ? <button type="button" onClick={() => { setMenu(""); onSettings(); }}>All settings</button> : null}
             </div>
           ) : null}
-        </div>
+        </div>}
       </header>
       {dataOpen ? <div className="vault-data"><DataSection /></div> : null}
       {binOpen ? <Bin onClose={() => setBinOpen(false)} /> : null}
@@ -681,7 +722,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className="vault-main">
         <div className="vault-search">
           <div className="search-row">
-          <input ref={searchRef} type="search" value={query} placeholder="Search passages, notes, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
+          <input ref={searchRef} type="search" value={query} placeholder={searchScreen ? "Search everything" : "Search passages, notes, #tags"} aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
             <button
               type="button"
               className={filtersOpen || kinds.length || sourceFilter ? "filter-toggle on" : "filter-toggle"}
@@ -728,6 +769,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </div>
         ) : null}
         <div className="vault-list" ref={listRef}>
+        {searchScreen ? renderSearchTop() : null}
+        {searchIdle ? null : <>
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total ? (
           <div className="empty vault-empty">
@@ -753,6 +796,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </section>
         ))}
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
+        </>}
         </div>
         </div>
         {split ? (

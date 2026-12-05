@@ -71,6 +71,15 @@ test("navigation: a sidebar or rail on iPad only; iPhone and laptop keep theirs"
     await tap(page, page.getByRole("button", { name: /Pride and Prejudice/ }).first());
     await expect(page.getByTestId("reader")).toBeVisible();
     await expect(nav).toHaveCount(0);
+  } else if (info.project.name === "webkit-iphone") {
+    // iPhone: the tab bar does what the sidebar does on iPad; no back link in the Vault.
+    await expect(nav).toHaveCount(0);
+    await expect(page.getByTestId("tab-bar")).toBeVisible();
+    await expect(page.getByTestId("capture-open")).toBeVisible();
+    await tap(page, page.getByTestId("nav-vault"));
+    await expect(page.getByTestId("vault")).toBeVisible();
+    await expect(page.getByText("‹ Library")).toHaveCount(0);
+    await expect(page.getByTestId("vault-detail")).toHaveCount(0);
   } else {
     await expect(nav).toHaveCount(0);
     await expect(page.getByTestId("capture-open")).toBeVisible(); // the floating +
@@ -159,7 +168,7 @@ test("Vault: ⋯ menus, and on iPad a list beside a detail pane", async ({ page 
   // Backup, Shortcut and Export are in the ⋯ menu, not a row of buttons.
   await expect(page.getByTestId("vault-data")).toHaveCount(0);
   await tap(page, page.getByTestId("vault-more"));
-  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(pad(info.project.name) ? 5 : 4); // + Recently deleted
+  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(pad(info.project.name) || info.project.name === "webkit-iphone" ? 5 : 4); // + Recently deleted; + All settings where there is a sidebar or a tab bar
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("vault-menu")).toHaveCount(0);
   // Card actions sit under ⋯.
@@ -214,7 +223,8 @@ test("type and targets: nothing under 13 px, touch controls at least 44 pt, grey
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let t = walker.nextNode(); t; t = walker.nextNode()) {
         const el = t.parentElement;
-        if (!el || !(t.textContent || "").trim() || el.closest("svg, [aria-hidden=true], .plate") || !visible(el)) continue;
+        // Tab bar labels follow Apple's tab bar (10–11 pt under the icon), the one place below 13 px.
+        if (!el || !(t.textContent || "").trim() || el.closest("svg, [aria-hidden=true], .plate, .tab") || !visible(el)) continue;
         const size = parseFloat(getComputedStyle(el).fontSize);
         if (size < 13) small.push(`${el.className || el.localName} ${size}px "${(t.textContent || "").trim().slice(0, 20)}"`);
       }

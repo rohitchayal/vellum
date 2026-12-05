@@ -109,7 +109,36 @@ export function useHideFab(): boolean {
   return hide;
 }
 
-/** The floating + (iPhone and laptop, where there is no sidebar). */
+const TABS: { id: "library" | "vault" | "search"; label: string; path: string }[] = [
+  { id: "library", label: "Library", path: "/" },
+  { id: "vault", label: "Vault", path: "/vault" },
+  { id: "search", label: "Search", path: "/vault?search=1" },
+];
+
+/**
+ * iPhone navigation (iOS 26 style): a floating tab bar with Library, Vault and Search, and the create
+ * button beside it rather than a Material FAB. It is not drawn while reading, typing or in a sheet.
+ */
+export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path: string) => void; onCapture: () => void }) {
+  const current = active === "inbox" ? "vault" : active === "settings" || active === "other" ? "library" : active;
+  return (
+    <div className="tab-dock" data-testid="tab-bar">
+      <nav className="tab-bar" aria-label="Vellum">
+        {TABS.map((tab) => (
+          <button key={tab.id} type="button" className={current === tab.id ? "tab on" : "tab"} aria-current={current === tab.id ? "page" : undefined} data-testid={`nav-${tab.id}`} onClick={() => go(tab.path)}>
+            {ICONS[tab.id]}
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
+      <button type="button" className="tab-create" data-testid="capture-open" aria-label="New capture" title="New capture" onClick={onCapture}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+    </div>
+  );
+}
+
+/** The floating + (laptop, where there is no sidebar yet). */
 export function CaptureButton({ onCapture }: { onCapture: () => void }) {
   return (
     <button type="button" className="capture-fab" data-testid="capture-open" aria-label="New capture" title="New capture" onClick={onCapture}>

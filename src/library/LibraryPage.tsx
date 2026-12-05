@@ -18,6 +18,7 @@ export function LibraryPage({
   error,
   setError,
   onVault,
+  onOpenSettings,
   capture,
 }: {
   books: BookRecord[];
@@ -28,6 +29,8 @@ export function LibraryPage({
   error: string;
   setError: (value: string) => void;
   onVault?: () => void;
+  /** iPhone: Settings sits behind a gear on Library (the tab bar has no Settings tab). */
+  onOpenSettings?: () => void;
   /** The quick-capture card (Paste or write, Voice, Photo) shown above the shelves. */
   capture?: ReactNode;
 }) {
@@ -185,6 +188,11 @@ export function LibraryPage({
           {onVault ? <button className="add quiet-add" onClick={onVault}>Vault</button> : null}
           <button className="add quiet-add" onClick={() => { setLinkOpen((value) => !value); setLinkError(""); }} aria-expanded={linkOpen}>Add link</button>
           <button className="add" onClick={() => input.current?.click()}>Add</button>
+          {onOpenSettings ? (
+            <button type="button" className="gear-btn" aria-label="Settings" title="Settings" data-testid="open-settings" onClick={onOpenSettings}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.2h3.4l.5 2.4a7 7 0 0 1 1.7 1l2.3-.8 1.7 2.9-1.8 1.6a7 7 0 0 1 0 2l1.8 1.6-1.7 2.9-2.3-.8a7 7 0 0 1-1.7 1l-.5 2.4h-3.4l-.5-2.4a7 7 0 0 1-1.7-1l-2.3.8-1.7-2.9 1.8-1.6a7 7 0 0 1 0-2L4.1 8.7l1.7-2.9 2.3.8a7 7 0 0 1 1.7-1z" /><circle cx="12" cy="12" r="2.8" /></svg>
+            </button>
+          ) : null}
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
         </div>
       </header>
