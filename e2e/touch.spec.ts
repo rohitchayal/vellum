@@ -182,7 +182,7 @@ test("touch: tap or swipe the Undo toast to dismiss it", async ({ page }, info) 
   await expect.poll(() => highlightCount(page)).toBe(0);
 });
 
-test("touch: Undo toast auto-dismisses after about 5 seconds", async ({ page }, info) => {
+test("touch: Undo toast stays about 6.5 seconds, then goes", async ({ page }, info) => {
   test.skip(!slow(info), "duration check on chromium and iPhone");
   await openPride(page);
   await select(page, PHRASE);
@@ -194,9 +194,9 @@ test("touch: Undo toast auto-dismisses after about 5 seconds", async ({ page }, 
   await tapControl(page, page.getByTestId("kept-delete"));
   const toast = page.getByTestId("toast");
   await expect(toast).toBeVisible();
-  await page.waitForTimeout(4200);
+  await page.waitForTimeout(5800);
   await expect(toast).toBeVisible();
-  await expect(toast).toHaveCount(0, { timeout: 2000 });
+  await expect(toast).toHaveCount(0, { timeout: 2500 });
 });
 
 test("touch: a hung answer shows Thinking, then an error with Retry", async ({ page }, info) => {
