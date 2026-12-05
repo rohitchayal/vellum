@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { checkToken, makeToken, mountCapture } from "../server/capture";
+import { checkToken, findLink, makeToken, mountCapture } from "../server/capture";
 import { Store } from "../server/store";
 
 const dirs: string[] = [];
@@ -156,6 +156,10 @@ describe("a shared link becomes a Library article", () => {
       ["raw .url file", `[InternetShortcut]\r\nURL=${url}\r\n`, "application/octet-stream"],
       ["uri-list", `# a comment\n${url}\n`, "text/uri-list"],
       ["XML web archive", `<plist><dict><key>WebMainResource</key><dict><key>WebResourceURL</key><string>${url}</string></dict></dict></plist>`, "application/x-webarchive"],
+      ["url field: title + newline + link (Firefox)", new URLSearchParams({ url: `Hugging the X-Axis - David Perell\n${url}` }).toString(), "application/x-www-form-urlencoded"],
+      ["multipart url field: title + link", (() => { const f = new FormData(); f.set("url", `A title  \r\n${url}\r\n`); return f; })(), null],
+      ["json text: title + link", JSON.stringify({ text: `Read this:\n${url}` }), "application/json"],
+      ["multipart file: title + link", (() => { const f = new FormData(); f.set("file", new File([`The Quiet Art\n${url}`], "Shortcut Input.txt", { type: "text/plain" })); return f; })(), null],
       ["binary web archive", new TextEncoder().encode(`bplist00\x01\x02WebResourceURL\x05\x06${url}\x00\x08`) as unknown as BodyInit, "application/x-webarchive"],
     ];
     let saved = false;
@@ -198,5 +202,27 @@ describe("a shared link becomes a Library article", () => {
     expect(forced.kind).toBe("quote");
     expect(rows("highlight").every((card) => !card.url)).toBe(true);
     expect(rows("book")).toHaveLength(0);
+  });
+
+  it("takes the first address from a field and uses the words around it as the title when the page cannot be fetched", async () => {
+    const { send, rows } = setup();
+    const dead = await (await send(new URLSearchParams({ url: "Hugging the X-Axis - David Perell\nhttp://127.0.0.1:1/essay/x/" }).toString(), "application/x-www-form-urlencoded")).json();
+    expect(dead.kind).toBe("link");
+    expect(rows("highlight")[0]).toMatchObject({ url: "http://127.0.0.1:1/essay/x/", text: "Hugging the X-Axis - David Perell", readable: false });
+    // An address with two links in a url field: the first. In free text a quote that only mentions a link stays a quote.
+    const two = await (await send(new URLSearchParams({ url: `${base}/article.html and http://127.0.0.1:1/other` }).toString(), "application/x-www-form-urlencoded")).json();
+    expect(two.kind).toBe("article");
+    const quote = await (await send(`“I keep coming back to this idea, and it is long enough to be a thought of its own, not a share of a page. ${"More words. ".repeat(30)}” see ${base}/article.html and ${base}/thin.html`, "text/plain")).json();
+    expect(quote.kind).toBe("quote");
+  });
+});
+
+describe("findLink", () => {
+  it("finds the address and the title around it", () => {
+    expect(findLink("Hugging the X-Axis - David Perell\nhttps://perell.com/essay/hugging-the-x-axis/", { anyText: true })).toEqual({ url: "https://perell.com/essay/hugging-the-x-axis/", title: "Hugging the X-Axis - David Perell" });
+    expect(findLink("https://a.com/x).")).toEqual({ url: "https://a.com/x", title: "" });
+    expect(findLink("no address here")).toBeNull();
+    expect(findLink("see https://a.com and https://b.com")).toBeNull();
+    expect(findLink("see https://a.com and https://b.com", { anyText: true })?.url).toBe("https://a.com");
   });
 });

@@ -187,6 +187,21 @@ export function looksLikeTitle(text: string): boolean {
   return SITE_SEPARATOR.test(t);
 }
 
+/**
+ * An address with a little text around it ("Title\nhttps://…", "Look at this https://…"). In a field that is meant to hold an
+ * address (`anyText`) the first one wins whatever surrounds it; in free text it must be the only address with at most a short
+ * remark beside it, so a quote that merely mentions a link stays a quote. The words around it become the title, if any.
+ */
+export function findLink(raw: string, options: { anyText?: boolean } = {}): { url: string; title: string } | null {
+  const urls = raw.match(/https?:\/\/[^\s<>"]+/gi) || [];
+  const first = urls[0];
+  if (!first) return null;
+  if (!options.anyText && (urls.length !== 1 || raw.length - first.length > 200)) return null;
+  const url = first.replace(/[).,;!?]+$/, "");
+  const title = raw.replace(first, "\n").split(/\r?\n/).map((line) => line.replace(/^[\s"“”'‘’([<-]+|[\s"“”'‘’)\]>:-]+$/g, "").trim()).find(Boolean) || "";
+  return { url, title: title.slice(0, 300) };
+}
+
 const withoutFragment = (raw: string) => { try { return normalizeUrl(raw); } catch { return raw; } };
 const sha256hex = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -252,9 +267,10 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
     if (!raw) return { status: 400, body: { message: "Nothing came through. Share a link, some text or an image." } };
     // Shared text was selected somewhere else, so it reads as a quote; "as": "idea" (e.g. a dictated Shortcut) keeps it as a thought.
     // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
-    const urls = raw.match(/https?:\/\/[^\s<>"]+/gi) || [];
-    const lone = !incoming.url && urls.length === 1 && raw.length - urls[0].length <= 200 ? urls[0].replace(/[).,;!?]+$/, "") : "";
-    let guess = incoming.url || lone ? classify(incoming.url || lone) : classify(raw, incoming.as !== "idea");
+    // The `url` field of a Share-sheet Shortcut can hold "Page title\nhttps://…" (Firefox does): the first address in it is the link.
+    const found = findLink(incoming.url ? raw : "", { anyText: true }) || findLink(incoming.url ? "" : raw);
+    let guess = found ? classify(found.url) : incoming.url ? classify(incoming.url) : classify(raw, incoming.as !== "idea");
+    if (found && !incoming.title?.trim() && found.title) incoming = { ...incoming, title: found.title };
     if (!guess) return { status: 400, body: { message: "Nothing came through." } };
     // A page title with no address (Safari sent only the name): keep it as a thought, not as someone's words, and say what is missing.
     if (guess.kind === "quote" && !incoming.as && looksLikeTitle(raw)) {
