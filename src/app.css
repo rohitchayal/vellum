@@ -1320,3 +1320,43 @@ html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
 /* Export (and other right-side source actions) stay clear of the floating +. */
 .app-shell:not(.nav-sidebar):not(.nav-rail) .source-head { padding-right: 72px; }
 .app-shell:not(.nav-sidebar):not(.nav-rail) .source-head .source-export { margin-right: 0; }
+
+/* ── ERE-20 platform spec (plans/platform-spec.md): measured deviations, fixed in the house style ── */
+/* Large Title: 34 pt on iPhone and iPad (Dynamic Type default), 40 px on the laptop instead of 52. */
+.brand { font-size: 2.5rem; }
+.app-mark { width: 44px; height: 44px; }
+@media (pointer: coarse) {
+  .brand { font-size: 2.125rem; letter-spacing: -0.03em; }
+  .app-mark { width: 36px; height: 36px; margin-top: 0; }
+}
+/* One leading edge: Settings cards and the Vault list start where the title starts. */
+.settings-body { padding-left: clamp(16px, 3vw, 56px); padding-right: clamp(16px, 3vw, 56px); }
+@media (max-width: 800px) {
+  .vault-body, .settings-body { padding-left: clamp(16px, 3vw, 56px); padding-right: clamp(16px, 3vw, 56px); }
+}
+/* Laptop Vault: the title sits on the same column as the search and cards. */
+@media (min-width: 1000px) {
+  .app-shell:not(.nav-sidebar):not(.nav-rail) .app.vault > .bar {
+    padding-left: calc(clamp(16px, 3vw, 56px) + max(0px, (100% - 2 * clamp(16px, 3vw, 56px) - 1180px) / 2));
+    padding-right: calc(clamp(16px, 3vw, 56px) + max(0px, (100% - 2 * clamp(16px, 3vw, 56px) - 1180px) / 2));
+  }
+}
+/* 24 px minimum targets with a mouse (WCAG 2.5.8): the back link and inline #tags, same look. */
+@media (pointer: fine) {
+  .vault .back { min-height: 28px; display: inline-flex; align-items: center; margin-bottom: 6px; }
+  .inline-tag { padding-top: 2px; padding-bottom: 2px; margin-top: -2px; margin-bottom: -2px; }
+}
+/* iPhone reader bar: 44 pt actions when there is no margin pen (iPad only). */
+@media (max-width: 520px) {
+  .reader > .reader-bar .reader-actions:not(:has(.margin-btn)) button { min-width: 44px; }
+}
+/* 44 pt hit areas on touch for the kept-passage card, without changing how it looks. */
+@media (pointer: coarse) {
+  .pop .chip, .pop-icon, .pop-done, .toast button { position: relative; }
+  .pop .chip::after, .pop-icon::after, .pop-done::after, .toast button::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%;
+  }
+}
+/* The create button: an iOS 26-style 50 pt circle, 20 pt from the safe area (Apple uses a toolbar button, not a 58 pt FAB). */
+.capture-fab { width: 50px; height: 50px; right: calc(20px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
+.capture-fab svg { width: 24px; height: 24px; }

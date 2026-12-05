@@ -1,6 +1,7 @@
 import { SyncStatus } from "../sync/SyncStatus";
 import { dragToDismiss, isScrollLocked, useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
 import { offerResume, percentLabel } from "../../shared/resume";
@@ -2244,7 +2245,7 @@ export function ReaderPage({
           role="status"
           data-testid="toast"
           key={toast.id}
-          style={{ bottom: `calc(${16 + keyboard + (marginOn && marginAllowed ? 96 : 0)}px + env(safe-area-inset-bottom))` }}
+          style={toastAbovePop(popRef.current) ?? { bottom: `calc(${16 + keyboard + (marginOn && marginAllowed ? 96 : 0)}px + env(safe-area-inset-bottom))` }}
           onPointerDown={(event) => startToastDismiss(event, dismissToast)}
           onPointerUp={(event) => {
             if ((event.target as HTMLElement).closest("button")) return;
@@ -2506,4 +2507,12 @@ function readMarginMode(): boolean {
 }
 function writeMarginMode(on: boolean) {
   try { localStorage.setItem(MARGIN_KEY, on ? "1" : "0"); } catch { /* private mode */ }
+}
+
+/** A kept-passage card docked at the bottom of a phone: the Saved/Undo toast sits just above it instead of over its buttons. */
+function toastAbovePop(pop: HTMLElement | null): CSSProperties | null {
+  if (!pop || pop.classList.contains("note-sheet")) return null;
+  const box = pop.getBoundingClientRect();
+  if (!box.height || box.bottom < window.innerHeight - 120 || box.top < 120) return null;
+  return { bottom: "auto", top: `${Math.round(box.top - 52)}px` };
 }
