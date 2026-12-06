@@ -122,10 +122,13 @@ function useKeyboardInset() {
 export const CHROME_HIDE_MS = 3000;
 /**
  * Devices with the slide paging (the page follows the finger, chapters slide in ready-made, nothing pans vertically).
- * Shipped one device at a time: iPad first (v39), then phones and other touch screens (v40).
+ * Shipped one device at a time: iPad first (v39), then phones and other touch screens (v40), then laptops (v41:
+ * a two-finger trackpad swipe moves the page; keys and clicks still turn at once).
  */
 const touchScreen = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
-const slidePaging = () => isIPad() || touchScreen();
+/** A touch-first screen: taps slide the page, and the page keeps its own compositor layer. */
+const touchFirst = () => isIPad() || touchScreen();
+const slidePaging = () => true;
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
@@ -1295,7 +1298,7 @@ export function ReaderPage({
     };
     // Touch screens keep the page on its own compositor layer (iOS text is greyscale-antialiased either way), so the first
     // frame of a swipe never pays for creating it. Mouse-and-keyboard screens never move the flow, so never promote it.
-    const promote = (on: boolean) => { root.style.willChange = slideMode && (on || !scrolling) ? "transform" : ""; };
+    const promote = (on: boolean) => { root.style.willChange = slideMode && (on || (!scrolling && touchFirst())) ? "transform" : ""; };
     promote(false);
     /** Slide to `target` (px), then run `done` (the commit). A new touch finishes a running slide at once. */
     const slide = (target: number, done: () => void, quick = false) => {
@@ -1343,7 +1346,7 @@ export function ReaderPage({
       : pageRef.current <= 0 && chunk.current.index === 0 && spineIndexRef.current === 0;
     /** A tap turn on a touch screen slides like a short swipe; keys and clicks elsewhere turn at once. */
     const slideTurn = (delta: number) => {
-      if (!slideMode || reducedMotion()) { void live.current.turn(delta); return; }
+      if (!slideMode || reducedMotion() || !touchFirst()) { void live.current.turn(delta); return; }
       finishSlide();
       if (frame.contentDocument !== doc) return;
       const next = pageRef.current + delta;
@@ -1427,7 +1430,18 @@ export function ReaderPage({
         const [x0, t0] = start.samples[0];
         const velocity = (event.clientX - x0) / Math.max(1, performance.now() - t0);
         const far = Math.abs(dx) > width() * 0.22 || (Math.abs(velocity) > 0.35 && Math.abs(dx) > 24);
-        const delta = far ? (dx < 0 ? 1 : -1) : 0;
+        settle(far ? (dx < 0 ? 1 : -1) : 0);
+        return;
+      }
+      if (!commit) promote(false);
+      if (selecting()) return;
+      if (Math.hypot(dx, dy) < 10 && held < 400) {
+        tapHandled = performance.now();
+        tapAt(event.clientX, event.clientY, true);
+      }
+    });
+    /** A swipe let go: turn by `delta` (sliding the rest of the way), or spring back when 0. */
+    function settle(delta: number) {
         const next = pageRef.current + delta;
         if (delta && next >= 0 && next < pagesRef.current) {
           // Within the window: finish the slide, then commit the turn (no jump).
@@ -1446,15 +1460,64 @@ export function ReaderPage({
         } else {
           slide(0, () => { usePeek(0); promote(false); });
         }
-        return;
+    }
+    // Laptops: a two-finger trackpad swipe moves the page with the fingers and settles like a touch swipe. Nothing in
+    // a book scrolls vertically (a mouse wheel or a vertical trackpad scroll does nothing; pinch-zoom is left alone).
+    let wheelDx = 0;
+    let wheelOn = false;
+    let wheelSpent = false; // this gesture already turned: its momentum is ignored until the trackpad goes quiet
+    let wheelSamples: [number, number][] = [];
+    let wheelQuiet = 0;
+    const wheelEnd = () => {
+      const on = wheelOn && !wheelSpent;
+      const dx = wheelDx;
+      const samples = wheelSamples;
+      wheelOn = false;
+      wheelSpent = false;
+      wheelDx = 0;
+      wheelSamples = [];
+      if (!on) return;
+      const [x0, t0] = samples[0] || [0, performance.now()];
+      const [x1, t1] = samples[samples.length - 1] || [0, performance.now()];
+      const velocity = (x1 - x0) / Math.max(1, t1 - t0);
+      const far = Math.abs(dx) > width() * 0.12 || (Math.abs(velocity) > 0.5 && Math.abs(dx) > 24);
+      settle(far ? (dx < 0 ? 1 : -1) : 0);
+    };
+    if (!scrolling) doc.addEventListener("wheel", (event) => {
+      if (event.ctrlKey) return; // pinch-zoom
+      event.preventDefault();
+      if (isScrollLocked() || frame.contentDocument !== doc) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width() : 1;
+      const dx = event.deltaX * unit;
+      const dy = event.deltaY * unit;
+      window.clearTimeout(wheelQuiet);
+      wheelQuiet = window.setTimeout(wheelEnd, 140);
+      if (wheelSpent) return;
+      if (!wheelOn) {
+        // Decide once: a clearly horizontal push, not a vertical scroll.
+        if (Math.abs(dx) < 2 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        finishSlide();
+        if (live.current.hasSelection()) live.current.closeSelection();
+        live.current.touched();
+        wheelOn = true;
+        wheelDx = 0;
+        promote(true);
       }
-      if (!commit) promote(false);
-      if (selecting()) return;
-      if (Math.hypot(dx, dy) < 10 && held < 400) {
-        tapHandled = performance.now();
-        tapAt(event.clientX, event.clientY, true);
+      wheelDx = Math.max(-step(), Math.min(step(), wheelDx - dx));
+      wheelSamples.push([wheelDx, performance.now()]);
+      if (wheelSamples.length > 6) wheelSamples.shift();
+      const page = pageRef.current;
+      const dir = wheelDx < 0 ? 1 : -1;
+      const edge = (dir > 0 && page >= pagesRef.current - 1) || (dir < 0 && page <= 0);
+      if (edge && !atBookEnd(dir)) usePeek(dir);
+      else usePeek(0);
+      setOffset(!edge || peek ? wheelDx : wheelDx * (atBookEnd(dir) ? 0.12 : 0.3));
+      // Far enough: turn now (the rest of this push and its momentum are spent).
+      if (Math.abs(wheelDx) > width() * 0.35 && !atBookEnd(dir)) {
+        wheelSpent = true;
+        settle(dir);
       }
-    });
+    }, { passive: false });
     doc.addEventListener("pointercancel", () => {
       const start = touchStart;
       touchStart = null;
