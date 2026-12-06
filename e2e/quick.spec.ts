@@ -391,7 +391,7 @@ async function pageMetrics(page: Page) {
 
 /** A vertical drag across the page, using a real touch when the profile has one. */
 async function dragVertical(page: Page) {
-  const box = (await page.locator("iframe").boundingBox())!;
+  const box = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const x = box.x + box.width / 2;
   const y1 = box.y + box.height * 0.72;
   const y2 = box.y + box.height * 0.28;

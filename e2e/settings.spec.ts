@@ -22,7 +22,7 @@ async function openChapter(page: Page, chapter = /CHAPTER VII\./) {
   await openBook(page, "Pride and Prejudice");
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByTestId("toc").getByRole("button", { name: chapter }).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("entailed");
   await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
 }
 
@@ -330,7 +330,7 @@ test("brightness dims below the screen's minimum, over everything, without block
   await expect(page.getByTestId("settings")).toHaveCount(0);
 
   // A real tap on the right edge of the page still turns it.
-  const frame = (await page.locator("iframe").boundingBox())!;
+  const frame = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const before = await page.getByTestId("page-label").textContent();
   const x = frame.x + frame.width * 0.9;
   const y = frame.y + frame.height * 0.5;

@@ -44,7 +44,7 @@ const card = (page: Page) => page.getByRole("button", { name: TITLE }).first();
 async function opens(page: Page) {
   await card(page).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("Slow", { timeout: 20_000 });
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("Slow", { timeout: 20_000 });
   await page.getByRole("button", { name: "Library", exact: true }).click();
   await expect(card(page)).toBeVisible();
 }

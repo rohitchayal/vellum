@@ -170,7 +170,7 @@ test("iPad: the Pencil opens a figure and draws on it; fingers are palms; marker
 
   // Kept across a reload; reopening shows the same drawing.
   await page.reload();
-  if (await page.getByText("Systems Sketches").first().isVisible().catch(() => false) && !(await page.locator("iframe").count())) await openBook(page, "Systems Sketches");
+  if (await page.getByText("Systems Sketches").first().isVisible().catch(() => false) && !(await page.locator("iframe[data-testid=page]").count())) await openBook(page, "Systems Sketches");
   const again = await findFigure(page);
   await expect.poll(() => inked(page).then((state) => state?.inked)).toBe(true);
   await pressInFrame(page, again.x, again.y, "pen");
@@ -179,7 +179,7 @@ test("iPad: the Pencil opens a figure and draws on it; fingers are palms; marker
 
   // Dark theme: the picture stays on white paper; the tools follow the theme.
   await darkTheme(page);
-  if (!(await page.locator("iframe").count())) await openBook(page, "Systems Sketches");
+  if (!(await page.locator("iframe[data-testid=page]").count())) await openBook(page, "Systems Sketches");
   const dark = await findFigure(page);
   await page.screenshot({ path: `${SHOTS}/ipad_reader_figure_dark.png` });
   await pressInFrame(page, dark.x, dark.y, "pen");
@@ -264,7 +264,7 @@ test("iPhone: tap a figure; a finger draws only in Draw mode; double tap and pin
   await expect.poll(async () => (await status(page)).figureInk, { timeout: 20_000 }).toBe(1);
 
   await darkTheme(page);
-  if (!(await page.locator("iframe").count())) await openBook(page, "Systems Sketches");
+  if (!(await page.locator("iframe[data-testid=page]").count())) await openBook(page, "Systems Sketches");
   const dark = await findFigure(page);
   await tapPoint(page, dark.x, dark.y);
   await expect(viewer).toBeVisible();
@@ -317,7 +317,7 @@ test("laptop: click a figure, draw with the mouse, undo/redo keys, clear and und
   await expect.poll(async () => (await status(page)).figureInk, { timeout: 20_000 }).toBe(1);
 
   await darkTheme(page);
-  if (!(await page.locator("iframe").count())) await openBook(page, "Systems Sketches");
+  if (!(await page.locator("iframe[data-testid=page]").count())) await openBook(page, "Systems Sketches");
   const dark = await findFigure(page);
   await page.waitForTimeout(700);
   await page.mouse.click(dark.x, dark.y);

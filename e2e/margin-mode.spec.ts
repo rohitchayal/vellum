@@ -155,7 +155,7 @@ test("iPad: margin mode, Pencil in the margins and over the text, eraser, undo, 
   await tap(page, page.getByTestId("settings").getByRole("button", { name: "Done" }));
 
   const at = await turnTo(page, PHRASE);
-  const frameBox = (await page.locator("iframe").boundingBox())!;
+  const frameBox = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const leftMargin = frameBox.x + on.padLeft;
   // Margin note: "NB" beside the line, and an arrow to it. Over the text: a ring round the phrase.
   await write(page, wordStrokes("IDEA", frameBox.x + 14, at.y - 4, 24));
@@ -259,7 +259,7 @@ test("iPad: dark page, ink stays readable (plain ink follows the text colour, sc
   await tap(page, page.getByTestId("margin-mode"));
   await expect.poll(async () => (await frameState(page)).margin).toBe(true);
   const at = await turnTo(page, PHRASE);
-  const frameBox = (await page.locator("iframe").boundingBox())!;
+  const frameBox = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const on = await frameState(page);
   await write(page, wordStrokes("IDEA", frameBox.x + 14, at.y - 4, 24));
   await page.waitForTimeout(2800);
@@ -340,7 +340,7 @@ test("iPhone: no margin mode, even when it was stored on; text size changes free
   expect(await page.evaluate(() => localStorage.getItem("vellum:margin-mode"))).toBe("1"); // left as it was, just ignored
   // Fingers turn pages as always.
   const before = await page.getByTestId("page-label").textContent();
-  const box = (await page.locator("iframe").boundingBox())!;
+  const box = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   await page.touchscreen.tap(box.x + box.width - 10, box.y + box.height / 2);
   await expect(page.getByTestId("page-label")).not.toHaveText(before!);
 });
@@ -378,7 +378,7 @@ test("a note written on the iPad syncs: another iPad shows it beside the same li
   await tap(ipad.page, ipad.page.getByTestId("margin-mode"));
   await expect.poll(async () => (await frameState(ipad.page)).margin).toBe(true);
   const at = await turnTo(ipad.page, PHRASE);
-  const box = (await ipad.page.locator("iframe").boundingBox())!;
+  const box = (await ipad.page.locator("iframe[data-testid=page]").boundingBox())!;
   const on = await frameState(ipad.page);
   await write(ipad.page, wordStrokes("IDEA", box.x + 14, at.y - 4, 24));
   await ipad.page.waitForTimeout(2800);

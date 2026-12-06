@@ -203,13 +203,16 @@ async function swipe(page: Page, from: number, to: number, release = true) {
     const w = doc.documentElement.clientWidth;
     const init = { pointerType: "touch", isPrimary: true, pointerId: 17, bubbles: true, cancelable: true, clientY: 260 };
     const scroller = doc.getElementById("scroller")!;
-    const start = scroller.scrollLeft;
+    const flow = doc.getElementById("flow")!;
+    // How far the page has moved: the turn's scroll position less the flow's live transform while the finger is down.
+    const at = () => scroller.scrollLeft - (new DOMMatrixReadOnly(getComputedStyle(flow).transform === "none" ? undefined : getComputedStyle(flow).transform).m41 || 0);
+    const start = at();
     doc.body.dispatchEvent(new PointerEvent("pointerdown", { ...init, clientX: w * from }));
     const mids: number[] = [];
     for (let i = 1; i <= 10; i++) {
       doc.body.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: w * (from + ((to - from) * i) / 10) }));
       await new Promise((resolve) => setTimeout(resolve, 16));
-      mids.push(scroller.scrollLeft - start);
+      mids.push(at() - start);
     }
     if (release) doc.body.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: w * to }));
     return { mids, width: w };
@@ -242,7 +245,7 @@ test("3 · Books: the page follows a swipe and settles; taps turn too; long pres
   await expect(label).toHaveText(held!);
   await page.keyboard.press("Escape");
   // Edge tap still turns.
-  const frame = (await page.locator("iframe").boundingBox())!;
+  const frame = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   await tapAt(page, info, frame.x + frame.width * 0.92, frame.y + frame.height * 0.5);
   await expect(label).not.toHaveText(held!);
 
@@ -325,11 +328,11 @@ test.describe("chrome", () => {
     await expect(page.locator(".reader-foot")).not.toHaveClass(/shown/);
     if (phone(info) || pad(info)) await settle(page), await page.screenshot({ path: `${shots}/fix_reading_${name(info)}.png` });
     // The text does not move when the chrome comes and goes (no reflow).
-    const frameBefore = (await page.locator("iframe").boundingBox())!;
+    const frameBefore = (await page.locator("iframe[data-testid=page]").boundingBox())!;
     const frame = frameBefore;
     await tapAt(page, info, frame.x + frame.width / 2, frame.y + frame.height / 2);
     await expect(bar).toHaveClass(/shown/);
-    expect((await page.locator("iframe").boundingBox())!.y).toBe(frameBefore.y);
+    expect((await page.locator("iframe[data-testid=page]").boundingBox())!.y).toBe(frameBefore.y);
     // A page turn sends it away again.
     await page.keyboard.press("ArrowRight");
     await expect(bar).not.toHaveClass(/shown/);

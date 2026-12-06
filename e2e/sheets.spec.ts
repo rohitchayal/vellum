@@ -165,7 +165,7 @@ test("scroll lock: a book's note sheet holds the page (no scroll, no page turn),
     await expect(page.getByTestId("note-backdrop")).toBeVisible();
     await page.waitForTimeout(600);
     // Gestures on the page above the sheet are cancelled (inside the book's frame too), and no swipe turns the page.
-    const frame = (await page.locator("iframe").boundingBox())!;
+    const frame = (await page.locator("iframe[data-testid=page]").boundingBox())!;
     const card = (await pop.boundingBox())!;
     const y = Math.max(frame.y + 4, Math.min(card.y - 6, frame.y + 20));
     const outer = await gestureBlocked(page, frame.x + frame.width / 2, card.y + 40);
@@ -223,7 +223,7 @@ test("scroll lock: an article does not scroll behind its kept passage, and keeps
   if (touch(info)) await comment.tap(); else await comment.click();
   await page.waitForTimeout(400);
   const before = await top();
-  const frame = (await page.locator("iframe").boundingBox())!;
+  const frame = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   if (touch(info)) {
     const inner = await gestureBlocked(page, frame.x + frame.width / 2, frame.y + 30, true);
     expect(inner.touch).toBe(true);
@@ -241,7 +241,7 @@ test("keyboard: the note sheet sits on the keyboard, the field stays in view, no
   await openPride(page);
   await openNote(page, info);
   await page.waitForTimeout(600);
-  const frameBefore = (await page.locator("iframe").boundingBox())!;
+  const frameBefore = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const kb = phone(info) ? 336 : 400;
   await keyboard(page, kb);
   await page.waitForTimeout(450);
@@ -261,7 +261,7 @@ test("keyboard: the note sheet sits on the keyboard, the field stays in view, no
   expect(field.y).toBeGreaterThanOrEqual(quote.y + quote.height - 1);
   expect(field.y + 40).toBeLessThanOrEqual(keyTop);
   // The page behind did not move (no slide, no jump).
-  const frameAfter = (await page.locator("iframe").boundingBox())!;
+  const frameAfter = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   expect(Math.abs(frameAfter.y - frameBefore.y)).toBeLessThanOrEqual(1);
   expect(await page.locator(".frame-wrap").getAttribute("data-shift")).toBeNull();
   await page.keyboard.type("Typed with the keyboard up");

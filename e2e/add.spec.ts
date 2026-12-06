@@ -51,7 +51,7 @@ test("an article and a book opened via /add land in the Library, and a bad addre
     release();
     await loading;
     await expect(phone.page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 30_000 });
-    await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText("Slow", { timeout: 20_000 });
+    await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("Slow", { timeout: 20_000 });
     expect(new URL(phone.page.url()).pathname).toMatch(/^\/read\/a-/);
     await phone.page.waitForTimeout(400);
     await phone.page.screenshot({ path: `${SHOTS}/iphone-add-article.png` });

@@ -21,7 +21,7 @@ async function openChapter(page: Page, chapter = /CHAPTER VII\./) {
   await openBook(page, "Pride and Prejudice");
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByTestId("toc").getByRole("button", { name: chapter }).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("entailed");
   await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
 }
 

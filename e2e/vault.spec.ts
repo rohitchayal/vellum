@@ -237,7 +237,7 @@ test("articles: add a link, read it in the same reader, keep a passage", async (
   await page.getByTestId("link-form").getByRole("button", { name: "Open" }).click();
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 15_000 });
   await expect(page.getByTestId("page-label")).toHaveText(/\d+%/);
-  const flow = page.frameLocator("iframe").locator("#flow");
+  const flow = page.frameLocator("iframe[data-testid=page]").locator("#flow");
   await expect(flow).toContainText("rarest and purest form of generosity");
   await expect(flow).toContainText("The Quiet Art of Attention");
   await expect(flow).not.toContainText("Subscribe");
@@ -321,7 +321,7 @@ test("jump-back lands inside a long chapter's later window, and pages turn acros
   await page.keyboard.press("Escape");
   for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowLeft");
   await expect(page.locator(".chapter")).toHaveText("Chapter 1");
-  await expect(page.frameLocator("iframe").locator("#flow")).not.toContainText("passage 118.");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).not.toContainText("passage 118.");
 
   await page.goto("/");
   await page.getByRole("button", { name: "Vault" }).click();
@@ -333,7 +333,7 @@ test("jump-back lands inside a long chapter's later window, and pages turn acros
   // Reopening from the library resumes at the same place.
   await page.getByRole("button", { name: "Library", exact: true }).click();
   await openBook(page, "Emma");
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("passage 118.");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("passage 118.");
   console.log(`LONG ${info.project.name} page=${keptPage}`);
 });
 

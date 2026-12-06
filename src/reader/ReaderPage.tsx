@@ -120,6 +120,12 @@ function useKeyboardInset() {
 
 /** How long the reading chrome stays up after the last touch. */
 export const CHROME_HIDE_MS = 3000;
+/**
+ * Devices with the slide paging (the page follows the finger, chapters slide in ready-made, nothing pans vertically).
+ * Shipped one device at a time: iPad first.
+ */
+const slidePaging = () => isIPad();
+const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
 }
@@ -249,7 +255,7 @@ export function ReaderPage({
   const dismissedAt = useRef(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; crossTo: (delta: number) => Promise<void>; touched: () => void; readyPeek: (dir: number) => HTMLIFrameElement | null; showPeek: (el: HTMLIFrameElement | null) => void; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -259,6 +265,21 @@ export function ReaderPage({
   const narrow = useNarrow();
   const coarse = useCoarse();
   const phone = usePhone();
+  // Touch devices: the first page of the next window and the last page of the previous one are laid out ahead in two
+  // hidden frames ("peeks"), so a swipe across a chapter boundary slides the real next page in: no blank frame, no jump.
+  const slideMode = slidePaging() && !article;
+  const usePeeks = slideMode;
+  const peekNextRef = useRef<HTMLIFrameElement>(null);
+  const peekPrevRef = useRef<HTMLIFrameElement>(null);
+  const peekClipRef = useRef<HTMLDivElement>(null);
+  const peeks = useRef<Record<number, { key: string; ready: boolean } | undefined>>({});
+  const peekTimer = useRef(0);
+  const touchedAt = useRef(-1e9); // last touch on the page (peeks wait for the reader to be still)
+  // A turn across a window boundary is loading the next window out of sight (the peek, if any, stands in for it).
+  const crossingRef = useRef(false);
+  const [crossing, setCrossing] = useState(false);
+  // The book has been shown once: later chapter loads never bring the reading chrome back by themselves.
+  const openedOnce = useRef(false);
   const keyboard = useKeyboardInset();
   const layout = useRef({ column: 1, gap: COLUMN_GAP, chars: 1 });
   const cache = useRef(new Map<number, string>());
@@ -377,6 +398,7 @@ export function ReaderPage({
         void remember(c.spineIndex, offsetAt(target, measured.pages), chapterTitle, layout.current.chars, { auto: true });
         onlyIfResized = false;
       } while (reflowAgain.current);
+      schedulePeeks(200);
     };
     reflowing.current = run().finally(() => { reflowing.current = null; });
     return reflowing.current;
@@ -495,6 +517,14 @@ export function ReaderPage({
   // menu is gone and a modest gap is enough. The side is fixed per selection so
   // a streaming answer grows in place instead of flipping over the text.
   const popSide = useRef<{ key: string; below: boolean } | null>(null);
+  // The popover glides between places only after its first placement has been painted (it never slides in from off-screen).
+  const [popSettled, setPopSettled] = useState(false);
+  useEffect(() => {
+    if (!popPos) { setPopSettled(false); return; }
+    if (popSettled) return;
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setPopSettled(true)));
+    return () => cancelAnimationFrame(id);
+  }, [Boolean(popPos)]);
   useLayoutEffect(() => {
     if (!selection) {
       if (shiftRef.current) { shiftRef.current = 0; setShift(0); }
@@ -796,7 +826,9 @@ export function ReaderPage({
     setChapterTitle(title);
     setSpineIndex(index);
     anchorRef.current = null;
-    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en", article);
+    // Books: the frame stays out of sight until its pages are measured and placed (no flash of unpaged text).
+    if (!article) frame.style.visibility = "hidden";
+    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en", article, slideMode);
     setReady(false);
     await new Promise<void>((resolve) => {
       let tries = 0;
@@ -843,7 +875,11 @@ export function ReaderPage({
           setPage(nextPageFinal);
           apply(frame, index);
           setReady(true);
+          openedOnce.current = true;
+          // A boundary turn reveals the frame itself, in the same frame as the peek leaves (see crossTo).
+          if (!crossingRef.current) frame.style.visibility = "";
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };
+          schedulePeeks();
           placedAt.current = performance.now();
         userScrolled.current = false;
           void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length, { auto: opening.current });
@@ -857,6 +893,136 @@ export function ReaderPage({
     });
   }
 
+
+  /** The window next to this one (dir 1: the one after, -1: the one before; chunk -1 is a chapter's last window). */
+  function peekTarget(dir: number): { spine: number; chunk: number; last: boolean } | null {
+    const c = chunk.current;
+    if (dir > 0) {
+      if (c.index < c.count - 1) return { spine: c.spineIndex, chunk: c.index + 1, last: false };
+      if (c.spineIndex < book.spine.length - 1) return { spine: c.spineIndex + 1, chunk: 0, last: false };
+      return null;
+    }
+    if (c.index > 0) return { spine: c.spineIndex, chunk: c.index - 1, last: true };
+    if (c.spineIndex > 0) return { spine: c.spineIndex - 1, chunk: -1, last: true };
+    return null;
+  }
+
+  /** Everything a peek's look depends on: a peek laid out for other settings or another frame size is not used. */
+  function peekKey(t: { spine: number; chunk: number; last: boolean }): string {
+    const frame = frameRef.current;
+    return `${book.id}|${t.spine}|${t.chunk}|${t.last}|${frame?.clientWidth}x${frame?.clientHeight}|${window.innerWidth > window.innerHeight}|${highlightsRef.current.length}|${JSON.stringify(prefsRef.current)}`;
+  }
+
+  function placePeekClip() {
+    const frame = frameRef.current;
+    const clip = peekClipRef.current;
+    if (!frame || !clip) return;
+    clip.style.left = `${frame.offsetLeft}px`;
+    clip.style.top = `${frame.offsetTop}px`;
+    clip.style.width = `${frame.offsetWidth}px`;
+    clip.style.height = `${frame.offsetHeight}px`;
+  }
+
+  /** Lay out the page next to this one in its hidden frame, exactly as the reader would show it. */
+  async function buildPeek(dir: number) {
+    const el = dir > 0 ? peekNextRef.current : peekPrevRef.current;
+    const t = peekTarget(dir);
+    if (!el || !t) { peeks.current[dir] = undefined; return; }
+    const key = peekKey(t);
+    if (peeks.current[dir]?.key === key) return;
+    peeks.current[dir] = { key, ready: false };
+    const current = () => peeks.current[dir]?.key === key;
+    placePeekClip();
+    const parts = await chapterParts(t.spine).catch(() => null);
+    if (!parts || !current()) return;
+    const partIndex = t.chunk < 0 ? parts.chunks.length - 1 : t.chunk;
+    const part = parts.chunks[partIndex];
+    if (!part) return;
+    const prefs = prefsRef.current;
+    await new Promise<void>((resolve) => {
+      el.onload = () => resolve();
+      el.srcdoc = readerDocument(part.html, prefs, true, "en", false, true);
+    });
+    const doc = el.contentDocument;
+    if (!doc || !current()) return;
+    tidyDocument(doc, { first: partIndex === 0, title: book.spine[t.spine]?.title || `Chapter ${t.spine + 1}`, article: false });
+    applyPrefs(el, prefs);
+    // See-through: while it slides in beside the current page it must not cover that page's own margin.
+    const clear = doc.createElement("style");
+    clear.textContent = "html,body{background:transparent !important;}";
+    doc.head.appendChild(clear);
+    await fontsSettled(el, prefs, 1500);
+    if (!current()) return;
+    const measured = layoutFrame(el);
+    showPage(el, t.last ? measured.pages - 1 : 0, measured.column, measured.gap);
+    const root = doc.getElementById("flow");
+    if (root) {
+      const ranges = highlightsRef.current
+        .filter((item) => item.spineIndex === t.spine)
+        .map((item) => rangeFromOffsets(root, item.start - part.textStart, item.end - part.textStart))
+        .filter((range): range is Range => Boolean(range) && !range!.collapsed);
+      paintHighlights(el, ranges);
+    }
+    peeks.current[dir] = { key, ready: true };
+  }
+
+  /** Lay out both neighbours a moment after a window is placed (touch devices only; never on the open's own path). */
+  function schedulePeeks(delay = 260) {
+    if (!usePeeks) return;
+    window.clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(async () => {
+      // Never lay a peek out while a finger is on the page or a page is sliding: that work would cost frames.
+      if (crossingRef.current || !frameRef.current || performance.now() - touchedAt.current < 250 || document.getAnimations().length) { schedulePeeks(160); return; }
+      try {
+        await buildPeek(1);
+        await buildPeek(-1);
+      } catch { /* a peek is an optimisation: a boundary turn without one still works */ }
+    }, delay);
+  }
+
+  /** The peek frame for the page beside this one, when it is laid out for the current settings; otherwise null. */
+  function readyPeek(dir: number): HTMLIFrameElement | null {
+    if (!usePeeks || crossingRef.current) return null;
+    const t = peekTarget(dir);
+    const state = peeks.current[dir];
+    if (!t || !state?.ready || state.key !== peekKey(t)) return null;
+    placePeekClip();
+    return dir > 0 ? peekNextRef.current : peekPrevRef.current;
+  }
+
+  function showPeek(el: HTMLIFrameElement | null) {
+    peekClipRef.current?.classList.toggle("on", Boolean(el));
+    for (const node of [peekNextRef.current, peekPrevRef.current]) {
+      if (!node) continue;
+      node.classList.toggle("on", node === el);
+      if (node !== el) node.style.transform = "";
+    }
+  }
+
+  /**
+   * Finish a turn across a window boundary. The frame loads the next window out of sight while the peek (already
+   * showing that exact page) stands in; the frame comes back and the peek leaves in the same painted frame.
+   */
+  async function crossTo(delta: number) {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const covered = Boolean(peekClipRef.current?.classList.contains("on"));
+    crossingRef.current = true;
+    setCrossing(true);
+    frame.style.visibility = "hidden";
+    try {
+      await turn(delta);
+    } finally {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      frame.style.visibility = "";
+      showPeek(null);
+      crossingRef.current = false;
+      setCrossing(false);
+      if (!covered && !reducedMotion()) frame.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
+      peeks.current = {};
+      schedulePeeks();
+    }
+  }
 
   /** Which spine item a link's file path means (percent-escapes and case are forgiven; a bare file name is enough when unique). */
   function spineIndexFor(path: string): number {
@@ -1102,36 +1268,116 @@ export function ReaderPage({
     // held still never becomes a swipe, and a live text selection turns swiping off.
     const scroller = doc.getElementById("scroller")!;
     const scrolling = isScrolling(frame);
-    let touchStart: { x: number; y: number; t: number; id: number; base: number; swiping: boolean; samples: [number, number][] } | null = null;
+    let touchStart: { x: number; y: number; t: number; id: number; swiping: boolean; samples: [number, number][] } | null = null;
     let tapHandled = 0;
-    let settle = 0;
     const width = () => doc.documentElement.clientWidth;
     const step = () => layout.current.column + layout.current.gap;
-    const animateTo = (target: number, done: () => void) => {
-      cancelAnimationFrame(settle);
-      const from = scroller.scrollLeft;
-      const started = performance.now();
-      const duration = Math.min(260, 120 + Math.abs(target - from) * 0.35);
-      const tick = (now: number) => {
-        const t = Math.min(1, (now - started) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        scroller.scrollLeft = from + (target - from) * eased;
-        if (t < 1) settle = requestAnimationFrame(tick);
-        else done();
+    // The page moves with a compositor transform on the flow (never scrollLeft while the finger is down), so a drag
+    // repaints nothing. scrollLeft is changed once, when a turn is committed, in the same frame the transform goes.
+    let offset = 0;
+    let peek: HTMLIFrameElement | null = null;
+    let peekDir = 0;
+    let anims: Animation[] = [];
+    let commit: (() => void) | null = null;
+    const tx = (x: number) => (x ? `translate3d(${x}px,0,0)` : "");
+    const setOffset = (x: number) => {
+      offset = x;
+      root.style.transform = tx(x);
+      if (peek) peek.style.transform = `translate3d(${peekDir * step() + x}px,0,0)`;
+    };
+    const usePeek = (dir: number) => {
+      const el = dir ? live.current.readyPeek(dir) : null;
+      if (el === peek) return;
+      peek = el;
+      peekDir = el ? dir : 0;
+      live.current.showPeek(el);
+    };
+    // Touch screens keep the page on its own compositor layer (iOS text is greyscale-antialiased either way), so the first
+    // frame of a swipe never pays for creating it. Mouse-and-keyboard screens never move the flow, so never promote it.
+    const promote = (on: boolean) => { root.style.willChange = slideMode && (on || !scrolling) ? "transform" : ""; };
+    promote(false);
+    /** Slide to `target` (px), then run `done` (the commit). A new touch finishes a running slide at once. */
+    const slide = (target: number, done: () => void, quick = false) => {
+      finishSlide();
+      const from = offset;
+      const finish = () => {
+        if (commit !== finish) return;
+        commit = null;
+        setOffset(target);
+        for (const anim of anims) anim.cancel();
+        anims = [];
+        done();
       };
-      settle = requestAnimationFrame(tick);
+      commit = finish;
+      if (reducedMotion() || Math.abs(target - from) < 1) { finish(); return; }
+      const remaining = Math.abs(target - from) / Math.max(1, step());
+      const duration = Math.round((quick ? 240 : 300) * Math.min(1, Math.max(0.4, remaining)));
+      const timing: KeyframeAnimationOptions = { duration, easing: "cubic-bezier(.22,.7,.3,1)", fill: "forwards" };
+      anims = [root.animate([{ transform: tx(from) || "none" }, { transform: tx(target) || "none" }], timing)];
+      if (peek) anims.push(peek.animate([{ transform: `translate3d(${peekDir * step() + from}px,0,0)` }, { transform: `translate3d(${peekDir * step() + target}px,0,0)` }], timing));
+      anims[0].onfinish = finish;
+      // Safety: a hidden or throttled document may never finish its animation.
+      window.setTimeout(finish, duration + 120);
+    };
+    function finishSlide() { commit?.(); }
+    /** Within the window: the next page is already beside this one. */
+    const commitWithin = (delta: number, next: number) => () => {
+      scroller.scrollLeft = next * step();
+      setOffset(0);
+      promote(false);
+      void live.current.turn(delta);
+    };
+    /** Across a window boundary: the peek now shows the new page; the frame loads it underneath. */
+    const commitCross = (delta: number) => () => {
+      peek = null;
+      peekDir = 0;
+      void live.current.crossTo(delta).finally(() => {
+        if (frame.contentDocument !== doc) return; // the new window replaced this document
+        setOffset(0);
+        promote(false);
+      });
+    };
+    const atBookEnd = (dir: number) => dir > 0
+      ? pageRef.current >= pagesRef.current - 1 && chunk.current.index >= chunk.current.count - 1 && spineIndexRef.current >= book.spine.length - 1
+      : pageRef.current <= 0 && chunk.current.index === 0 && spineIndexRef.current === 0;
+    /** A tap turn on a touch screen slides like a short swipe; keys and clicks elsewhere turn at once. */
+    const slideTurn = (delta: number) => {
+      if (!slideMode || reducedMotion()) { void live.current.turn(delta); return; }
+      finishSlide();
+      if (frame.contentDocument !== doc) return;
+      const next = pageRef.current + delta;
+      if (next >= 0 && next < pagesRef.current) {
+        promote(true);
+        slide(-delta * step(), commitWithin(delta, next), true);
+        return;
+      }
+      if (atBookEnd(delta)) return;
+      usePeek(delta);
+      if (!peek) { void live.current.crossTo(delta); return; }
+      promote(true);
+      setOffset(0);
+      slide(-delta * step(), commitCross(delta), true);
     };
     const selecting = () => Boolean(doc.getSelection()?.toString().trim());
+    // A press that began while a popup or a selection was open only closes it: it never turns the page, opens a link
+    // or a kept passage. Page turns come from a swipe, or from a tap when nothing is open.
+    let pressHadPopup = false;
+    let dismissedAt = -1e9; // when a tap last closed a popup: the same tap's late events must not also act
     doc.addEventListener("pointerdown", (event) => {
+      pressHadPopup = live.current.hasSelection() || selecting();
+      live.current.touched();
       // A real new press on the page can dismiss again; leftover clicks have no new pointerdown.
       if (event.pointerType === "touch" || event.pointerType === "pen") ignoreIframeClick = false;
       if (event.pointerType !== "touch" || !event.isPrimary) return;
-      cancelAnimationFrame(settle);
-      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, base: pageRef.current * step(), swiping: false, samples: [[event.clientX, performance.now()]] };
+      finishSlide();
+      if (frame.contentDocument !== doc) return;
+      if (!scrolling && slideMode) promote(true); // ready on the compositor before the first move
+      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, swiping: false, samples: [[event.clientX, performance.now()]] };
     });
     doc.addEventListener("pointermove", (event) => {
       const start = touchStart;
       if (!start || event.pointerId !== start.id || scrolling) return;
+      live.current.touched();
       // A sheet is open over the page: the page stays put (a tap outside still closes the sheet).
       if (isScrollLocked()) return;
       const dx = event.clientX - start.x;
@@ -1141,24 +1387,26 @@ export function ReaderPage({
         if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2 || selecting() || performance.now() - start.t > 600) return;
         start.swiping = true;
         if (live.current.hasSelection()) live.current.closeSelection();
-        live.current.setChrome(false);
       }
       event.preventDefault();
       start.samples.push([event.clientX, performance.now()]);
       if (start.samples.length > 6) start.samples.shift();
       const page = pageRef.current;
-      const atStart = page <= 0 && chunk.current.index === 0 && spineIndexRef.current === 0;
-      const atEnd = page >= pagesRef.current - 1 && chunk.current.index >= chunk.current.count - 1 && spineIndexRef.current >= book.spine.length - 1;
-      // Past the first or last page of the window the page resists, then the next window opens on release.
-      const edge = (dx > 0 && page <= 0) || (dx < 0 && page >= pagesRef.current - 1);
-      const follow = edge ? dx * (atStart || atEnd ? 0.12 : 0.3) : dx;
-      scroller.scrollLeft = start.base - follow;
+      const dir = dx < 0 ? 1 : -1;
+      // Past the first or last page of the window the next window's page (laid out ahead) comes in with the finger;
+      // without one ready, or at either end of the book, the page resists.
+      const edge = (dir > 0 && page >= pagesRef.current - 1) || (dir < 0 && page <= 0);
+      if (edge && !atBookEnd(dir)) usePeek(dir);
+      else usePeek(0);
+      const follow = !edge || peek ? dx : dx * (atBookEnd(dir) ? 0.12 : 0.3);
+      setOffset(follow);
     }, { passive: false });
-    // iOS: keep the browser from claiming a horizontal drag once it is a page swipe.
+    // iOS: no touchmove in a book may scroll anything (the first one decides). A live selection's handles still move.
     doc.addEventListener("touchmove", (event) => {
       if (scrolling) return; // articles still scroll vertically
-      if (selecting()) return;
-      // Books: once this is a page swipe, or a clearly vertical drag, keep the document still.
+      if (selecting() && !touchStart?.swiping) return;
+      if (slideMode) { if (event.cancelable) event.preventDefault(); return; }
+      // Devices not yet on the slide paging: once this is a page swipe, or a clearly vertical drag, keep the document still.
       if (touchStart?.swiping) { event.preventDefault(); return; }
       if (touchStart && event.touches.length === 1) {
         const dy = Math.abs(event.touches[0].clientY - touchStart.y);
@@ -1182,36 +1430,50 @@ export function ReaderPage({
         const next = pageRef.current + delta;
         if (delta && next >= 0 && next < pagesRef.current) {
           // Within the window: finish the slide, then commit the turn (no jump).
-          animateTo(next * step(), () => void live.current.turn(delta));
-        } else if (delta) {
-          animateTo(start.base, () => void live.current.turn(delta));
+          usePeek(0);
+          slide(-delta * step(), commitWithin(delta, next));
+        } else if (delta && peek && peekDir === delta) {
+          // Across a boundary with the next page already laid out: it slides fully in, and stays while the frame loads.
+          slide(-delta * step(), commitCross(delta));
+        } else if (delta && !atBookEnd(delta) && !slideMode) {
+          // Devices not yet on the slide paging: spring back, then open the next window (as before).
+          slide(0, () => { usePeek(0); promote(false); void live.current.turn(delta); });
+        } else if (delta && !atBookEnd(delta)) {
+          // No peek ready (settings just changed): the page slides away and the next window fades in.
+          usePeek(0);
+          slide(-delta * step(), commitCross(delta), true);
         } else {
-          animateTo(start.base, () => undefined);
+          slide(0, () => { usePeek(0); promote(false); });
         }
         return;
       }
+      if (!commit) promote(false);
       if (selecting()) return;
       if (Math.hypot(dx, dy) < 10 && held < 400) {
         tapHandled = performance.now();
-        tapAt(event.clientX, event.clientY);
+        tapAt(event.clientX, event.clientY, true);
       }
     });
     doc.addEventListener("pointercancel", () => {
       const start = touchStart;
       touchStart = null;
-      if (start?.swiping) animateTo(start.base, () => undefined);
+      if (start?.swiping) slide(0, () => { usePeek(0); promote(false); });
+      else if (!commit) promote(false);
     });
-    const tapAt = (x: number, y: number) => {
+    const tapAt = (x: number, y: number, pressed = false) => {
       // iOS can deliver a touch over a position:fixed popover to the iframe underneath.
       if (live.current.overPop(x, y)) return;
-      if (selecting()) return;
+      if (selecting()) return; // a fresh selection (a drag that just ended) is not a tap
       if (live.current.hasSelection()) {
-        // A leftover click after a pop button (answer X) must not dismiss the chips.
-        if (ignoreIframeClick || performance.now() < ignoreOutsideUntil) return;
+        // A leftover click after a pop button (answer X) must not dismiss the chips; a real new press always does.
+        if (!pressed && (ignoreIframeClick || performance.now() < ignoreOutsideUntil)) return;
         last = "";
         live.current.closeSelection();
+        dismissedAt = performance.now();
         return;
       }
+      // The popup was open when this press began (or closed a moment ago): the tap was spent closing it.
+      if (pressHadPopup || performance.now() - dismissedAt < 350) return;
       // A link is followed inside the reader, wherever on the page it sits (even in a page-turn zone).
       const link = linkOf(doc.elementFromPoint(x, y));
       if (link) {
@@ -1231,8 +1493,8 @@ export function ReaderPage({
         return;
       }
       // Articles scroll; a tap anywhere only brings the bar back (or sends it away).
-      if (!scrolling && x < width() * 0.28) void live.current.turn(-1);
-      else if (!scrolling && x > width() * 0.72) void live.current.turn(1);
+      if (!scrolling && x < width() * 0.28) slideTurn(-1);
+      else if (!scrolling && x > width() * 0.72) slideTurn(1);
       else live.current.toggleChrome();
     };
     // Nothing in a book navigates, downloads or opens a window by itself: every link click is taken here
@@ -1255,8 +1517,12 @@ export function ReaderPage({
     }
     doc.addEventListener("click", (event) => {
       if (performance.now() - tapHandled < 600) return;
-      tapAt(event.clientX, event.clientY);
+      tapAt(event.clientX, event.clientY, event.detail > 0 && performance.now() - lastMouseDown < 1500);
     });
+    // A real mouse press in this page (a touch's compatibility mousedown/click is not one: it can land here after a pop
+    // button shrank the pop, and must not close it).
+    let lastMouseDown = -1e9;
+    doc.addEventListener("pointerdown", (event) => { if (event.pointerType === "mouse") lastMouseDown = performance.now(); }, true);
     // Keys pressed while the page has focus (after selecting) reach the reader's shortcuts.
     doc.addEventListener("keydown", (event) => {
       const copy = new KeyboardEvent("keydown", { key: event.key, code: event.code, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, bubbles: true, cancelable: true });
@@ -1810,7 +2076,7 @@ export function ReaderPage({
   }
 
   // Something open (a panel, a selection, writing) keeps the chrome up; otherwise it leaves after a few seconds.
-  const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || !ready;
+  const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || (!ready && !openedOnce.current);
   // A sheet or a kept passage's card is open: the page behind stays put (no scroll, no page turn, no rubber-band).
   const noteSheetOpen = Boolean(popPos?.sheet && saved && keptMode !== "menu");
   useScrollLock(noteSheetOpen || (coarse && Boolean(selection) && (Boolean(saved) || ask?.origin === "chip")) || (panel && narrow) || (settingsOpen && coarse));
@@ -1926,8 +2192,11 @@ export function ReaderPage({
     <div
       ref={popRef}
       data-sheet=""
-      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? " note-sheet" : ""}${saved && !menu ? " kept" : ""}`}
-      style={{ left: popPos?.left ?? -9999, top: popPos?.top ?? -9999, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight, height: popPos?.sheet ? popPos.maxHeight : undefined }}
+      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? " note-sheet" : ""}${saved && !menu ? " kept" : ""}${popSettled && !popPos?.sheet ? " settled" : ""}`}
+      // Placed with the `translate` property (composited; separate from the sheet's own transform): a new word, a growing answer or a flip glides there (no jump, no re-fade).
+      style={popPos?.sheet
+        ? { left: popPos.left, top: popPos.top, width: popPos.width, maxHeight: popPos.maxHeight, height: popPos.maxHeight }
+        : { left: 0, top: 0, translate: `${popPos?.left ?? -9999}px ${popPos?.top ?? -9999}px`, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight }}
       data-testid="chips"
       role="dialog"
       aria-label={menu ? "Kept passage" : "Ask about the selection"}
@@ -1977,7 +2246,8 @@ export function ReaderPage({
             type="button"
             className={`chip${chipAsk?.intent === chip.id ? " on" : ""}${chipAsk?.intent === chip.id && chipAsk.streaming ? " thinking" : ""}`}
             data-intent={chip.id}
-            {...activate(() => void runAsk("chip", chip.id, chip.label, selection.text))}
+            // Tapping the chip that is already answering (or answered) keeps that answer: no blank-and-refill flicker.
+            {...activate(() => { if (chipAsk?.intent === chip.id && !chipAsk.error && (chipAsk.streaming || chipAsk.answer || chipAsk.local)) return; void runAsk("chip", chip.id, chip.label, selection.text); })}
           >{chip.label}</button>
         ))}
         {saved ? null : (
@@ -2129,6 +2399,10 @@ export function ReaderPage({
 
   live.current = {
     turn,
+    crossTo,
+    touched: () => { touchedAt.current = performance.now(); },
+    readyPeek,
+    showPeek,
     closeSelection,
     openKept,
     startInk,
@@ -2211,7 +2485,13 @@ export function ReaderPage({
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
         <div className="frame-wrap" style={shift ? { top: `-${shift}px` } : undefined} data-shift={shift || undefined}>
           <iframe ref={frameRef} title={book.title} data-testid="page" sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
-          {!ready ? <div className="opening-status" data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
+          {usePeeks ? (
+            <div className="peek-clip" ref={peekClipRef} aria-hidden="true">
+              <iframe ref={peekPrevRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+              <iframe ref={peekNextRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+            </div>
+          ) : null}
+          {!ready && !crossing ? <div className={`opening-status${openedOnce.current ? " later" : ""}`} data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>

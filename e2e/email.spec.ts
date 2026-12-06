@@ -113,7 +113,7 @@ test("Settings shows the private address with Copy, and mail from the allowed se
 
   // The newsletter opens as an article in the reader, with the sender as the author and no tracking pixel.
   await tap(page, weekly.getByTestId("inbox-read"));
-  const frame = page.frameLocator("iframe");
+  const frame = page.frameLocator("iframe[data-testid=page]");
   await expect(frame.locator("#flow")).toContainText("alpha10", { timeout: 20_000 });
   await expect(frame.locator("#flow h1")).toContainText("The Weekly Letter");
   await page.waitForTimeout(400);

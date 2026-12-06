@@ -226,7 +226,7 @@ test("touch: a hung answer shows Thinking, then an error with Retry", async ({ p
 
 test("article: locked to screen width, vertical scroll only, margins unchanged", async ({ page }, info) => {
   await openOverflowArticle(page);
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText(PASSAGE);
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(PASSAGE);
   const before = await articleMetrics(page);
   expect(before.cssPad, "do not shrink MARGINS.side / #flow CSS padding").toBe("4px");
   expect(before.padLeft, "centering may add to the 4px side inset, but must not shrink it").toBe(`${before.expectedPad}px`);
@@ -244,7 +244,7 @@ test("article: locked to screen width, vertical scroll only, margins unchanged",
   const forced = await articleMetrics(page);
   expect(forced.scrollLeft).toBe(0);
 
-  const box = (await page.locator("iframe").boundingBox())!;
+  const box = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   const midX = box.x + box.width / 2;
   const midY = box.y + box.height / 2;
   await page.evaluate(({ midX, midY }) => {

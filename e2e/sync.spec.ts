@@ -77,7 +77,7 @@ async function openChapter(page: Page, chapter = /CHAPTER VII\./) {
   await openBook(page, "Pride and Prejudice");
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByTestId("toc").getByRole("button", { name: chapter }).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("entailed");
   await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/);
 }
 
@@ -408,7 +408,7 @@ test("cleared IndexedDB still opens an article from the server copy (iPhone WebK
   await phone.page.getByLabel("Article link").fill(ARTICLE);
   await phone.page.getByTestId("link-form").getByRole("button", { name: "Open" }).click();
   await expect(phone.page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
-  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
   const phrase = "The margin is where understanding happens in place";
   await bringIntoView(phone.page, phrase);
   await select(phone.page, phrase);
@@ -426,14 +426,14 @@ test("cleared IndexedDB still opens an article from the server copy (iPhone WebK
   await synced(phone.page);
   await phone.page.getByRole("button", { name: title }).first().click();
   await expect(phone.page.getByTestId("reader")).toBeVisible();
-  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
   await expect(phone.page.getByTestId("page-label")).toHaveText(/\d+%/);
   await expect(phone.page.getByText("missing from this device")).toHaveCount(0);
   await phone.page.getByRole("button", { name: "Library", exact: true }).click();
   await phone.page.getByRole("button", { name: "Vault" }).click();
   await expect(phone.page.getByTestId("vault-item")).toContainText(phrase);
   await phone.page.getByTestId("vault-item").locator(".quote").click();
-  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(phrase, { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(phrase, { timeout: 20_000 });
   await phone.context.close();
 });
 
@@ -481,7 +481,7 @@ test("an article with a source URL but no server file is re-fetched under the sa
   await expect(phone.page.getByRole("button", { name: "The Quiet Art of Attention" }).first()).toBeVisible({ timeout: 20_000 });
   await phone.page.getByRole("button", { name: "The Quiet Art of Attention" }).first().click();
   await expect(phone.page.getByTestId("reader")).toBeVisible();
-  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
   await expect(phone.page.getByText("missing from this device")).toHaveCount(0);
   await synced(phone.page);
   const after = await serverRecords(phone.page);
@@ -491,6 +491,6 @@ test("an article with a source URL but no server file is re-fetched under the sa
   await phone.page.getByRole("button", { name: "Vault" }).click();
   await expect(phone.page.getByTestId("vault-item")).toContainText(ARTICLE_PHRASE);
   await phone.page.getByTestId("vault-item").locator(".quote").click();
-  await expect(phone.page.frameLocator("iframe").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
+  await expect(phone.page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(ARTICLE_PHRASE, { timeout: 20_000 });
   await phone.context.close();
 });

@@ -50,7 +50,7 @@ describe("parseAddInput", () => {
 describe("the service worker and /add", () => {
   it("does not cache /add, and falls back to the app shell", () => {
     const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-    expect(source).toMatch(/vellum-shell-v38/);
+    expect(source).toMatch(/vellum-shell-v39/);
     expect(source).toMatch(/pathname === "\/add"/);
     expect(source).toMatch(/cache\.match\("\/index\.html"\)/);
     expect(source).not.toMatch(/cache\.put\(event\.request.*add/s);

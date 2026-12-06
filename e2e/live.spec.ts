@@ -141,7 +141,7 @@ test("live: Pride and Prejudice, every chip", async ({ page }, info) => {
   await expect(page.getByTestId("page-label")).toHaveText(/Page/, { timeout: 20_000 });
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByTestId("toc").getByRole("button", { name: /CHAPTER VII\./ }).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("entailed");
 
   const taps: Tap[] = [];
   const entail = words("was entailed, in default of heirs male, on a distant relation");
@@ -263,7 +263,7 @@ test("live: follow-up question and handwriting OCR", async ({ page }, info) => {
   await expect(page.getByTestId("page-label")).toHaveText(/Page/, { timeout: 20_000 });
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByTestId("toc").getByRole("button", { name: /CHAPTER VII\./ }).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("entailed");
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("entailed");
   const entail = words("was entailed, in default of heirs male, on a distant relation");
   await bringIntoView(page, entail);
 

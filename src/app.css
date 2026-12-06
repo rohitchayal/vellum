@@ -110,6 +110,16 @@ p, h1, h2 { margin: 0; }
 .frame-wrap { position: relative; z-index: 0; min-width: 0; min-height: 0; padding: 0 max(24px, 4vw); overflow-x: clip; }
 .frame-wrap iframe { width: 100%; height: 100%; border: 0; background: transparent; }
 .opening-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); font-size: 0.9375rem; text-align: center; pointer-events: none; }
+/* After the first open, "Opening" only shows for a slow chapter (a quick one never flashes it). */
+.opening-status.later { animation: opening-late 1ms 700ms both; }
+@keyframes opening-late { from { opacity: 0; } to { opacity: 1; } }
+/* Touch: the neighbouring page laid out ahead, over the frame's own box, slid in by a boundary swipe. Hidden (no paint) otherwise. */
+/* Parked far off the page while not sliding: WebKit still routes touches into a hidden, pointer-events:none iframe that
+   lies over the page, so it must not be over the page at all. Still laid out at the page's size, so it stays ready. */
+.peek-clip { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; visibility: hidden; z-index: 1; translate: -400vw 0; }
+.peek-clip.on { visibility: visible; translate: none; }
+.peek-clip iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; visibility: hidden; will-change: transform; }
+.peek-clip.on iframe.on { visibility: visible; }
 .add-page { background: var(--bg); }
 .add-status { flex: 1; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); font-size: 0.9375rem; text-align: center; }
 .add-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 28px; text-align: center; }
@@ -189,17 +199,23 @@ p, h1, h2 { margin: 0; }
   color: var(--read);
   border: 1px solid var(--line);
   box-shadow: 0 1px 2px var(--shadow), 0 14px 38px var(--shadow);
-  animation: pop-in 120ms ease-out;
+  /* Placed by an inline translate (see the reader); the fade-in's lift is a transform, so the two never fight.
+     Flipping above/below only changes a variable, so the animation never restarts (no flicker). */
+  --pop-dy: 4px;
+  animation: pop-in 140ms ease-out;
   -webkit-user-select: none;
   user-select: none;
   overscroll-behavior: contain;
   isolation: isolate;
   transform: translateZ(0);
   -webkit-transform: translateZ(0);
+  will-change: transform;
 }
-@keyframes pop-in { from { opacity: 0; transform: translateY(4px) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
-.pop.below { animation-name: pop-in-down; }
-@keyframes pop-in-down { from { opacity: 0; transform: translateY(-4px) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(var(--pop-dy)) translateZ(0); } to { opacity: 1; transform: translateZ(0); } }
+.pop.below { --pop-dy: -4px; }
+/* After its first placement: a new word, an answer that grows, or a flip glides (transform only, no layout). */
+.pop.settled { transition: translate 180ms cubic-bezier(.22,.7,.3,1); }
+@media (prefers-reduced-motion: reduce) { .pop { animation: none; } .pop.settled { transition: none; } }
 .pop-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop .chip { padding: 6px 11px; font-size: 0.8125rem; line-height: 1.2; color: var(--read); border-color: var(--line); }
 .pop .chip:hover { border-color: color-mix(in srgb, var(--read) 30%, transparent); }

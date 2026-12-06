@@ -11,7 +11,7 @@ export type { ThemeName } from "./prefs";
  * setting change swaps that one stylesheet in place (no reload, the DOM and its
  * highlight ranges stay), then the pages are re-measured.
  */
-export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true, lang = "en", scroll = false): string {
+export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true, lang = "en", scroll = false, slide = false): string {
   return `<!doctype html><html lang="${lang.replace(/[^A-Za-z-]/g, "") || "en"}"><head><meta charset="utf-8"><style>
     ${fontFaces()}
     html,body{margin:0;height:100%;}
@@ -27,8 +27,9 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     ${scroll
       // Articles: vertical scroll only. Clip horizontal overflow (do not change the page margins).
       ? "html,body{overflow-x:clip;overscroll-behavior-x:none;} #scroller{overflow-x:clip;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;overscroll-behavior-x:none;touch-action:pan-y;} #flow{height:auto;padding-bottom:40vh;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;}"
-      // Books: the page only moves sideways (our swipe). No vertical scroll or iOS rubber-band.
-      : "html,body{overflow:hidden;overscroll-behavior:none;touch-action:pan-x;} #scroller{overflow:hidden;overscroll-behavior:none;touch-action:pan-x;} #flow{overscroll-behavior:none;} html,body,#scroller{-webkit-overflow-scrolling:auto;}"}
+      // Books: the browser pans nothing (no vertical scroll, no iOS rubber-band, no pan that would cancel the swipe);
+      // the page moves only with our own swipe. Long press, selection handles and taps are not pans, so they still work.
+      : `html,body{overflow:hidden;overscroll-behavior:none;touch-action:${slide ? "none" : "pan-x"};} #scroller{overflow:hidden;overscroll-behavior:none;touch-action:${slide ? "none" : "pan-x"};} #flow{overscroll-behavior:none;} html,body,#scroller{-webkit-overflow-scrolling:auto;}`}
     ${dropCap ? "#flow p.dropcap::first-letter{float:left;font-size:3.05em;line-height:.78;padding:.06em .08em 0 0;font-weight:560;}" : ""}
     /* Smart layout: see tidy.ts. */
     .vblank{margin:0 !important;padding:0 !important;height:0;min-height:0;overflow:hidden;border:0;}
@@ -321,10 +322,14 @@ export function paintFlash(frame: HTMLIFrameElement, range: Range | null): void 
 /** Temporary mark for a live selection after the native range is cleared (so iOS's edit menu goes away). */
 export function paintSelection(frame: HTMLIFrameElement, range: Range | null): void {
   const doc = frame.contentDocument;
-  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void } } }) | null;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void; get?: (name: string) => unknown } } }) | null;
   if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
   if (range) view.CSS.highlights.set("vellum-sel", new view.Highlight(range));
-  else view.CSS.highlights.delete("vellum-sel");
+  else if (view.CSS.highlights.get?.("vellum-sel")) {
+    view.CSS.highlights.delete("vellum-sel");
+    // WebKit can leave a removed ::highlight painted until something else repaints: the tint stayed on the word.
+    forceHighlightPaint(doc);
+  }
 }
 
 /** The column (page) that holds the start of a range. */

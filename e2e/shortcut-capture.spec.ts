@@ -114,7 +114,7 @@ test("a capture key sends links, text and images from a Shortcut into the Vault 
   await expect(page.getByRole("button", { name: "On Slow Reading" }).first()).toBeVisible();
   await tap(page, page.getByRole("button", { name: "The Quiet Art of Attention" }).first());
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("rarest and purest form of generosity", { timeout: 20_000 });
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("rarest and purest form of generosity", { timeout: 20_000 });
   await page.goto("/");
   await tap(page, page.getByRole("button", { name: "Vault" }));
 

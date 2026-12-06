@@ -102,12 +102,12 @@ test("opens a Project Gutenberg EPUB", async ({ page }) => {
   const entries = toc.getByRole("button");
   expect(await entries.count()).toBeGreaterThan(3);
   await entries.nth(3).click();
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText(/[A-Za-z]{5,}/);
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText(/[A-Za-z]{5,}/);
   console.log(`GUTENBERG openMs ${openMs}`);
 });
 
 async function select(page: import("playwright").Page, phrase: string) {
-  await page.locator("iframe").first().waitFor();
+  await page.locator("iframe[data-testid=page]").first().waitFor();
   await page.evaluate((target) => {
     const frame = document.querySelector("iframe")!.contentDocument!;
     const root = frame.getElementById("flow")!;

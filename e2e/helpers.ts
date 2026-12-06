@@ -85,7 +85,7 @@ export async function bringIntoView(page: Page, phrase: string) {
 }
 
 export async function select(page: Page, phrase: string) {
-  await page.locator("iframe").first().waitFor();
+  await page.locator("iframe[data-testid=page]").first().waitFor();
   await page.evaluate((target) => {
     const frame = document.querySelector("iframe")!.contentDocument!;
     const walker = frame.createTreeWalker(frame.getElementById("flow")!, NodeFilter.SHOW_TEXT);

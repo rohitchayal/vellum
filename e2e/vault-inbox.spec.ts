@@ -108,7 +108,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   // The saved article opens in the reader.
   await tap(page, linkCard.getByTestId("inbox-read"));
   await expect(page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 20_000 });
-  await expect(page.frameLocator("iframe").locator("#flow")).toContainText("The Quiet Art of Attention", { timeout: 20_000 });
+  await expect(page.frameLocator("iframe[data-testid=page]").locator("#flow")).toContainText("The Quiet Art of Attention", { timeout: 20_000 });
 
   // Dark theme: the inbox, suggestions and Connected to stay legible.
   await tap(page, page.getByRole("button", { name: "Aa" }));
