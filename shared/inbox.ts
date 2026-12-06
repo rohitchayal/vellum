@@ -36,7 +36,7 @@ export function readCapture(raw: string, pasted = false): Capture | null {
   return { kind: "idea", text };
 }
 
-export type InboxInput = { kind: "quote" | "idea" | "link" | "image" | "voice"; text: string; note?: string; attribution?: string; url?: string; siteName?: string; excerpt?: string; readable?: boolean };
+export type InboxInput = { kind: "quote" | "idea" | "link" | "image" | "voice" | "file"; text: string; note?: string; attribution?: string; url?: string; siteName?: string; excerpt?: string; readable?: boolean };
 
 /** A Vault card for the inbox (synced like any highlight; it has no book, so it never opens the reader). */
 export function inboxCard(input: InboxInput, id: string, now = Date.now()): VaultItem {
@@ -47,7 +47,7 @@ export function inboxCard(input: InboxInput, id: string, now = Date.now()): Vaul
     start: 0,
     end: 0,
     text: input.text.trim(),
-    chapterTitle: input.kind === "link" ? input.siteName || "Link" : input.kind === "quote" ? "Quote" : input.kind === "image" ? "Image" : input.kind === "voice" ? "Voice note" : "Idea",
+    chapterTitle: input.kind === "link" ? input.siteName || "Link" : input.kind === "quote" ? "Quote" : input.kind === "image" ? "Image" : input.kind === "file" ? "File" : input.kind === "voice" ? "Voice note" : "Idea",
     createdAt: now,
     updatedAt: now,
     sourceTitle: "Inbox",

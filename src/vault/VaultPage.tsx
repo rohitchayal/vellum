@@ -4,6 +4,7 @@ import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, writing, isOneField, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
+import { fileUrl } from "./images";
 import { useScrollLock } from "../shell/sheet";
 import { NoteSheet } from "../shell/NoteSheet";
 import { isIPad } from "../device";
@@ -477,6 +478,18 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </figure>
       );
     }
+    if (item.kind === "file" && item.file) {
+      const kb = item.fileSize ? (item.fileSize >= 1024 * 1024 ? `${(item.fileSize / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(item.fileSize / 1024))} KB`) : "";
+      const type = /pdf/i.test(item.fileMime || item.file) ? "PDF" : (item.file.split(".").pop() || "File").slice(0, 4).toUpperCase();
+      return (
+        <div className="inbox-card file" data-testid="inbox-card" data-kind="file">
+          <a className="inbox-file" href={fileUrl(item.id, item.file)} target="_blank" rel="noopener noreferrer" data-testid="inbox-file-link">
+            <span className="inbox-file-type" aria-hidden="true">{type}</span>
+            <span className="inbox-file-text"><b>{mark(item.text)}</b><i>{[kb, item.capturedFrom ? `Shared from ${item.capturedFrom}` : ""].filter(Boolean).join(" · ")}</i></span>
+          </a>
+        </div>
+      );
+    }
     if (item.kind === "voice" && item.voice) {
       return (
         <div className="inbox-card voice-card" data-testid="inbox-card" data-kind="voice">
@@ -656,7 +669,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
-        <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
+        <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "file" ? "File" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
         {item.text ? <blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? linkLabel(item.text, item.url) : isOneField(item) ? renderComment(item.text, (text) => text) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
         {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}

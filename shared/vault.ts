@@ -30,12 +30,16 @@ export type VaultItem = {
   sourceAuthor?: string;
   sourceKind?: "book" | "article" | "inbox";
   /** Inbox cards (pasted or jotted in the Vault, not from a book): what they are. */
-  kind?: "quote" | "idea" | "link" | "image" | "voice";
+  kind?: "quote" | "idea" | "link" | "image" | "voice" | "file";
   /** A voice note: the recording (a file under the card id, kept forever) and its editable transcript. */
   voice?: VoiceNote;
   /** An image card: its file name under the card id in the file store, e.g. "image.jpg". */
   image?: string;
   imageMime?: string;
+  /** A file card (a PDF or other file shared in that the Library cannot read): its file name under the card id, type and size. */
+  file?: string;
+  fileMime?: string;
+  fileSize?: number;
   /** A JPEG copy for browsers that cannot show the original (a HEIC photo), made on an iPhone or iPad. */
   preview?: string;
   /** What the image says (read once, on tap); kept so the passage can be picked again without another call. */
@@ -84,6 +88,7 @@ export function itemLabel(item: Pick<VaultItem, "kind" | "voice">): string {
   if (item.voice || item.kind === "voice") return "Voice note";
   if (item.kind === "link") return "Link";
   if (item.kind === "image") return "Photo";
+  if (item.kind === "file") return "File";
   if (item.kind === "idea") return "Note";
   if (item.kind === "quote") return "Quote";
   return "Passage";
@@ -336,7 +341,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
     const inbox = item.bookId === INBOX_ID;
     // A one-field note: its first paragraph is the block, the paragraphs after it are child blocks (Logseq style).
     const [lead, ...more] = isOneField(item) ? item.text.replace(/\r/g, "").split(/\n[ \t]*\n/).filter((part) => part.trim()) : [item.text];
-    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(lead || "")}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(lead || "")}`];
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(lead || "")}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "file" ? `- File: ${norm(item.text)}${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(lead || "")}`];
     if (inbox) {
       const source = [item.attribution, item.work ? `*${norm(item.work)}*` : ""].filter(Boolean).join(", ");
       if (source) lines.push(`  - Source: ${norm(source)}`);

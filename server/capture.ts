@@ -4,6 +4,8 @@ import { hashColor } from "../src/spine/color";
 import { ARTICLE_FILE, articleIdFromDigest, buildArticleHtml, normalizeUrl } from "../shared/articleDoc";
 import { classify, inboxCard, type InboxInput } from "../shared/inbox";
 import type { Fields } from "../shared/sync";
+import { isAppleBooksUrl, bookShareShape } from "../shared/books";
+import { addWaitingBook, confirmBook, EpubError, importEpub, isEpub, isPdf, lookupAppleBookId, pdfImporter } from "./books";
 import { readLink, type Article } from "./article";
 import type { Store } from "./store";
 
@@ -16,6 +18,8 @@ import type { Store } from "./store";
 const PREFIX = "vc_";
 export const MAX_IMAGE = 15 * 1024 * 1024;
 const MAX_TEXT = 20_000;
+/** A book or PDF shared in can be bigger than a photo. */
+export const MAX_UPLOAD = 80 * 1024 * 1024;
 
 type TokenRow = { id: string; label: string; hash: string; created_at: number; last_used_at: number | null; uses: number; revoked_at: number | null };
 
@@ -51,7 +55,7 @@ function allow(key: string, perMinute = 20): boolean {
   return recent.length <= perMinute;
 }
 
-type Incoming = { url?: string; text?: string; note?: string; as?: string; title?: string; image?: { bytes: Uint8Array; mime: string } };
+type Incoming = { url?: string; text?: string; note?: string; as?: string; title?: string; image?: { bytes: Uint8Array; mime: string }; file?: { bytes: Uint8Array; name: string; mime: string } };
 
 /** What the bytes are, whatever the Shortcut called them: the picture formats Vellum keeps. */
 export function sniffImage(bytes: Uint8Array): string | null {
@@ -103,11 +107,14 @@ const decodeBytes = (bytes: Uint8Array): string | null => {
 const str = (value: unknown) => (typeof value === "string" ? value : Array.isArray(value) ? value.filter((v) => typeof v === "string").join("\n") : undefined);
 const first = (...values: (string | undefined)[]) => values.find((value) => value && value.trim());
 
-async function incomingFromBytes(bytes: Uint8Array, mime: string, extra: Incoming): Promise<Incoming> {
+async function incomingFromBytes(bytes: Uint8Array, mime: string, extra: Incoming, name = ""): Promise<Incoming> {
   const image = mime.startsWith("image/") ? mime : sniffImage(bytes);
   if (image) return { ...extra, image: { bytes, mime: image } };
+  if (!bytes.length) return extra;
+  // A book or a PDF (or any other file): kept whole, never read as text.
+  if (isEpub(bytes, name, mime) || isPdf(bytes)) return { ...extra, file: { bytes, name, mime } };
   const text = decodeBytes(bytes);
-  if (text === null) return extra;
+  if (text === null) return { ...extra, file: { bytes, name, mime } };
   const found = fromFileText(text);
   return { ...extra, url: extra.url || found.url, text: found.text ?? extra.text };
 }
@@ -123,6 +130,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     as: first(body.as, fromQuery.as),
     title: first(body.title, fromQuery.title),
     image: body.image,
+    file: body.file,
   });
   if (type.startsWith("image/")) {
     const bytes = new Uint8Array(await c.req.arrayBuffer());
@@ -145,7 +153,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     if (file) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const mime = (file.type || "").toLowerCase();
-      return merge(await incomingFromBytes(bytes, mime, base));
+      return merge(await incomingFromBytes(bytes, mime, base, file.name || ""));
     }
     return merge(base);
   }
@@ -163,7 +171,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
   }
   // A raw body (what "Get Contents of URL" sends with a File or Text body): text, a link file, or a picture with no honest type.
   const bytes = new Uint8Array(await c.req.arrayBuffer().catch(() => new ArrayBuffer(0)));
-  return merge(await incomingFromBytes(bytes, "", {}));
+  return merge(await incomingFromBytes(bytes, type.split(";")[0] || "", {}, q("filename") || q("name") || ""));
 }
 
 export const MIME_OF: Record<string, string> = { jpg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif" };
@@ -264,11 +272,55 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
     extra = { image: name, imageMime: MIME_OF[ext] };
   } else {
     const raw = (incoming.url || incoming.text || "").trim().slice(0, MAX_TEXT);
+    // A book file goes to the Library; the same for a PDF once the Library can read PDFs. A file is never dropped:
+    // what the Library cannot take becomes a file card in the Inbox. (A link in the same share wins over a page the phone turned into a file.)
+    if (incoming.file?.bytes.length) {
+      const { bytes, mime } = incoming.file;
+      const epub = isEpub(bytes, incoming.file.name, mime);
+      if (epub || !findLink(raw, { anyText: true })) {
+        const name = incoming.file.name || incoming.title || "";
+        if (epub) {
+          try {
+            const made = importEpub(store, bytes, now);
+            return { status: 201, body: { ok: true, id: made.id, kind: "book", existed: made.existed, ...(made.attached ? { attached: true } : {}), message: made.existed ? `Already in your Library: ${made.title}` : `Book added to your Library: ${made.title}` } };
+          } catch (error) {
+            console.warn("capture: an EPUB could not be imported, kept as a file card:", error instanceof EpubError ? error.message : "error");
+            hint = " (could not be read as a book)";
+          }
+        } else if (isPdf(bytes) && pdfImporter.current) {
+          try {
+            const made = await pdfImporter.current(store, bytes, name, now);
+            return { status: 201, body: { ok: true, id: made.id, kind: "book", existed: made.existed, message: made.existed ? `Already in your Library: ${made.title}` : `Book added to your Library: ${made.title}` } };
+          } catch (error) {
+            console.warn("capture: a PDF could not be imported, kept as a file card:", error instanceof Error ? error.message : "error");
+          }
+        }
+        const ext = epub ? "epub" : isPdf(bytes) ? "pdf" : (name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
+        const stored = `file.${ext}`;
+        store.putFile(id, stored, bytes);
+        const shown = (name || `Shared file.${ext}`).slice(0, 200);
+        input = { kind: "file", text: shown, note };
+        extra = { file: stored, fileMime: mime || (isPdf(bytes) ? "application/pdf" : epub ? "application/epub+zip" : "application/octet-stream"), fileSize: bytes.length };
+        return await keepCard(store, id, now, input, extra, from, hint);
+      }
+    }
     if (!raw) return { status: 400, body: { message: "Nothing came through. Share a link, some text or an image." } };
     // Shared text was selected somewhere else, so it reads as a quote; "as": "idea" (e.g. a dictated Shortcut) keeps it as a thought.
     // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
     // The `url` field of a Share-sheet Shortcut can hold "Page title\nhttps://…" (Firefox does): the first address in it is the link.
     const found = findLink(incoming.url ? raw : "", { anyText: true }) || findLink(incoming.url ? "" : raw);
+    // An Apple Books page, or the title and authors Apple Books shares for a book (it never shares the file): a Library entry waiting for the EPUB.
+    if (!incoming.as) {
+      const book = await appleBook(found, raw);
+      if (book) {
+        try {
+          const made = await addWaitingBook(store, book, now);
+          return { status: 201, body: { ok: true, id: made.id, kind: "book", existed: made.existed, noFile: !made.existed, message: made.existed ? `Already in your Library: ${made.title}` : `Added to your Library: ${made.title} (no file yet: add the EPUB to read it)` } };
+        } catch (error) {
+          console.warn("capture: a book entry could not be made, kept as a card:", error instanceof Error ? error.message : "error");
+        }
+      }
+    }
     let guess = found ? classify(found.url) : incoming.url ? classify(incoming.url) : classify(raw, incoming.as !== "idea");
     if (found && !incoming.title?.trim() && found.title) incoming = { ...incoming, title: found.title };
     if (!guess) return { status: 400, body: { message: "Nothing came through." } };
@@ -311,12 +363,35 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
     }
   }
 
+  return keepCard(store, id, now, input, extra, from, hint);
+}
+
+/** Write one Inbox card like a synced edit and say what it was. */
+function keepCard(store: Store, id: string, now: number, input: InboxInput, extra: Record<string, unknown>, from: string | undefined, hint: string): { status: number; body: Record<string, unknown> } {
   const card = { ...inboxCard(input, id, now), ...extra, ...(from ? { capturedFrom: from } : {}) };
   const f: Fields = {};
   for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
   store.apply([{ kind: "highlight", id, f }], now);
-  const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "quote" ? "Quote kept" : "Idea kept";
-  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), ...(hint ? { titleOnly: true } : {}), message: `${what}${hint} · in your Vault inbox` } };
+  const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "file" ? `File kept: ${input.text}` : input.kind === "quote" ? "Quote kept" : "Idea kept";
+  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), ...(extra.file ? { file: extra.file } : {}), ...(hint.includes("no link came through") ? { titleOnly: true } : {}), message: `${what}${hint} · in your Vault inbox` } };
+}
+
+/** Is this share a book? An Apple Books address, or the two-line title-and-authors shape confirmed by a lookup. Never invents one. */
+async function appleBook(found: { url: string; title: string } | null, raw: string): Promise<{ title: string; author: string; cover?: string } | null> {
+  if (found && isAppleBooksUrl(found.url)) {
+    const id = /\/id(\d+)/.exec(found.url)?.[1];
+    const looked = id ? await lookupAppleBookId(id) : null;
+    if (looked) return { title: looked.title, author: looked.author, cover: looked.cover };
+    // Apple would not say: the words shared beside the address can still be the title and the authors.
+    const shape = bookShareShape(raw.replace(found.url, "\n"));
+    const sure = shape ? await confirmBook(shape.title, shape.author) : null;
+    return shape && sure ? { ...shape, cover: sure.cover } : null;
+  }
+  if (found) return null;
+  const shape = bookShareShape(raw);
+  if (!shape) return null;
+  const sure = await confirmBook(shape.title, shape.author);
+  return sure ? { ...shape, cover: sure.cover } : null;
 }
 
 export function mountCapture(app: Hono, store: Store | null) {
@@ -358,7 +433,7 @@ export function mountCapture(app: Hono, store: Store | null) {
     const row = checkToken(store, c.req.header("authorization"));
     if (!row) return c.json({ message: "That capture key is not valid (it may have been revoked). Make a new one in Vellum › Vault › iPhone Shortcut." }, 401);
     if (!allow(`key:${row.id}`)) return c.json({ message: "Too many captures in a minute. Give it a moment." }, 429);
-    if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 64 * 1024) return c.json({ message: "That is too large to keep (15 MB at most)." }, 413);
+    if (Number(c.req.header("content-length") || 0) > MAX_UPLOAD + 64 * 1024) return c.json({ message: "That is too large to keep (80 MB at most)." }, 413);
     const incoming = await readIncoming(c);
     if (!incoming) return c.json({ message: "Nothing came through. Share a link, some text or an image." }, 400);
     const kept = await keepIncoming(store, incoming, row.label);
