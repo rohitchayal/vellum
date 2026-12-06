@@ -17,9 +17,9 @@ self.onmessage = (event: MessageEvent<Message>) => {
       return;
     }
     if (message.type === "open") {
-      const { files } = parseEpubBytes(new Uint8Array(message.buffer!));
+      const { book, files } = parseEpubBytes(new Uint8Array(message.buffer!));
       openBooks.set(message.bookId!, files);
-      post(message.id, true, true);
+      post(message.id, true, { toc: book.toc });
       return;
     }
     if (message.type === "read") {

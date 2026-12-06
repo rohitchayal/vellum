@@ -18,7 +18,7 @@ export type BookRecord = {
   progress: number;
   locator?: Locator;
   spine: { href: string; title: string; chars: number }[];
-  toc: { title: string; href: string; spineIndex: number }[];
+  toc: { title: string; href: string; spineIndex: number; anchor?: string; find?: string; nth?: number }[];
   coverMime?: string;
   /** A book that is only a title, author and cover so far (Apple Books shares nothing more): it waits for an EPUB to be added. */
   noFile?: boolean;

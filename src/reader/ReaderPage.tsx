@@ -13,6 +13,7 @@ import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
+import { findPattern } from "../formats/epub/toc";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
@@ -75,6 +76,10 @@ function linkOf(target: EventTarget | Element | null): { href: string; label: st
   if (href === null) return null;
   return { href, label: (el.textContent || "").replace(/\s+/g, " ").trim() };
 }
+
+/** Whether two contents lists say the same thing, whatever order their fields came back in. */
+const tocKey = (items: BookRecord["toc"] | undefined) => (items || []).map((item) => [item.title, item.spineIndex, item.anchor || "", item.find || "", item.nth || 0].join("\u0001")).join("\u0002");
+const sameToc = (a: BookRecord["toc"] | undefined, b: BookRecord["toc"] | undefined) => tocKey(a) === tocKey(b);
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -416,8 +421,18 @@ export function ReaderPage({
         return;
       }
       if (!article) {
-        await openBuffer(book.id, bytes);
+        const opened = await openBuffer(book.id, bytes);
         if (cancel) return;
+        // Contents read from the file today beat what was stored when an older version imported it (a one-line contents, a dropped nested chapter).
+        if (opened && !book.noFile && !sameToc(opened.toc, book.toc)) {
+          const fresh = await getBook(book.id).catch(() => undefined);
+          const was = fresh ?? book;
+          const titles = new Map<number, string>();
+          for (const item of opened.toc) if (!titles.has(item.spineIndex)) titles.set(item.spineIndex, item.title);
+          const spine = was.spine.map((item, index) => ({ ...item, title: titles.get(index) || `Chapter ${index + 1}` }));
+          const next = await patchBook(book.id, { toc: opened.toc, spine }).catch(() => undefined);
+          if (next && !cancel) onBook(next);
+        }
       }
       const target = jump ? await getHighlight(jump).catch(() => undefined) : undefined;
       if (target && target.bookId === book.id) {
@@ -854,8 +869,8 @@ export function ReaderPage({
     return hits.length === 1 ? hits[0] : -1;
   }
 
-  /** Text position (in the chapter's text) of the element a link's #fragment names, or of the heading a dead link's words match. */
-  function anchorOffset(parts: Parts, id: string, label: string): number {
+  /** Text position (in the chapter's text) of the element a link's #fragment names, or of the heading a dead link's words match (the nth such heading, for a contents entry). */
+  function anchorOffset(parts: Parts, id: string, label: string, nth = 0): number {
     if (id) {
       const re = new RegExp(`<[a-zA-Z][^>]*\\s(?:id|name)\\s*=\\s*["']${escapeRe(id)}["']`, "i");
       for (const part of parts.chunks) {
@@ -866,22 +881,27 @@ export function ReaderPage({
     }
     const words = label.replace(/^[\d.\s]+/, "").trim();
     if (words.length < 3) return -1;
-    const re = new RegExp(`>\\s*(?:\\d+[.)]?\\s*)?${escapeRe(words).replace(/\s+/g, "\\s+")}\\s*<`, "i");
+    const re = findPattern(words);
+    let seen = 0;
     for (const part of parts.chunks) {
       // Words inside links (the contents list itself) are not the heading.
       const masked = part.html.replace(/<a\b[\s\S]*?<\/a>/gi, (m) => " ".repeat(m.length));
-      const hit = re.exec(masked);
-      if (hit) return part.textStart + textOfHtml(part.html.slice(0, hit.index + 1)).length;
+      re.lastIndex = 0;
+      let hit: RegExpExecArray | null;
+      while ((hit = re.exec(masked))) {
+        if (seen++ === nth) return part.textStart + textOfHtml(part.html.slice(0, hit.index + 1)).length;
+        if (!hit[0]) re.lastIndex++;
+      }
     }
     return -1;
   }
 
-  async function goToAnchor(index: number, id: string, label = "") {
+  async function goToAnchor(index: number, id: string, label = "", nth = 0, lenient = false) {
     const started = performance.now();
     if (!id && !label) { await showChapter(index, 0, started); return; }
     const parts = await chapterParts(index);
-    const at = anchorOffset(parts, id, label);
-    if (!id && at < 0) return; // a dead link whose words match nothing stays put
+    const at = anchorOffset(parts, id, label, nth);
+    if (!id && at < 0 && !lenient) return; // a dead link whose words match nothing stays put
     pendingAnchor.current = id || null;
     await showChapter(index, 0, started, settings, at >= 0 ? at : undefined);
   }
@@ -2273,8 +2293,8 @@ export function ReaderPage({
       {tocOpen ? (
         <nav className="drawer" data-testid="toc">
           <div className="kicker">Contents</div>
-          {(book.toc.length ? book.toc : book.spine.map((item, index) => ({ title: item.title, href: item.href, spineIndex: index }))).map((item) => (
-            <button key={`${item.spineIndex}-${item.title}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); const frag = (item as { anchor?: string }).anchor || ""; void goToAnchor(item.spineIndex, frag); }}>{item.title}</button>
+          {(book.toc.length ? book.toc : book.spine.map((item, index) => ({ title: item.title, href: item.href, spineIndex: index }))).map((item, index) => (
+            <button key={`${item.spineIndex}-${item.title}-${index}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{item.title}</button>
           ))}
         </nav>
       ) : null}

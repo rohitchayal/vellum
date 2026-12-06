@@ -1,7 +1,12 @@
 import { unzipSync, strFromU8 } from "fflate";
+import { deriveToc, isTrivial, tidy } from "./toc";
 
 export type SpineItem = { href: string; title: string; chars: number };
-export type TocItem = { title: string; href: string; spineIndex: number; anchor?: string };
+/**
+ * One line of the contents. `anchor` is an element id inside the chapter; `find` (with `nth`) names words to look for when the
+ * book gives no id: the nth place in the chapter where they stand alone as a heading.
+ */
+export type TocItem = { title: string; href: string; spineIndex: number; anchor?: string; find?: string; nth?: number };
 
 export type ParsedBook = {
   title: string;
@@ -121,11 +126,15 @@ function parseOpf(opf: string, opfDir: string, files: Files): ParsedBook {
   }
   if (!spine.length) throw new EpubError("This EPUB has no chapters.");
 
-  const tocRaw = readToc(opf, manifest, files, opfDir);
-  // An entry that points at nothing in the reading order would only open the first chapter; it is left out.
-  const toc: TocItem[] = tocRaw
-    .map((item) => ({ ...item, spineIndex: matchSpine(spine, item.href) }))
-    .filter((item) => item.spineIndex >= 0);
+  const mapped = (raw: { title: string; href: string; anchor?: string }[]): TocItem[] =>
+    // An entry that points at nothing in the reading order would only open the first chapter; it is left out.
+    raw.map((item) => ({ ...item, spineIndex: matchSpine(spine, item.href) })).filter((item) => item.spineIndex >= 0);
+  let toc = pickToc(opf, manifest, files, opfDir, mapped);
+  if (isTrivial(toc, spine)) {
+    // A one-line contents (or none) in a book of many chapters: use the contents page printed in the book, or its headings.
+    const better = deriveToc(spine, (index) => text(files, spine[index].href) || "", toc);
+    if (better) toc = better;
+  }
   spine.forEach((item, index) => {
     item.title = toc.find((entry) => entry.spineIndex === index)?.title || `Chapter ${index + 1}`;
   });
@@ -136,30 +145,43 @@ function parseOpf(opf: string, opfDir: string, files: Files): ParsedBook {
   return { title: clean(title), author: clean(creator), language, wordCount, spine, toc, cover, encrypted: false, missing, pictures };
 }
 
-function readToc(
-  opf: string,
-  manifest: Map<string, { href: string; mime: string; props: string }>,
-  files: Files,
-  opfDir: string,
-): { title: string; href: string; anchor?: string }[] {
+type Raw = { title: string; href: string; anchor?: string };
+type Manifest = Map<string, { href: string; mime: string; props: string }>;
+
+/** The publisher's own contents: the EPUB 3 nav, else the NCX; when the nav is trivial and the NCX is fuller, the NCX. */
+function pickToc(opf: string, manifest: Manifest, files: Files, opfDir: string, mapped: (raw: Raw[]) => TocItem[]): TocItem[] {
+  const fromNav = mapped(readNav(manifest, files));
+  if (fromNav.length > 2) return fromNav;
+  const fromNcx = mapped(readNcx(opf, manifest, files, opfDir));
+  return fromNcx.length > fromNav.length ? fromNcx : fromNav;
+}
+
+function readNav(manifest: Manifest, files: Files): Raw[] {
   const nav = [...manifest.values()].find((item) => /\bnav\b/.test(item.props));
-  if (nav) {
-    const html = text(files, nav.href) || "";
-    const found = anchors(html, nav.href.split("/").slice(0, -1).join("/"));
-    if (found.length) return found;
-  }
+  if (!nav) return [];
+  const html = text(files, nav.href) || "";
+  // Only the contents list: a nav also carries landmarks ("Cover", "Start of book") and page lists that are not chapters.
+  const navs = [...html.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/gi)];
+  const toc = navs.find((m) => /(?:epub:)?type\s*=\s*["'][^"']*\btoc\b/i.test(m[1]) || /doc-toc/i.test(m[1]));
+  const other = navs.find((m) => !/landmarks|page-list|doc-pagelist/i.test(m[1]));
+  const block = toc?.[2] ?? other?.[2] ?? (navs.length ? "" : html);
+  return anchors(block, nav.href.split("/").slice(0, -1).join("/"));
+}
+
+function readNcx(opf: string, manifest: Manifest, files: Files, opfDir: string): Raw[] {
   const ncxId = opf.match(/<spine\b[^>]*\btoc\s*=\s*["']([^"']+)["']/i)?.[1];
   const ncx = (ncxId && manifest.get(ncxId)) || [...manifest.values()].find((item) => /ncx/i.test(item.mime) || item.href.endsWith(".ncx"));
   if (!ncx) return [];
   const xml = text(files, ncx.href) || "";
   const dir = ncx.href.split("/").slice(0, -1).join("/");
-  const points: { title: string; href: string; anchor?: string }[] = [];
-  const re = /<navPoint\b[\s\S]*?<\/navPoint>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) {
-    const label = m[0].match(/<text[^>]*>([\s\S]*?)<\/text>/i)?.[1]?.replace(/<[^>]+>/g, "").trim();
-    const src = m[0].match(/<content\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
-    if (label && src) points.push({ title: clean(label), href: resolvePath(dir, src.split("#")[0]), anchor: fragmentOf(src) });
+  const points: Raw[] = [];
+  // Every navPoint, nested ones too: a point's label and target are the first ones after its opening tag, before any child opens.
+  const map = xml.match(/<navMap\b[\s\S]*?<\/navMap>/i)?.[0] ?? xml;
+  for (const piece of map.split(/<navPoint\b/i).slice(1)) {
+    const label = piece.match(/<text[^>]*>([\s\S]*?)<\/text>/i)?.[1];
+    const src = piece.match(/<content\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
+    const title = label ? clean(tidy(label)) : "";
+    if (title && src) points.push({ title, href: resolvePath(dir, src.split("#")[0]), anchor: fragmentOf(src) });
   }
   if (!points.length) return anchors(xml, opfDir);
   return points;
@@ -175,7 +197,7 @@ function anchors(html: string, dir: string): { title: string; href: string; anch
   const re = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
-    const title = clean(m[2].replace(/<[^>]+>/g, ""));
+    const title = clean(tidy(m[2]));
     const href = m[1].split("#")[0];
     if (title && href) out.push({ title, href: resolvePath(dir, href), anchor: fragmentOf(m[1]) });
   }

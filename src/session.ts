@@ -35,9 +35,10 @@ export function parseBuffer(buffer: ArrayBuffer): Promise<ParseResult> {
   return call<ParseResult>("parse", { buffer: copy }, [copy]);
 }
 
-export function openBuffer(bookId: string, buffer: ArrayBuffer): Promise<void> {
+/** Opens the book's files for reading; answers with the contents as the file gives it now. */
+export function openBuffer(bookId: string, buffer: ArrayBuffer): Promise<{ toc: ParsedBook["toc"] } | undefined> {
   const copy = buffer.slice(0);
-  return call<boolean>("open", { bookId, buffer: copy }, [copy]).then(() => undefined);
+  return call<{ toc: ParsedBook["toc"] } | boolean>("open", { bookId, buffer: copy }, [copy]).then((result) => (typeof result === "object" ? result : undefined));
 }
 
 export function readText(bookId: string, path: string): Promise<string> {

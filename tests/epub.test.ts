@@ -23,7 +23,7 @@ describe("upload validation", () => {
     const files = unzipSync(makeEpub({ cover: false }));
     delete files["OEBPS/nav.xhtml"];
     files["OEBPS/content.opf"] = strToU8(new TextDecoder().decode(files["OEBPS/content.opf"]).replace(/<item id="nav"[^>]*>/, ""));
-    expect(upload(zipSync(files)).toc).toEqual([]);
+    expect(upload(zipSync(files)).toc.map((item) => item.title)).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
   });
 
   it("rejects a book whose chapter files are missing, naming how many", () => {
@@ -51,10 +51,10 @@ describe("upload validation", () => {
     const book = upload(makeEpub());
     expect(book.toc.map((item) => item.spineIndex)).toEqual([0, 1, 2]);
     const files = unzipSync(makeEpub());
-    files["OEBPS/nav.xhtml"] = strToU8('<html><body><nav><ol><li><a href="ch2.xhtml#part-two">Part Two</a></li><li><a href="gone.xhtml">Elsewhere</a></li></ol></nav></body></html>');
+    files["OEBPS/nav.xhtml"] = strToU8('<html><body><nav><ol><li><a href="ch1.xhtml">One</a></li><li><a href="ch2.xhtml#part-two">Part Two</a></li><li><a href="ch3.xhtml">Three</a></li><li><a href="gone.xhtml">Elsewhere</a></li></ol></nav></body></html>');
     const toc = upload(zipSync(files)).toc;
-    expect(toc).toHaveLength(1);
-    expect(toc[0]).toMatchObject({ title: "Part Two", spineIndex: 1, anchor: "part-two" });
+    expect(toc.map((item) => item.title)).toEqual(["One", "Part Two", "Three"]);
+    expect(toc[1]).toMatchObject({ title: "Part Two", spineIndex: 1, anchor: "part-two" });
   });
 });
 
