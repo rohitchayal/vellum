@@ -11,6 +11,7 @@ import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, migrateOneField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
 import { WaitingBook } from "./library/WaitingBook";
+const AddPage = lazy(() => import("./library/AddPage").then((mod) => ({ default: mod.AddPage })));
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
 import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
@@ -149,6 +150,15 @@ function Screens() {
   }, [Boolean(readMatch)]);
   const bookId = readMatch ? decodeURIComponent(readMatch[1]) : undefined;
   const jump = new URLSearchParams(search).get("hl") || undefined;
+
+  if (pathname === "/add") {
+    if (books === null) return <div className="app"><p className="add-status" role="status" data-testid="add-status">Adding to your Library…</p></div>;
+    return (
+      <Suspense fallback={<div className="app"><p className="add-status" role="status" data-testid="add-status">Adding to your Library…</p></div>}>
+        <AddPage onDone={replace} onReady={setBooks} />
+      </Suspense>
+    );
+  }
 
   if (books === null) return <div className="app"><p className="note" style={{ padding: 28 }}>Opening your library…</p></div>;
 

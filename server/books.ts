@@ -147,6 +147,32 @@ async function fromGoogle(title: string, author: string): Promise<Candidate[]> {
   return (body.items || []).map((i: any) => ({ title: String(i.volumeInfo?.title || ""), author: (i.volumeInfo?.authors || []).join(", "), cover: typeof i.volumeInfo?.imageLinks?.thumbnail === "string" ? i.volumeInfo.imageLinks.thumbnail.replace(/^http:/, "https:") : undefined }));
 }
 
+/** ISBN-10 or ISBN-13, hyphens and spaces ignored. */
+export function normalizeIsbn(raw: string): string | null {
+  const value = raw.replace(/[-\s]/g, "").toUpperCase();
+  if (/^\d{9}[\dX]$/.test(value) || /^(97[89])\d{10}$/.test(value)) return value;
+  return null;
+}
+
+/** A book record from an ISBN (Open Library, then Google Books). */
+export async function lookupByIsbn(isbn: string): Promise<Candidate | null> {
+  const id = normalizeIsbn(isbn);
+  if (!id) return null;
+  const c = cfg();
+  try {
+    const body = await getJson(`${c.openlibrary}/search.json?${new URLSearchParams({ isbn: id, limit: "5", fields: "title,author_name,cover_i" })}`);
+    const doc = (body.docs || []).find((d: any) => d.title);
+    if (doc) return { title: String(doc.title || ""), author: (doc.author_name || []).join(", "), cover: doc.cover_i ? `${c.covers}/b/id/${doc.cover_i}-L.jpg?default=false` : undefined };
+  } catch { /* try Google */ }
+  try {
+    const body = await getJson(`${c.google}/books/v1/volumes?${new URLSearchParams({ q: `isbn:${id}`, maxResults: "5", printType: "books" })}`);
+    const item = (body.items || [])[0];
+    const info = item?.volumeInfo;
+    if (info?.title) return { title: String(info.title || ""), author: (info.authors || []).join(", "), cover: typeof info.imageLinks?.thumbnail === "string" ? info.imageLinks.thumbnail.replace(/^http:/, "https:") : undefined };
+  } catch { /* no public record for this ISBN */ }
+  return null;
+}
+
 /**
  * Is this a real book? Looks the title and author up (Apple's book search, then Open Library, then Google Books) and
  * confirms only when a result has the same title and shares an author. Nothing found, or no network: null (not a book).

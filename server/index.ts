@@ -6,6 +6,7 @@ import { gate } from "./auth";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
+import { mountAdd } from "./add";
 import "./pdf"; // shared PDFs go to the Library (sets the capture hook)
 import { mountMail } from "./mail";
 import { readFileSync } from "node:fs";
@@ -44,6 +45,7 @@ const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris tim
 
 mountSync(app, store);
 mountCapture(app, store);
+mountAdd(app, store);
 mountMail(app, store);
 
 // Search by meaning: vectors for every Vault entry, made in the background whenever notes change (and once at start-up, which is the backfill).
