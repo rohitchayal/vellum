@@ -48,8 +48,11 @@ export const pdfImporter: { current: ((store: Store, bytes: Uint8Array, name: st
 export function isEpub(bytes: Uint8Array, name = "", mime = ""): boolean {
   const zip = bytes.length > 30 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
   if (!zip) return false;
-  const head = new TextDecoder("latin1").decode(bytes.slice(0, 120));
-  return head.includes("application/epub+zip") || /epub/i.test(mime) || /\.epub$/i.test(name);
+  const head = new TextDecoder("latin1").decode(bytes.slice(0, 200));
+  if (head.includes("application/epub+zip") || /epub/i.test(mime) || /\.epub$/i.test(name)) return true;
+  // The EPUB rule: the first entry is a file called "mimetype" (other zips, like a .docx, start with something else).
+  const nameLength = (bytes[26] ?? 0) | ((bytes[27] ?? 0) << 8);
+  return head.slice(30, 30 + nameLength) === "mimetype" && !/vnd\.|opendocument/i.test(head);
 }
 export const isPdf = (bytes: Uint8Array) => bytes.length > 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
 
