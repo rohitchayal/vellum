@@ -113,6 +113,24 @@ describe("books shared from the Shortcut", () => {
     expect(rows("highlight")).toHaveLength(0);
   });
 
+  it("does not keep the filename as an idea when the EPUB itself never arrived", async () => {
+    const { send, rows } = setup();
+    const names = ["ThinkingInSystems", "ThinkingInSystems.epub", "Still Born.epub"];
+    for (const name of names) {
+      const reply = await send(new URLSearchParams({ url: name }).toString(), "application/x-www-form-urlencoded");
+      expect(reply.status).toBe(400);
+      const body = await reply.json();
+      expect(body.message).toContain("only its name");
+      expect(body.message).toContain("type File, name file");
+    }
+    // A form with the file under `url` or `file` still imports the book.
+    const bytes = epub();
+    const asUrl = await (await send(form("url", bytes, "ThinkingInSystems"), null)).json();
+    expect(asUrl).toMatchObject({ kind: "book", message: "Book added to your Library: Still Born" });
+    expect(rows("book")).toHaveLength(1);
+    expect(rows("highlight")).toHaveLength(0);
+  });
+
   it("keeps a file it cannot take as an Inbox file card, never dropping it", async () => {
     const { db, send, rows } = setup();
     const broken = new Uint8Array([0x50, 0x4b, 3, 4, ...new Array(80).fill(7)]);

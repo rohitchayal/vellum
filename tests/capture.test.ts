@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { checkToken, findLink, makeToken, mountCapture } from "../server/capture";
+import { checkToken, findLink, looksLikeSharedFilename, makeToken, mountCapture } from "../server/capture";
 import { Store } from "../server/store";
 
 const dirs: string[] = [];
@@ -214,6 +214,19 @@ describe("a shared link becomes a Library article", () => {
     expect(two.kind).toBe("article");
     const quote = await (await send(`“I keep coming back to this idea, and it is long enough to be a thought of its own, not a share of a page. ${"More words. ".repeat(30)}” see ${base}/article.html and ${base}/thin.html`, "text/plain")).json();
     expect(quote.kind).toBe("quote");
+  });
+});
+
+describe("looksLikeSharedFilename", () => {
+  it("spots a Files-app name that arrived without the file, and leaves real thoughts alone", () => {
+    expect(looksLikeSharedFilename("ThinkingInSystems")).toBe(true);
+    expect(looksLikeSharedFilename("ThinkingInSystems.epub")).toBe(true);
+    expect(looksLikeSharedFilename("Paper.pdf")).toBe(true);
+    expect(looksLikeSharedFilename("Still Born.epub")).toBe(true);
+    expect(looksLikeSharedFilename("Margins first")).toBe(false);
+    expect(looksLikeSharedFilename("Hugging the X-Axis - David Perell")).toBe(false);
+    expect(looksLikeSharedFilename("Still Born\nGuadalupe Nettel, Rosalind Harvey")).toBe(false);
+    expect(looksLikeSharedFilename("hello")).toBe(false);
   });
 });
 

@@ -196,6 +196,22 @@ export function looksLikeTitle(text: string): boolean {
 }
 
 /**
+ * A Files-app share that arrived as a name only. The Shortcut's `url` field is Text, so iOS sends the display
+ * name ("ThinkingInSystems" or "Book.epub") and never the file. Do not keep that name as an idea.
+ */
+export function looksLikeSharedFilename(text: string): boolean {
+  const t = text.trim();
+  if (!t || /\r|\n/.test(t) || t.length > 180) return false;
+  const base = t.replace(/^.*[\\/]/, "");
+  if (!base) return false;
+  if (/\.(epub|pdf|mobi|azw3?|ibooks|cbz|cbr|txt|md|docx?|rtf|png|jpe?g|heic|heif|gif|webp|zip|pages|mp3|m4a)$/i.test(base)) return true;
+  if (t.includes("/") || t.includes("\\")) return true;
+  if (/\s/.test(t) || /[.!?:,]/.test(t)) return false;
+  // iOS often sends the display name with no extension, e.g. "ThinkingInSystems".
+  return /[a-z][A-Z]/.test(base);
+}
+
+/**
  * An address with a little text around it ("Title\nhttps://…", "Look at this https://…"). In a field that is meant to hold an
  * address (`anyText`) the first one wins whatever surrounds it; in free text it must be the only address with at most a short
  * remark beside it, so a quote that merely mentions a link stays a quote. The words around it become the title, if any.
@@ -309,6 +325,11 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
     // Apps often share "Title https://…" or "Look at this\nhttps://…": one address and a few words is a link.
     // The `url` field of a Share-sheet Shortcut can hold "Page title\nhttps://…" (Firefox does): the first address in it is the link.
     const found = findLink(incoming.url ? raw : "", { anyText: true }) || findLink(incoming.url ? "" : raw);
+    // A book shared from Files with only the Text `url` field: the name arrived, the EPUB did not.
+    if (!incoming.as && !found && looksLikeSharedFilename(raw)) {
+      const name = raw.trim().replace(/^.*[\\/]/, "") || raw.trim();
+      return { status: 400, body: { message: `The file itself didn't come through, only its name (${name}). In the Shortcut, add a second Form field: type File, name file, value Shortcut Input. Then share it again.` } };
+    }
     // An Apple Books page, or the title and authors Apple Books shares for a book (it never shares the file): a Library entry waiting for the EPUB.
     if (!incoming.as) {
       const book = await appleBook(found, raw);
