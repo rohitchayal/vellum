@@ -7,7 +7,7 @@ import { highlightCount, mockAi, openBook, select } from "./helpers";
 
 mkdirSync("e2e/fixtures", { recursive: true });
 writeFileSync("e2e/fixtures/popup-book.epub", makeEpub({ title: "Popup Book", author: "Test Author", chapters: 3, paragraphs: 14 }));
-test.use({ serviceWorkers: "block", hasTouch: true });
+test.use({ serviceWorkers: "block", hasTouch: true, ...(process.env.SWIPE_LIVE === "1" ? { storageState: "test-results/live-state.json" } : {}) });
 
 const label = (page: Page) => page.getByTestId("page-label");
 const tint = (page: Page) => page.evaluate(() => {
@@ -31,7 +31,11 @@ async function tapPage(page: Page, fx: number) {
   await page.evaluate(async (fx) => {
     const doc = document.querySelector("iframe")!.contentDocument!;
     const x = doc.documentElement.clientWidth * fx;
-    const y = doc.documentElement.clientHeight * 0.5;
+    // Tap the page, not the popup: pick a height whose spot (in the app's coordinates) is clear of any open popup.
+    const frame = document.querySelector("iframe")!.getBoundingClientRect();
+    const pop = document.querySelector("[data-testid=chips]")?.getBoundingClientRect();
+    const clear = (fy: number) => { if (!pop) return true; const ox = frame.left + x, oy = frame.top + doc.documentElement.clientHeight * fy; return ox < pop.left - 8 || ox > pop.right + 8 || oy < pop.top - 8 || oy > pop.bottom + 8; };
+    const y = doc.documentElement.clientHeight * ([0.5, 0.88, 0.12, 0.7, 0.3].find(clear) ?? 0.5);
     const target = doc.elementFromPoint(x, y) || doc.body;
     const init = { pointerType: "touch", isPrimary: true, pointerId: 41, bubbles: true, cancelable: true, clientX: x, clientY: y };
     target.dispatchEvent(new PointerEvent("pointerdown", init));
@@ -45,6 +49,8 @@ async function tapPage(page: Page, fx: number) {
 test("a tap with the meaning popup open only closes it; the lookup leaves no colour and keeps nothing", async ({ page }, info) => {
   test.skip(!/ipad|iphone/.test(info.project.name), "touch layouts");
   await mockAi(page);
+  // Against the hosted app: nothing may reach the store (the test book stays in this throwaway browser).
+  if (process.env.SWIPE_LIVE === "1") await page.route(/\/api\/(sync|files)/, (route) => route.abort());
   await page.goto("/");
   await page.evaluate(() => indexedDB.deleteDatabase("vellum"));
   await page.reload();

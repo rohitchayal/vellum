@@ -5,7 +5,7 @@ import { makeEpub } from "../tests/fixture";
 import { mockAi, openBook } from "./helpers";
 
 test.skip(process.env.SWIPE_MEASURE !== "1", "measurement run is opt-in (SWIPE_MEASURE=1)");
-test.use({ serviceWorkers: "block", hasTouch: true, storageState: { cookies: [], origins: [] } });
+test.use({ serviceWorkers: "block", hasTouch: true, storageState: process.env.SWIPE_LIVE === "1" ? "test-results/live-state.json" : { cookies: [], origins: [] } });
 test.setTimeout(180_000);
 
 const OUT = process.env.SWIPE_OUT || "/workspace/ereaders/scratch/swipe-shots/run";
@@ -43,12 +43,16 @@ async function drag(page: Page, from: number, to: number, release = true, steps 
 }
 
 const label = (page: Page) => page.getByTestId("page-label");
+/** The window is placed and shown (a boundary turn keeps the frame out of sight until then). */
+const placed = (page: Page) => page.waitForFunction(() => { const f = document.querySelector("iframe") as HTMLIFrameElement; return f.style.visibility !== "hidden" && !document.querySelector("[data-testid=content-loading]"); });
 const chromeShown = (page: Page) => page.evaluate(() => document.querySelector("[data-testid=reader-bar]")!.classList.contains("shown"));
 
 test("measure iPad page turns", async ({ page }, info) => {
   const dir = `${OUT}/${info.project.name}`;
   mkdirSync(dir, { recursive: true });
   await mockAi(page);
+  // Against the hosted app: nothing may reach the store (the test book stays in this throwaway browser).
+  if (process.env.SWIPE_LIVE === "1") await page.route(/\/api\/(sync|files)/, (route) => route.abort());
   await page.goto("/");
   await page.evaluate(() => indexedDB.deleteDatabase("vellum"));
   await page.reload();
@@ -127,7 +131,7 @@ test("measure iPad page turns", async ({ page }, info) => {
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(120);
     const now = await page.locator(".chapter").textContent();
-    if (now && !/Chapter 1/.test(now)) { await page.keyboard.press("ArrowLeft"); await page.waitForTimeout(800); break; }
+    if (now && !/Chapter 1/.test(now)) { await placed(page); await page.waitForTimeout(300); await page.keyboard.press("ArrowLeft"); await expect(page.locator(".chapter")).toHaveText("Chapter 1"); await placed(page); break; }
     void t;
   }
   await page.waitForTimeout(4200); // chrome away again
@@ -136,13 +140,19 @@ test("measure iPad page turns", async ({ page }, info) => {
   await drag(page, 0.85, 0.5, false, 8);
   await page.screenshot({ path: `${dir}/04-cross-mid-drag.png` });
   await page.evaluate(() => { const doc = document.querySelector("iframe")!.contentDocument!; doc.body.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", isPrimary: true, pointerId: 23, bubbles: true, clientX: doc.documentElement.clientWidth * 0.2, clientY: 300 })); });
+  await expect(page.locator(".chapter")).toHaveText("Chapter 2");
+  await placed(page);
   await page.waitForTimeout(900);
   // Now a full timed crossing back and forth: frames, how long until the new chapter shows, and a frame sequence.
-  await page.keyboard.press("ArrowLeft"); await page.waitForTimeout(1000);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".chapter")).toHaveText("Chapter 1");
+  await placed(page);
+  await page.waitForTimeout(1000);
   await page.waitForTimeout(3500);
   await recorder(page, true);
   await drag(page, 0.85, 0.25);
   await expect(page.locator(".chapter")).toHaveText("Chapter 2");
+  await placed(page);
   await page.waitForTimeout(500);
   result.swipeCross = await recorder(page, false);
   result.crossTurnMs = await page.evaluate(() => (window as unknown as { __vellumPerf?: { turnMs?: number; openMs?: number } }).__vellumPerf);
@@ -150,6 +160,7 @@ test("measure iPad page turns", async ({ page }, info) => {
   // Back to the end of chapter 1 (a swipe back across), then the same crossing again for a frame sequence.
   await drag(page, 0.2, 0.8);
   await expect(page.locator(".chapter")).toHaveText("Chapter 1");
+  await placed(page);
   await page.waitForTimeout(1200);
   result.backCrossChapter = await page.locator(".chapter").textContent();
   const t0 = Date.now();
