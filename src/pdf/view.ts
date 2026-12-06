@@ -146,7 +146,11 @@ export class PdfView {
       } else for (let i = 0; i < n; i++) groups.push([i]);
       const zoomed = this.zoom > 1.001;
       const availW = this.vw - pad.x * 2;
-      const availH = this.vh - pad.y * 2;
+      // Tablets and laptops: keep the page clear of the bar and the page scrubber (as Books does), so nothing on it
+      // ever sits under the chrome. Phones use the whole screen (the chrome hides while reading).
+      const top = this.vw >= 600 ? 60 : pad.y;
+      const bottom = this.vw >= 600 ? 50 : pad.y;
+      const availH = this.vh - top - bottom;
       groups.forEach((pages, k) => {
         // Same height for both pages of a spread; the pair fits the screen.
         const ratio = pages.reduce((sum, p) => sum + this.sizes[p].w / this.sizes[p].h, 0);
@@ -160,7 +164,7 @@ export class PdfView {
         const slot: Slot = { pages, x: slotX, y: 0, w: slotW, h: slotH };
         this.slots.push(slot);
         let x = slotX + Math.round((slotW - w) / 2);
-        const y = Math.round((slotH - h) / 2);
+        const y = zoomed ? Math.round((slotH - h) / 2) : top + Math.max(0, Math.round((availH - h) / 2));
         for (const p of pages) {
           const pw = Math.floor((this.sizes[p].w / this.sizes[p].h) * h);
           this.boxes[p] = { x, y, w: pw, h, scale: h / this.sizes[p].h };

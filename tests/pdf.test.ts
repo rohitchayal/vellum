@@ -68,7 +68,7 @@ describe("importPdfBook (Share sheet / server side)", () => {
     const db = store();
     const result = importPdfBook(db, harbour, "harbour.pdf", 1000);
     const id = pdfIdFromDigest(createHash("sha256").update(harbour).digest("hex"));
-    expect(result).toEqual({ id, title: "The Harbour Ledger", existed: false, pages: 13 });
+    expect(result).toEqual({ id, title: "The Harbour Ledger", author: "", existed: false, pages: 13 });
     expect(db.fileInfo(id, PDF_FILE)?.size).toBe(harbour.byteLength);
     const record = db.all().find((row) => row.kind === "book" && row.id === id)!;
     const value = (name: string) => record.f[name]?.[0];

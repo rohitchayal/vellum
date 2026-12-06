@@ -1,6 +1,7 @@
 import { test, expect, devices, chromium, type Browser, type BrowserContext, type Page } from "playwright/test";
 import { mockAi } from "./helpers";
 import { makeEpub } from "../tests/fixture";
+import { readFileSync } from "node:fs";
 
 // Books shared from the iOS Shortcut: an EPUB file goes into the Library; Apple Books shares only the title and authors,
 // which becomes a Library entry with no file yet (the lookup is the fixture on port 4799); an EPUB shared later fills it in.
@@ -143,7 +144,7 @@ test("adding the EPUB from the no-file book itself makes it readable, and the en
   }
 });
 
-test("a shared EPUB lands in the Library with its cover; a PDF waits as a file card in the Inbox", async ({ browser }, info) => {
+test("a shared EPUB lands in the Library with its cover, and so does a shared PDF (not the Inbox)", async ({ browser }, info) => {
   test.skip(!["chromium", "webkit-iphone"].includes(info.project.name), "the phone and the laptop cover it");
   test.setTimeout(120_000);
   const phone = await device(browser, "iphone");
@@ -153,8 +154,8 @@ test("a shared EPUB lands in the Library with its cover; a PDF waits as a file c
     await synced(phone.page);
     const book = await send({ form: { url: { name: "Shortcut Input", mimeType: "application/epub+zip", buffer: Buffer.from(makeEpub({ title: "A Shared Novel", author: "Ann Other" })) } } });
     expect((await book.json()).message).toBe("Book added to your Library: A Shared Novel");
-    const pdf = await send({ form: { file: { name: "Paper.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n") } } });
-    expect((await pdf.json()).message).toBe("File kept: Paper.pdf · in your Vault inbox");
+    const pdf = await send({ form: { file: { name: "Paper.pdf", mimeType: "application/pdf", buffer: Buffer.concat([readFileSync("e2e/pdf/harbour.pdf"), Buffer.from(`\n% ${Date.now()}-${Math.random()}\n`)]) } } }); // its own bytes: the durable server keeps other runs' PDFs
+    expect(await pdf.json()).toMatchObject({ kind: "book", message: "Book added to your Library: The Harbour Ledger" });
     await phone.page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const novel = phone.page.getByRole("button", { name: "A Shared Novel" }).first();
     await expect(novel).toBeVisible({ timeout: 20_000 });
@@ -165,10 +166,9 @@ test("a shared EPUB lands in the Library with its cover; a PDF waits as a file c
     await phone.page.getByRole("button", { name: "Vault" }).click();
     await expect(phone.page.getByTestId("vault")).toBeVisible();
     await phone.page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    const file = phone.page.locator("[data-kind=file]");
-    await expect(file).toHaveCount(1, { timeout: 20_000 });
-    await expect(file).toContainText("Paper.pdf");
-    await expect(file.getByTestId("inbox-file-link")).toHaveAttribute("href", /\/api\/files\/n-[^/]+\/file\.pdf$/);
+    await expect(phone.page.locator("[data-kind=file]")).toHaveCount(0);
+    await phone.page.getByRole("button", { name: "Library", exact: true }).click();
+    await expect(phone.page.locator('.cover-card[data-kind="pdf"]').first()).toContainText("The Harbour Ledger", { timeout: 20_000 });
   } finally {
     await phone.context.close();
   }
