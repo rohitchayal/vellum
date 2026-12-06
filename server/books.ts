@@ -123,12 +123,22 @@ async function getJson(url: string): Promise<any> {
 
 async function fromItunes(title: string, author: string): Promise<Candidate[]> {
   const c = cfg();
-  const body = await getJson(`${c.itunes}/search?${new URLSearchParams({ term: `${title} ${author}`.slice(0, 200), entity: "ebook", limit: "10" })}`);
-  return (body.results || []).map((r: any) => ({ title: String(r.trackName || ""), author: String(r.artistName || ""), cover: typeof r.artworkUrl100 === "string" ? r.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, "/600x600bb.$1") : undefined }));
+  // Apple's search drops a book when a translator is in the query, so ask with the first author, then the title alone.
+  const first = author.split(/,|&|\band\b/i)[0]?.trim() || "";
+  const seen = new Set<string>();
+  const results: any[] = [];
+  for (const term of [`${title} ${first}`.trim(), title]) {
+    if (seen.has(term)) continue;
+    seen.add(term);
+    const body = await getJson(`${c.itunes}/search?${new URLSearchParams({ term: term.slice(0, 200), entity: "ebook", limit: "10" })}`);
+    results.push(...(body.results || []));
+    if (results.some((r) => r.trackName && sameWork({ title: String(r.trackName), author: String(r.artistName || "") }, { title, author }))) break;
+  }
+  return results.map((r: any) => ({ title: String(r.trackName || ""), author: String(r.artistName || ""), cover: typeof r.artworkUrl100 === "string" ? r.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, "/600x600bb.$1") : undefined }));
 }
 async function fromOpenLibrary(title: string, author: string): Promise<Candidate[]> {
   const c = cfg();
-  const body = await getJson(`${c.openlibrary}/search.json?${new URLSearchParams({ q: `${title} ${author}`.slice(0, 200), limit: "10", fields: "title,author_name,cover_i" })}`);
+  const body = await getJson(`${c.openlibrary}/search.json?${new URLSearchParams({ q: `${title} ${author.split(/,|&|\band\b/i)[0] || ""}`.trim().slice(0, 200), limit: "10", fields: "title,author_name,cover_i" })}`);
   return (body.docs || []).map((d: any) => ({ title: String(d.title || ""), author: (d.author_name || []).join(", "), cover: d.cover_i ? `${c.covers}/b/id/${d.cover_i}-L.jpg?default=false` : undefined }));
 }
 async function fromGoogle(title: string, author: string): Promise<Candidate[]> {
