@@ -14,7 +14,7 @@ cp -aL "$FIX" "$RUN/e2e/fixtures"
 cd "$RUN"
 SH="${VELLUM_E2E_SHIFT:-100}"
 p() { echo $(( $1 + SH )); }
-for f in playwright.config.ts e2e/*.ts e2e/*.mjs; do
+for f in playwright.config.ts e2e/*.ts e2e/*.mjs e2e/pages/search; do
   sed -i -e "s/4731/$(p 4731)/g; s/4733/$(p 4733)/g; s/4734/$(p 4734)/g; s/4798/$(p 4798)/g; s/4799/$(p 4799)/g; s#/tmp/vellum-sync-e2e#/tmp/vellum-sync-e2e-iso$SH#g" "$f"
 done
 sed -i "s/VELLUM_ALLOW_PRIVATE_FETCH=1 pnpm start/VELLUM_ALLOW_PRIVATE_FETCH=1 PORT=$(p 4731) pnpm start/" playwright.config.ts

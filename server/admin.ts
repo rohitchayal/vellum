@@ -2,6 +2,8 @@ import "./env";
 import { join } from "node:path";
 import { createBackup, listBackups, prune, restoreBackup, verifyBackup } from "./backup";
 import { Store } from "./store";
+import { addWaitingBook } from "./books";
+import { appleBook } from "./capture";
 
 /**
  * Admin commands, run on the server as the vellum user (see scripts/deploy-contabo.sh and README):
@@ -10,6 +12,8 @@ import { Store } from "./store";
  *   admin.js restore <tarball> <dir> unpack into an empty directory (then swap it in by hand; see README)
  *   admin.js new-epoch               after a restore: tells every device to push what it holds again
  *   admin.js counts                  what the store holds
+ *   admin.js convert-idea <card id>  turn an Inbox idea that is really a book's title and authors (Apple Books share) into a Library entry
+ *                                    with no file yet, and move the idea to the Bin (takes a backup first)
  *   admin.js purge-book <id>         hard-delete one book's records and files (takes a backup first)
  */
 const data = process.env.VELLUM_DATA_DIR || "/var/lib/vellum";
@@ -47,6 +51,24 @@ switch (command) {
   case "counts": {
     const store = new Store(data);
     console.log(JSON.stringify(store.counts()));
+    store.close();
+    break;
+  }
+  case "convert-idea": {
+    if (!a) fail("usage: convert-idea <inbox card id>");
+    const made = createBackup(data, backups);
+    const store = new Store(data);
+    const row = store.db.prepare("SELECT f FROM records WHERE kind = 'highlight' AND id = ?").get(a) as { f: string } | undefined;
+    if (!row) fail("no such card");
+    const f = JSON.parse(row.f) as Record<string, [unknown, number]>;
+    if (f.deleted?.[0] === true) fail("that card is already in the Bin");
+    if (f.kind?.[0] !== "idea" || typeof f.text?.[0] !== "string") fail("that card is not an idea");
+    const book = await appleBook(null, f.text[0]);
+    if (!book) fail("that idea is not a book title and authors that a lookup confirms");
+    const entry = await addWaitingBook(store, book);
+    const now = Date.now();
+    store.apply([{ kind: "highlight", id: a, f: { deleted: [true, now], deletedAt: [now, now], updatedAt: [now, now] } }], now);
+    console.log(JSON.stringify({ backup: made.path, book: { id: entry.id, title: entry.title, author: entry.author, existed: entry.existed }, binned: a, counts: store.counts() }));
     store.close();
     break;
   }

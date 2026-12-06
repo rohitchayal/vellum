@@ -1536,20 +1536,22 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .waiting-page { display: flex; flex-direction: column; }
 .waiting-page > .bar { box-sizing: border-box; width: 100%; max-width: 820px; margin-left: auto; margin-right: auto; padding-left: 18px; padding-right: 18px; }
 .waiting-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; box-sizing: border-box; width: 100%; max-width: 820px; margin: 0 auto; padding: 8px 18px calc(48px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(150px, 230px) minmax(0, 1fr); gap: 28px 40px; align-content: start; align-items: start; }
-.waiting-cover { width: 100%; }
+.waiting-cover-box { position: relative; width: 100%; }
+.waiting-cover-box::before { content: ""; display: block; padding-top: 150%; }
+.waiting-cover { position: absolute; inset: 0; aspect-ratio: auto; }
 .waiting-text { min-width: 0; padding-top: 4px; }
 .waiting-kicker { margin: 0 0 6px; font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 .waiting-text h1 { margin: 0; font-family: Newsreader, Georgia, serif; font-weight: 550; font-size: clamp(1.75rem, 4vw, 2.5rem); letter-spacing: -0.03em; line-height: 1.05; color: var(--fg); overflow-wrap: anywhere; }
 .waiting-author { margin: 8px 0 0; font-size: 1.0625rem; color: var(--read); }
 .waiting-lede { margin: 20px 0 18px; font-family: Newsreader, Georgia, serif; font-size: 1.1875rem; line-height: 1.45; color: var(--fg); max-width: 34em; }
-.waiting-add { padding: 12px 22px; font-size: 1rem; border-radius: 999px; }
+.waiting-add { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: auto; min-height: 48px; line-height: 1.2; padding: 12px 26px; font-size: 1rem; border-radius: 999px; }
 .waiting-add:disabled { opacity: 0.6; }
 .waiting-error { margin: 12px 0 0; color: #b34a35; font-size: 0.9375rem; }
 .waiting-hint { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 0.9375rem; line-height: 1.5; color: var(--muted); max-width: 34em; }
 .waiting-hint b { color: var(--read); font-weight: 600; }
 @media (max-width: 600px) {
   .waiting-body { grid-template-columns: 1fr; gap: 22px; justify-items: center; text-align: left; }
-  .waiting-cover { max-width: 190px; }
+  .waiting-cover-box { width: min(190px, 56vw); }
   .waiting-text { width: 100%; }
   .waiting-add { width: 100%; }
 }

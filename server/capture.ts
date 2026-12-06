@@ -377,7 +377,7 @@ function keepCard(store: Store, id: string, now: number, input: InboxInput, extr
 }
 
 /** Is this share a book? An Apple Books address, or the two-line title-and-authors shape confirmed by a lookup. Never invents one. */
-async function appleBook(found: { url: string; title: string } | null, raw: string): Promise<{ title: string; author: string; cover?: string } | null> {
+export async function appleBook(found: { url: string; title: string } | null, raw: string): Promise<{ title: string; author: string; cover?: string } | null> {
   if (found && isAppleBooksUrl(found.url)) {
     const id = /\/id(\d+)/.exec(found.url)?.[1];
     const looked = id ? await lookupAppleBookId(id) : null;

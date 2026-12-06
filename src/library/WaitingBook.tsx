@@ -31,9 +31,11 @@ export function WaitingBook({ book, onBack, onAttached }: { book: BookRecord; on
         </div>
       </header>
       <main className="waiting-body">
+        <div className="waiting-cover-box">
         <div className="waiting-cover plate" style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
           {url ? null : (<><strong>{book.title}</strong><em>{book.author}</em></>)}
           <span className="waiting-tag">No file yet</span>
+        </div>
         </div>
         <div className="waiting-text">
           <p className="waiting-kicker">On your shelf</p>
