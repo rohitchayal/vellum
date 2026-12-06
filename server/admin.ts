@@ -13,7 +13,7 @@ import { appleBook } from "./capture";
  *   admin.js new-epoch               after a restore: tells every device to push what it holds again
  *   admin.js counts                  what the store holds
  *   admin.js convert-idea <card id>  turn an Inbox idea that is really a book's title and authors (Apple Books share) into a Library entry
- *                                    with no file yet, and move the idea to the Bin (takes a backup first)
+ *                                    with no file yet, and move the idea to the Bin if it is not there yet (takes a backup first)
  *   admin.js purge-book <id>         hard-delete one book's records and files (takes a backup first)
  */
 const data = process.env.VELLUM_DATA_DIR || "/var/lib/vellum";
@@ -61,14 +61,14 @@ switch (command) {
     const row = store.db.prepare("SELECT f FROM records WHERE kind = 'highlight' AND id = ?").get(a) as { f: string } | undefined;
     if (!row) fail("no such card");
     const f = JSON.parse(row.f) as Record<string, [unknown, number]>;
-    if (f.deleted?.[0] === true) fail("that card is already in the Bin");
+    const binned = f.deleted?.[0] === true; // already in the Bin: still make the entry, leave the card where it is
     if (f.kind?.[0] !== "idea" || typeof f.text?.[0] !== "string") fail("that card is not an idea");
     const book = await appleBook(null, f.text[0]);
     if (!book) fail("that idea is not a book title and authors that a lookup confirms");
     const entry = await addWaitingBook(store, book);
     const now = Date.now();
-    store.apply([{ kind: "highlight", id: a, f: { deleted: [true, now], deletedAt: [now, now], updatedAt: [now, now] } }], now);
-    console.log(JSON.stringify({ backup: made.path, book: { id: entry.id, title: entry.title, author: entry.author, existed: entry.existed }, binned: a, counts: store.counts() }));
+    if (!binned) store.apply([{ kind: "highlight", id: a, f: { deleted: [true, now], deletedAt: [now, now], updatedAt: [now, now] } }], now);
+    console.log(JSON.stringify({ backup: made.path, book: { id: entry.id, title: entry.title, author: entry.author, existed: entry.existed }, binned: a, alreadyBinned: binned, counts: store.counts() }));
     store.close();
     break;
   }
