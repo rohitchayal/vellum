@@ -122,9 +122,10 @@ function useKeyboardInset() {
 export const CHROME_HIDE_MS = 3000;
 /**
  * Devices with the slide paging (the page follows the finger, chapters slide in ready-made, nothing pans vertically).
- * Shipped one device at a time: iPad first.
+ * Shipped one device at a time: iPad first (v39), then phones and other touch screens (v40).
  */
-const slidePaging = () => isIPad();
+const touchScreen = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches) && (navigator.maxTouchPoints || 0) > 0;
+const slidePaging = () => isIPad() || touchScreen();
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
