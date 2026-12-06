@@ -155,15 +155,16 @@ export function ShortcutPage({ onBack, backLabel = "Vault" }: { onBack: () => vo
           <p className="sc-kicker">Build the Shortcut</p>
           <ol className="sc-steps">
             <li>Open <b>Shortcuts</b>, tap <b>+</b>, and name it <b>Send to Vellum</b>.</li>
-            <li>Tap the <b>ⓘ</b> button and switch on <b>Show in Share Sheet</b>. Under <b>Receive</b>, keep <b>URLs</b>, <b>Text</b>, <b>Safari web pages</b> and <b>Images</b>.</li>
+            <li>Tap the <b>ⓘ</b> button and switch on <b>Show in Share Sheet</b>. Under <b>Receive</b>, keep <b>URLs</b>, <b>Text</b>, <b>Safari web pages</b> and <b>Images</b>, and also switch on <b>Files</b> and <b>PDFs</b> (that is how a book comes in).</li>
             <li>Add the action <b>Get Contents of URL</b>. Set the URL to
               <span className="sc-copyline"><code data-testid="sc-endpoint">{endpoint}</code><button type="button" className="quiet" onClick={() => void doCopy("url", endpoint)}>{copied === "url" ? "Copied" : "Copy"}</button></span>
             </li>
             <li>Tap <b>Show More</b>. Set <b>Method</b> to <b>POST</b>. Under <b>Headers</b>, add <b>Authorization</b> and paste the header value from above (it starts with <code>Bearer</code>).</li>
             <li>Set <b>Request Body</b> to <b>Form</b>. Tap <b>Add new field</b>, choose <b>Text</b>, name it <b><code>url</code></b> (lowercase), and set its value to <b>Shortcut Input</b>. A shared article link then arrives as the full article in your Library. Not <b>File</b>: from Safari that sends only the page title.</li>
-            <li>To share photos too, add a second field: choose <b>File</b>, name it <b><code>image</code></b>, and set its value to <b>Shortcut Input</b>.</li>
+            <li>To share photos and books too, add a second field: choose <b>File</b>, name it <b><code>file</code></b>, and set its value to <b>Shortcut Input</b>.</li>
             <li>Add <b>Get Dictionary Value</b>: get the value for <b>message</b> in <b>Contents of URL</b>. Then add <b>Show Notification</b> with that <b>Dictionary Value</b>.</li>
-            <li>Done. In Safari, Photos or any app, tap <b>Share</b> › <b>Send to Vellum</b>. The card waits in your Vault inbox.</li>
+            <li>Done. In Safari, Photos or any app, tap <b>Share</b> › <b>Send to Vellum</b>. Articles and books go to your Library; a quote, idea, photo or other file waits in your Vault inbox.</li>
+            <li><b>Sharing a book.</b> From the <b>Files</b> app (iCloud Drive › Books, if your books sync there), touch and hold an EPUB, tap <b>Share</b> › <b>Send to Vellum</b>. It lands in your Library with its cover. Sharing from <b>Apple Books</b> sends only the title and author, never the file: Vellum adds the book to your Library as <b>No file yet</b>, and you tap it to <b>Add the EPUB</b>. (If you later share the EPUB itself, it fills that book in.)</li>
           </ol>
           <p className="sc-hint">Lost a phone? Revoke its key above: the Shortcut stops working at once and nothing else changes.</p>
         </section>

@@ -10,6 +10,7 @@ import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
 import { getBook, getSettings, listBooks, migrateOneField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
+import { WaitingBook } from "./library/WaitingBook";
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
 import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
@@ -153,6 +154,8 @@ function Screens() {
     // Opened from a link before this device has pulled the library: wait for the first sync instead of saying it is missing.
     if (!book && sync.state !== "off" && sync.state !== "signin" && sync.lastSync === null) return <div className="app"><p className="note" style={{ padding: 28 }}>Opening your library…</p></div>;
     if (!book) return <Missing onBack={() => go("/")} />;
+    // A book that is only a title, author and cover so far: say so, and offer to add the EPUB (no reader to open).
+    if (book.noFile) return <WaitingBook book={book} onBack={() => go("/")} onAttached={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)} />;
     return (
       <ReaderPage
         key={`${book.id}:${jump || ""}`}

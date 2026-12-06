@@ -2,7 +2,7 @@ import { SyncStatus } from "../sync/SyncStatus";
 import { useScrollLock } from "../shell/sheet";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { importArticle } from "./importArticle";
-import { importBook } from "./importBook";
+import { attachEpub, importBook } from "./importBook";
 import { hasLocalBytes, loadBytes } from "../storage/files";
 import { useSyncInfo } from "../sync/SyncStatus";
 import { patchBook, removeBook, type BookRecord, type Settings } from "../storage/db";
@@ -47,6 +47,24 @@ export function LibraryPage({
   const [renaming, setRenaming] = useState<BookRecord | null>(null);
   const [removing, setRemoving] = useState<BookRecord | null>(null);
   const [notice, setNotice] = useState("");
+  const attachInput = useRef<HTMLInputElement>(null);
+  const attachFor = useRef<BookRecord | null>(null);
+  async function attach(file: File | undefined) {
+    const book = attachFor.current;
+    attachFor.current = null;
+    if (!file || !book) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await attachEpub(book, file);
+      replace(next);
+      setNotice(`Added the EPUB to “${next.title}”.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "That file could not be added.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const replace = (next: BookRecord) => setBooks((rows) => (rows || []).map((row) => (row.id === next.id ? next : row)));
   async function rename(book: BookRecord, title: string, author: string) {
@@ -88,11 +106,11 @@ export function LibraryPage({
   const open = (book: BookRecord) => () => onOpen(book.id);
   const shelf = (items: BookRecord[]) => view === "grid" ? (
     <div className="grid">
-      {items.map((book) => <Cover key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} />)}
+      {items.map((book) => <Cover key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
     </div>
   ) : (
     <div className="shelf-list" role="list">
-      {items.map((book) => <Row key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} />)}
+      {items.map((book) => <Row key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
     </div>
   );
 
@@ -160,7 +178,7 @@ export function LibraryPage({
   useEffect(() => {
     if (sync.state === "off") return;
     let alive = true;
-    void Promise.all(books.map(async (book) => ((await hasLocalBytes(book.id, book.kind === "article" ? "article.html" : "book.epub")) ? null : book.id))).then((ids) => {
+    void Promise.all(books.map(async (book) => (book.noFile ? null : (await hasLocalBytes(book.id, book.kind === "article" ? "article.html" : "book.epub")) ? null : book.id))).then((ids) => {
       if (alive) setCloud(new Set(ids.filter((id): id is string => Boolean(id))));
     });
     return () => { alive = false; };
@@ -194,6 +212,7 @@ export function LibraryPage({
             </button>
           ) : null}
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
+          <input ref={attachInput} hidden type="file" accept=".epub,application/epub+zip" data-testid="attach-file" onChange={(event) => { void attach(event.target.files?.[0]); event.target.value = ""; }} />
         </div>
       </header>
       {capture !== undefined ? <section className="home-capture" aria-label="Quick capture" data-testid="home-capture">{capture}</section> : null}
@@ -247,7 +266,7 @@ export function LibraryPage({
 }
 
 /** The book's cover image as an object URL, when it has one. */
-function useCoverUrl(book: BookRecord): string | null {
+export function useCoverUrl(book: BookRecord): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let revoke = "";
@@ -262,9 +281,9 @@ function useCoverUrl(book: BookRecord): string | null {
   return url;
 }
 
-type CardProps = { book: BookRecord; cloud?: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onRename: () => void; onRemove: () => void; onMark: (read: boolean) => void };
+type CardProps = { book: BookRecord; cloud?: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onRename: () => void; onRemove: () => void; onMark: (read: boolean) => void; onAttach: () => void };
 
-function BookMenu({ book, open, onMenu, onRename, onRemove, onMark }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean }) {
+function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean }) {
   const status = bookStatus(book);
   return (
     <div className="book-menu-root" data-menu-root>
@@ -273,9 +292,10 @@ function BookMenu({ book, open, onMenu, onRename, onRemove, onMark }: Omit<CardP
       </button>
       {open ? (
         <div className="book-menu" role="menu" data-testid="book-menu">
+          {book.noFile ? <button type="button" role="menuitem" data-testid="menu-attach" onClick={onAttach}>Add the EPUB…</button> : null}
           <button type="button" role="menuitem" data-testid="menu-rename" onClick={onRename}>Rename…</button>
-          {status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
-          {status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
+          {book.noFile ? null : status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
+          {book.noFile ? null : status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
           <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{book.kind === "article" ? "Remove article…" : "Remove book…"}</button>
         </div>
       ) : null}
@@ -290,11 +310,12 @@ function Cover({ book, cloud, onOpen, menu, ...actions }: CardProps) {
   return (
     <div className={`cover-card${menu ? " menu-open" : ""}`} data-testid="cover-card" data-status={status}>
       <button className="cover-open" onClick={onOpen} aria-label={book.title}>
-        <div className="plate" style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
+        <div className={book.noFile ? "plate waiting" : "plate"} style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
           {url ? null : (<><strong>{book.title}</strong><em>{book.author}</em></>)}
+          {book.noFile ? <span className="waiting-tag" data-testid="waiting-tag">No file yet</span> : null}
         </div>
         <div className="meta"><b>{book.title}</b><span>{book.author}</span>{cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}</div>
-        <div className="under"><div className="track"><i style={{ width: `${percent}%` }} /></div><span className="pct">{status === "finished" ? "Done" : percent ? `${percent}%` : ""}</span></div>
+        <div className="under"><div className="track"><i style={{ width: `${percent}%` }} /></div><span className="pct">{book.noFile ? "" : status === "finished" ? "Done" : percent ? `${percent}%` : ""}</span></div>
       </button>
       <BookMenu book={book} open={menu} {...actions} />
     </div>
@@ -314,7 +335,7 @@ function Row({ book, cloud, onOpen, menu, ...actions }: CardProps) {
           <span>{book.author}{book.kind === "article" ? " · Article" : ""}</span>
           {cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}
         </span>
-        <span className="row-pct">{status === "finished" ? "Done" : percent ? `${percent}%` : book.kind === "article" ? "" : "New"}</span>
+        <span className="row-pct">{book.noFile ? "No file" : status === "finished" ? "Done" : percent ? `${percent}%` : book.kind === "article" ? "" : "New"}</span>
       </button>
       <BookMenu book={book} open={menu} {...actions} />
     </div>
@@ -359,7 +380,7 @@ function RenameDialog({ book, onSave, onCancel }: { book: BookRecord; onSave: (t
 function RemoveDialog({ book, onConfirm, onCancel }: { book: BookRecord; onConfirm: () => void; onCancel: () => void }) {
   return (
     <Dialog title={`Remove “${book.title}”?`} label="Remove" onCancel={onCancel}>
-      <p>{book.kind === "article" ? "The saved article" : "The book file"} is deleted from this device and from your cloud copy, on every device. Passages you kept from it stay in your Vault, marked as removed.</p>
+      <p>{book.noFile ? "This book has no file yet, so only its entry is removed, on every device." : null}{book.noFile ? null : book.kind === "article" ? "The saved article" : "The book file"}{book.noFile ? null : " is deleted from this device and from your cloud copy, on every device."} Passages you kept from it stay in your Vault, marked as removed.</p>
       <div className="dialog-actions">
         <button type="button" className="add" autoFocus onClick={onCancel} data-testid="remove-cancel">Cancel</button>
         <button type="button" className="btn danger-btn" onClick={onConfirm} data-testid="remove-confirm">Remove</button>

@@ -20,6 +20,10 @@ export type BookRecord = {
   spine: { href: string; title: string; chars: number }[];
   toc: { title: string; href: string; spineIndex: number }[];
   coverMime?: string;
+  /** A book that is only a title, author and cover so far (Apple Books shares nothing more): it waits for an EPUB to be added. */
+  noFile?: boolean;
+  /** The id the EPUB file would have made (its SHA-256), set when a file fills in a "no file yet" book, so the same file is not added twice. */
+  sha?: string;
   kind?: "book" | "article";
   url?: string;
   siteName?: string;

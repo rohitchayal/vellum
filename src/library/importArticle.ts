@@ -8,8 +8,10 @@ type ArticlePayload = { url: string; title: string; byline: string; siteName: st
 export { ARTICLE_FILE, buildArticleHtml, normalizeUrl };
 
 /** The file(s) that must live in the cloud for this item to open on another device. */
-export function contentNames(book: Pick<BookRecord, "kind" | "coverMime">): string[] {
+export function contentNames(book: Pick<BookRecord, "kind" | "coverMime" | "noFile">): string[] {
   if (book.kind === "article") return [ARTICLE_FILE];
+  // A book with no file yet has only its cover to keep in the cloud.
+  if (book.noFile) return book.coverMime ? ["cover"] : [];
   return book.coverMime ? ["book.epub", "cover"] : ["book.epub"];
 }
 
