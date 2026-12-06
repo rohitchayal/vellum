@@ -2,17 +2,26 @@ import { hashColor } from "../spine/color";
 import { getBookRaw, patchBook, putBook, sha256, type BookRecord } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
 import { ARTICLE_FILE, buildArticleHtml, normalizeUrl } from "../../shared/articleDoc";
+import { PDF_FILE } from "../../shared/pdfDoc";
 
 type ArticlePayload = { url: string; title: string; byline: string; siteName: string; excerpt: string; html: string; chars: number; message?: string };
 
 export { ARTICLE_FILE, buildArticleHtml, normalizeUrl };
+
+/** The file that holds the item itself: book.epub, book.pdf or article.html. */
+export function mainFile(book: Pick<BookRecord, "kind">): string {
+  return book.kind === "article" ? ARTICLE_FILE : book.kind === "pdf" ? PDF_FILE : "book.epub";
+}
+
+/** Every file name a library item can have (for clean-up after a removal). */
+export const ALL_BOOK_FILES = ["book.epub", PDF_FILE, "cover", ARTICLE_FILE];
 
 /** The file(s) that must live in the cloud for this item to open on another device. */
 export function contentNames(book: Pick<BookRecord, "kind" | "coverMime" | "noFile">): string[] {
   if (book.kind === "article") return [ARTICLE_FILE];
   // A book with no file yet has only its cover to keep in the cloud.
   if (book.noFile) return book.coverMime ? ["cover"] : [];
-  return book.coverMime ? ["book.epub", "cover"] : ["book.epub"];
+  return book.coverMime ? [mainFile(book), "cover"] : [mainFile(book)];
 }
 
 async function fetchArticlePayload(url: string): Promise<ArticlePayload> {
@@ -86,7 +95,7 @@ export async function refetchArticle(book: BookRecord): Promise<ArrayBuffer> {
 
 /** Local file, then the server copy, then (articles with a URL) a fresh fetch. Always keeps the same id. */
 export async function ensureBookBytes(book: BookRecord): Promise<ArrayBuffer | null> {
-  const name = book.kind === "article" ? ARTICLE_FILE : "book.epub";
+  const name = mainFile(book);
   const existing = await loadBytes(book.id, name);
   if (existing) return existing;
   if (book.kind === "article" && book.url) {

@@ -231,7 +231,7 @@ export function duration(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function groupBySource(items: VaultItem[], titles: Map<string, { title: string; author: string; kind?: "book" | "article"; url?: string }> = new Map()): Source[] {
+export function groupBySource(items: VaultItem[], titles: Map<string, { title: string; author: string; kind?: "book" | "article" | "pdf"; url?: string }> = new Map()): Source[] {
   const map = new Map<string, Source>();
   for (const item of items) {
     const known = titles.get(item.bookId);
@@ -241,7 +241,8 @@ export function groupBySource(items: VaultItem[], titles: Map<string, { title: s
         id: item.bookId,
         title: known?.title || item.sourceTitle || "Untitled",
         author: known?.author || item.sourceAuthor || "",
-        kind: known?.kind || item.sourceKind || "book",
+        // A PDF is a book in the Vault (its passages carry page numbers).
+        kind: (known?.kind === "pdf" ? "book" : known?.kind) || item.sourceKind || "book",
         url: known?.url || item.url,
         items: [],
         latest: 0,

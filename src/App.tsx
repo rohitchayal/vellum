@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { applyChromeTheme, useSystemDark } from "./display";
 import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
@@ -17,6 +17,9 @@ import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
 import { UndoHost } from "./shell/UndoToast";
+
+// PDFs open in their own reader, loaded (with pdf.js) only when a PDF is opened: no cost to the Library's first paint.
+const PdfReaderPage = lazy(() => import("./pdf/PdfReaderPage").then((mod) => ({ default: mod.PdfReaderPage })));
 
 function pathOf() {
   return window.location.pathname + window.location.search;
@@ -156,6 +159,25 @@ function Screens() {
     if (!book) return <Missing onBack={() => go("/")} />;
     // A book that is only a title, author and cover so far: say so, and offer to add the EPUB (no reader to open).
     if (book.noFile) return <WaitingBook book={book} onBack={() => go("/")} onAttached={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)} />;
+    if (book.kind === "pdf") {
+      return (
+        <Suspense fallback={<div className="reader" data-theme={prefs.theme} data-testid="reader" data-kind="pdf"><div className="opening-status" data-testid="content-loading" role="status">Opening</div></div>}>
+          <Boundary name="pdf" fallback={<div className="app"><p className="note" style={{ padding: 28 }}>This PDF could not be shown. <button className="btn" onClick={() => go("/")}>Back</button></p></div>}>
+            <PdfReaderPage
+              key={`${book.id}:${jump || ""}`}
+              book={book}
+              jump={jump}
+              onVault={() => go("/vault")}
+              settings={settings}
+              prefs={prefs}
+              onSettings={updateSettings}
+              onBack={() => go("/")}
+              onBook={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)}
+            />
+          </Boundary>
+        </Suspense>
+      );
+    }
     return (
       <ReaderPage
         key={`${book.id}:${jump || ""}`}

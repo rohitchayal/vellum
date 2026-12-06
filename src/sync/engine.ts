@@ -1,6 +1,6 @@
 import { clearSent, applyRemote, enqueueEverything, getMeta, listAllBooks, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
 import { hasLocalBytes, loadLocalBytes, removeLocalFiles } from "../storage/files";
-import { contentNames } from "../library/importArticle";
+import { ALL_BOOK_FILES, contentNames } from "../library/importArticle";
 import { noteChanged } from "./vectors";
 import { HttpError, deleteRemoteFiles, listRemoteFiles, request, setEnabled, uploadFile } from "./remote";
 import type { Change, SyncRecord } from "../../shared/sync";
@@ -111,7 +111,7 @@ async function reapRemovedBooks() {
   const remote = new Set((await listRemoteFiles()).map((file) => file.book_id));
   const pending = new Set((await outboxItems()).flatMap((item) => (item.type === "record" && item.kind === "book" ? [item.id] : [])));
   for (const book of gone) {
-    for (const name of ["book.epub", "cover", "article.html"]) {
+    for (const name of ALL_BOOK_FILES) {
       if (await hasLocalBytes(book.id, name)) { await removeLocalFiles(book.id); break; }
     }
     // Only once the server has the removal (a tombstone still waiting in the outbox must go first).

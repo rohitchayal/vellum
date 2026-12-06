@@ -1,7 +1,7 @@
 import { SyncStatus } from "../sync/SyncStatus";
 import { useScrollLock } from "../shell/sheet";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { importArticle } from "./importArticle";
+import { importArticle, mainFile } from "./importArticle";
 import { attachEpub, importBook } from "./importBook";
 import { hasLocalBytes, loadBytes } from "../storage/files";
 import { useSyncInfo } from "../sync/SyncStatus";
@@ -135,11 +135,13 @@ export function LibraryPage({
     setError("");
     try {
       for (const file of list) {
-        if (!file.name.toLowerCase().endsWith(".epub")) {
-          setError("Vellum opens EPUB files.");
+        const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+        if (!pdf && !file.name.toLowerCase().endsWith(".epub")) {
+          setError("Vellum opens EPUB and PDF files.");
           continue;
         }
-        const book = await importBook(file);
+        // PDF code (and pdf.js) loads only when a PDF is added: nothing extra on the Library's first paint.
+        const book = pdf ? await (await import("./importPdf")).importPdf(file) : await importBook(file);
         setBooks((rows) => {
           const current = rows || [];
           return current.some((item) => item.id === book.id) ? current : [book, ...current];
@@ -178,11 +180,38 @@ export function LibraryPage({
   useEffect(() => {
     if (sync.state === "off") return;
     let alive = true;
-    void Promise.all(books.map(async (book) => (book.noFile ? null : (await hasLocalBytes(book.id, book.kind === "article" ? "article.html" : "book.epub")) ? null : book.id))).then((ids) => {
+    void Promise.all(books.map(async (book) => (book.noFile ? null : (await hasLocalBytes(book.id, mainFile(book))) ? null : book.id))).then((ids) => {
       if (alive) setCloud(new Set(ids.filter((id): id is string => Boolean(id))));
     });
     return () => { alive = false; };
   }, [books, sync.state === "off"]);
+
+  // PDFs: warm pdf.js in idle time (opening is then instant, and works offline), and give a PDF that came in
+  // through the Share sheet its cover and page count. One at a time, after the shelf has painted.
+  const hasPdf = books.some((book) => book.kind === "pdf");
+  useEffect(() => {
+    if (!hasPdf) return;
+    void import("../pdf/pdfjs").then((mod) => mod.prefetchPdfJs());
+  }, [hasPdf]);
+  const completing = useRef(new Set<string>());
+  useEffect(() => {
+    const todo = books.filter((book) => book.kind === "pdf" && !book.deleted && (!book.coverMime || !book.pages || book.metaFrom === "server") && !completing.current.has(book.id)
+      // A PDF only in the cloud is fetched for its cover when it is a reasonable size (it is then on this device to read).
+      && (!cloud.has(book.id) || (book.fileSize || 0) <= 40 * 1024 * 1024));
+    if (!todo.length) return;
+    let gone = false;
+    const timer = window.setTimeout(async () => {
+      const { completePdf } = await import("./importPdf");
+      for (const book of todo) {
+        if (gone) return;
+        completing.current.add(book.id);
+        const next = await completePdf(book).catch(() => undefined);
+        if (next && !gone) replace(next);
+      }
+    }, 2500);
+    return () => { gone = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [books, cloud]);
 
   return (
     <div className="app" data-testid="library">
@@ -211,7 +240,7 @@ export function LibraryPage({
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.2h3.4l.5 2.4a7 7 0 0 1 1.7 1l2.3-.8 1.7 2.9-1.8 1.6a7 7 0 0 1 0 2l1.8 1.6-1.7 2.9-2.3-.8a7 7 0 0 1-1.7 1l-.5 2.4h-3.4l-.5-2.4a7 7 0 0 1-1.7-1l-2.3.8-1.7-2.9 1.8-1.6a7 7 0 0 1 0-2L4.1 8.7l1.7-2.9 2.3.8a7 7 0 0 1 1.7-1z" /><circle cx="12" cy="12" r="2.8" /></svg>
             </button>
           ) : null}
-          <input ref={input} hidden type="file" accept=".epub,application/epub+zip" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
+          <input ref={input} hidden type="file" accept=".epub,application/epub+zip,.pdf,application/pdf" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
           <input ref={attachInput} hidden type="file" accept=".epub,application/epub+zip" data-testid="attach-file" onChange={(event) => { void attach(event.target.files?.[0]); event.target.value = ""; }} />
         </div>
       </header>
@@ -237,7 +266,7 @@ export function LibraryPage({
           <div className="empty">
             <div className="kicker">Library</div>
             <h1>No books yet</h1>
-            <p className="lede">Drop an EPUB here, or add a link to an article.</p>
+            <p className="lede">Drop an EPUB or PDF here, or add a link to an article.</p>
             <button className="btn" onClick={() => input.current?.click()}>Choose files</button>
             <p className="hint">One file, or several at once.</p>
           </div>
@@ -296,7 +325,7 @@ function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach }: 
           <button type="button" role="menuitem" data-testid="menu-rename" onClick={onRename}>Rename…</button>
           {book.noFile ? null : status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
           {book.noFile ? null : status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
-          <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{book.kind === "article" ? "Remove article…" : "Remove book…"}</button>
+          <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{book.kind === "article" ? "Remove article…" : book.kind === "pdf" ? "Remove PDF…" : "Remove book…"}</button>
         </div>
       ) : null}
     </div>
@@ -308,11 +337,12 @@ function Cover({ book, cloud, onOpen, menu, ...actions }: CardProps) {
   const status = bookStatus(book);
   const percent = status === "finished" ? 100 : Math.round(book.progress * 100);
   return (
-    <div className={`cover-card${menu ? " menu-open" : ""}`} data-testid="cover-card" data-status={status}>
+    <div className={`cover-card${menu ? " menu-open" : ""}`} data-testid="cover-card" data-status={status} data-kind={book.kind || "book"}>
       <button className="cover-open" onClick={onOpen} aria-label={book.title}>
         <div className={book.noFile ? "plate waiting" : "plate"} style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
           {url ? null : (<><strong>{book.title}</strong><em>{book.author}</em></>)}
           {book.noFile ? <span className="waiting-tag" data-testid="waiting-tag">No file yet</span> : null}
+          {book.kind === "pdf" ? <span className="plate-tag" aria-hidden="true">PDF</span> : null}
         </div>
         <div className="meta"><b>{book.title}</b><span>{book.author}</span>{cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}</div>
         <div className="under"><div className="track"><i style={{ width: `${percent}%` }} /></div><span className="pct">{book.noFile ? "" : status === "finished" ? "Done" : percent ? `${percent}%` : ""}</span></div>
@@ -332,7 +362,7 @@ function Row({ book, cloud, onOpen, menu, ...actions }: CardProps) {
         <span className="thumb" style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true">{url ? null : book.title.slice(0, 1)}</span>
         <span className="row-text">
           <b>{book.title}</b>
-          <span>{book.author}{book.kind === "article" ? " · Article" : ""}</span>
+          <span>{book.author}{book.kind === "article" ? " · Article" : book.kind === "pdf" ? `${book.author ? " · " : ""}PDF${book.pages ? ` · ${book.pages} pages` : ""}` : ""}</span>
           {cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}
         </span>
         <span className="row-pct">{book.noFile ? "No file" : status === "finished" ? "Done" : percent ? `${percent}%` : book.kind === "article" ? "" : "New"}</span>

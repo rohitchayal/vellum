@@ -24,8 +24,15 @@ export type BookRecord = {
   noFile?: boolean;
   /** The id the EPUB file would have made (its SHA-256), set when a file fills in a "no file yet" book, so the same file is not added twice. */
   sha?: string;
-  kind?: "book" | "article";
+  kind?: "book" | "article" | "pdf";
   url?: string;
+  /** PDF: number of pages (from the file; filled in on first open when the server could not read it). */
+  pages?: number;
+  /** PDF: size of book.pdf in bytes and the name it was added under. */
+  fileSize?: number;
+  fileName?: string;
+  /** PDF added on the server (Share sheet): title/pages not yet checked by pdf.js on a device. */
+  metaFrom?: "server" | "device";
   siteName?: string;
   /** Marked read (true) or unread (false) by hand; unset means "decided by how far you got". */
   read?: boolean;
@@ -260,7 +267,7 @@ export async function removeBook(id: string): Promise<BookRecord | undefined> {
   const marks = (await database.getAllFromIndex("highlights", "bookId", id)).filter((row) => !row.deleted);
   for (const row of marks) {
     if (row.sourceTitle && row.sourceAuthor !== undefined && row.sourceKind) continue;
-    await putHighlight({ ...row, sourceTitle: row.sourceTitle || book.title, sourceAuthor: row.sourceAuthor ?? book.author, sourceKind: row.sourceKind || book.kind || "book", url: row.url || book.url, updatedAt: Date.now() });
+    await putHighlight({ ...row, sourceTitle: row.sourceTitle || book.title, sourceAuthor: row.sourceAuthor ?? book.author, sourceKind: row.sourceKind || (book.kind === "pdf" ? "book" : book.kind) || "book", url: row.url || book.url, updatedAt: Date.now() });
   }
   const next: BookRecord = { ...book, deleted: true, spine: [], toc: [], locator: undefined, read: undefined };
   const tx = database.transaction(["books", "outbox"], "readwrite");

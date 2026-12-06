@@ -6,6 +6,7 @@ import { gate } from "./auth";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
+import "./pdf"; // shared PDFs go to the Library (sets the capture hook)
 import { mountMail } from "./mail";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
