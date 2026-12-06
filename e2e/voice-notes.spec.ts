@@ -237,8 +237,7 @@ test("laptop: a real recording (WebM) in the paste box, transcribed and playable
 
   // The Markdown export lists the transcript.
   const download = page.waitForEvent("download");
-  await page.getByTestId("vault-more").click();
-  await page.getByRole("button", { name: "Export Markdown" }).click();
+  await page.getByTestId("vault-export").click();
   const path = await (await download).path();
   const zip = readFileSync(path!);
   expect(zip.includes(Buffer.from("Voice note (0:0"))).toBe(true);

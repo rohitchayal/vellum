@@ -97,7 +97,7 @@ test("paste a link, a quote or an idea into the Vault; links can become articles
   await expect(unreadable.getByTestId("inbox-card-article")).toHaveCount(0);
 
   // They live under Inbox, are found by search and by the Inbox filter.
-  const inbox = page.getByTestId("source").filter({ hasText: "Pasted and jotted" });
+  const inbox = page.getByTestId("source").filter({ hasText: "Pasted, shared and jotted" });
   await expect(inbox.getByRole("heading", { name: "Inbox" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/${who}_vault_inbox.png` });
   await page.getByLabel("Search the Vault").fill("Weil");

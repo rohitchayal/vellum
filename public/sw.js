@@ -1,4 +1,4 @@
-const CACHE = "vellum-shell-v36";
+const CACHE = "vellum-shell-v37";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/", "/index.html", "/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png", "/icon-192.png", "/manifest.webmanifest"])));

@@ -182,10 +182,11 @@ test("Vault: ⋯ menus, and on iPad a list beside a detail pane", async ({ page 
   await withBookAndPassage(page);
   await page.goto("/vault");
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
-  // Backup, Shortcut and Export are in the ⋯ menu, not a row of buttons.
+  // Backup and Shortcut are in the ⋯ menu, not a row of buttons; Export is one quiet header action.
+  await expect(page.getByTestId("vault-export")).toBeVisible();
   await expect(page.getByTestId("vault-data")).toHaveCount(0);
   await tap(page, page.getByTestId("vault-more"));
-  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(5); // Export, Backup, Recently deleted, Shortcut, All settings
+  await expect(page.getByTestId("vault-menu").getByRole("button")).toHaveCount(4); // Backup, Recently deleted, Shortcut, All settings (Export is a plain header button)
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("vault-menu")).toHaveCount(0);
   // Card actions sit under ⋯.

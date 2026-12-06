@@ -1656,3 +1656,145 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
   .bar .add.quiet-add { padding: 0 10px; }
   .bar .gear-btn { width: 44px; height: 44px; }
 }
+
+/* ── Vault, calm (v37): the same quiet language as the Library ───────────────────────────────────────────────
+   Export is a plain header action (like "Add link"); everything else sits under a faint "…". Sentence-case headings,
+   one hairline per card, quiet metadata, no uppercase labels, no round buttons. */
+.vault .bar { align-items: flex-end; }
+.vault .tools.more-wrap { display: flex; align-items: center; gap: 4px; padding-bottom: 6px; }
+.vault .bar .add.quiet-add { margin-right: 2px; }
+.vault .bar .add:disabled { opacity: .4; cursor: default; }
+.vault .count { margin-top: 5px; }
+
+/* The "…" everywhere in the Vault: no circle, no fill until pressed, a faint glyph. */
+.vault .more-btn { width: 36px; height: 36px; border-radius: 8px; color: var(--muted); opacity: .75; background: none; }
+.vault .more-btn svg { width: 18px; height: 18px; }
+.vault .more-btn:hover, .vault .more-btn[aria-expanded="true"] { opacity: 1; color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.vault .more-btn:focus-visible { opacity: 1; }
+.vault .tools .more-btn { margin-right: -8px; }
+.card-more { margin: -4px -10px -4px auto; }
+.source-more { flex: none; margin-right: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .passages li .card-more .more-btn { opacity: 0; }
+  .passages li:hover .card-more .more-btn, .passages li:focus-within .card-more .more-btn, .passages li.menu-open .card-more .more-btn, .passages li.selected .card-more .more-btn { opacity: .8; }
+  .passages li:hover .card-more .more-btn:hover { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .vault .more-btn { width: 44px; height: 44px; opacity: .65; }
+  .vault .tools .more-btn { margin-right: -12px; }
+  .card-more { margin: -10px -14px -10px auto; }
+}
+
+/* The menus: the Library's menu, anchored to its "…". */
+.more-menu { min-width: 204px; padding: 6px; border-radius: 14px; border: .5px solid color-mix(in srgb, var(--fg) 14%, transparent); box-shadow: 0 2px 6px rgba(20, 16, 12, .08), 0 18px 44px rgba(20, 16, 12, .18); animation: book-menu-in .14s ease-out; transform-origin: top right; }
+.more-menu button { min-height: 42px; display: flex; align-items: center; padding: 0 12px; border-radius: 9px; font-size: 0.9375rem; }
+.more-menu button:hover, .more-menu button:focus-visible { background: color-mix(in srgb, var(--fg) 7%, transparent); outline: none; }
+.more-menu .danger { margin-top: 4px; border-top: 0; border-radius: 9px; }
+.more-menu .danger::before { content: ""; }
+@media (prefers-reduced-motion: reduce) { .more-menu { animation: none; } }
+
+/* Search: one soft field and one soft Filter, a single hairline under them. */
+.vault-search::after { height: .5px; bottom: 8px; background: var(--line); }
+.search-row .filter-toggle { gap: 7px; font-weight: 500; color: var(--fg); }
+.search-row .filter-toggle.on { background: color-mix(in srgb, var(--fg) 11%, var(--bg)); }
+.vault-toolbar { margin-top: 6px; }
+.result-count { font-variant-numeric: tabular-nums; }
+
+/* Filters: no panel box, no capitals. Soft chips; the chosen ones turn dark. */
+.filter-panel { padding: 6px 0 12px; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.filter-label { margin-bottom: 8px; font-size: 0.8125rem; letter-spacing: 0; text-transform: none; font-weight: 540; color: var(--muted); }
+.vault-side .filter-label, .search-books .filter-label { margin-bottom: 8px; font-family: Newsreader, Georgia, serif; font-size: 1.125rem; font-weight: 560; letter-spacing: -0.01em; color: var(--fg); }
+.filter-group + .filter-group { margin-top: 18px; }
+.filter-pills { gap: 8px; }
+.filter { height: 32px; padding: 0 13px; border: 0; border-radius: 999px; font-size: 0.875rem; color: var(--muted); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.filter:hover { color: var(--fg); }
+.filter.on { color: var(--bg); background: var(--fg); border: 0; }
+.filter-group select { min-height: 40px; height: 40px; border: 0; border-radius: 10px; padding: 0 12px; background: color-mix(in srgb, var(--fg) 6%, transparent); font-size: 0.9375rem; }
+.side-source { font-size: 0.9375rem; padding: 7px 10px; }
+.side-source.on { font-weight: 560; }
+
+/* Sections: a serif heading with a quiet count, the author beneath, the "…" at the end. */
+.source { padding: 26px 0 0; }
+.source:first-of-type { padding-top: 10px; }
+.filter-panel + .source, .filter-panel ~ .source:first-of-type { padding-top: 10px; }
+.source-head { margin-bottom: 12px; }
+.source-title-row { align-items: center; gap: 8px; }
+.source h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 1.5rem; font-weight: 560; line-height: 1.2; }
+.source-count { flex: none; font: 400 0.9375rem/1 Outfit, sans-serif; letter-spacing: 0; color: var(--muted); opacity: .7; font-variant-numeric: tabular-nums; }
+.source .where { margin-top: 2px; font-size: 0.875rem; }
+.source .where:empty { display: none; }
+.removed-badge { font-size: inherit; color: var(--muted); }
+.source-export { display: none; }
+
+/* Cards: one hairline, room to breathe, everything on the same left edge. */
+.passages { margin-top: 0; gap: 12px; }
+.passages li { padding: 16px 18px; border-radius: 16px; }
+.quote { padding: 1px 0 1px 14px; border-left-width: 2px; border-left-color: color-mix(in srgb, #c08a2e 48%, transparent); }
+.meta-line { margin: 10px 0 0; gap: 4px 12px; font-size: 0.8125rem; line-height: 1.3; color: var(--muted); }
+.meta-line .meta-text { opacity: .9; }
+.item-note, .note-edit, .item-ink, .item-answer { margin-left: 0; }
+.item-note { margin-top: 10px; font-size: 1rem; line-height: 1.45; }
+.item-answer { margin-top: 12px; }
+.item-answer summary { font-size: 0.875rem; }
+.item-answer summary::before { content: none; }
+.item-source { margin: 0 0 8px; font-size: 0.8125rem; letter-spacing: 0; text-transform: none; font-weight: 520; }
+.meaning-tag { font-size: 0.75rem; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.passages li.active { box-shadow: 0 0 0 1.5px color-mix(in srgb, #c08a2e 60%, transparent); background: var(--card); }
+.passages li.selected { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 40%, transparent); }
+
+/* Connected to: a hairline, then one quiet line per link. */
+.connected { margin: 12px 0 0; padding-top: 4px; border-top: .5px solid var(--line); }
+.connection-icon { opacity: .55; }
+.connection-title { font-weight: 400; }
+.connected-more { font-size: 0.8125rem; }
+
+/* Inbox cards: ideas and links are plain writing; only a quote carries the gold bar. */
+.inbox-card { padding: 1px 0; border-left: 0; }
+.inbox-card.quote-card { padding-left: 14px; border-left: 2px solid color-mix(in srgb, #c08a2e 48%, transparent); }
+.inbox-card.link, .inbox-card.file { border-left: 0; padding-left: 0; }
+.inbox-card.idea { font-size: 1.0625rem; line-height: 1.5; }
+.inbox-card-title { font-size: 1.1875rem; line-height: 1.3; letter-spacing: -0.01em; font-weight: 520; }
+.inbox-card-title::after { content: none; }
+.inbox-card-excerpt { margin-top: 6px; font-size: 0.9375rem; line-height: 1.45; }
+.inbox-card-actions { gap: 4px 18px; margin-top: 8px; }
+.inbox-card-actions button { font-size: 0.875rem; font-weight: 560; color: var(--fg); min-height: 32px; }
+.inbox-card-actions button.quiet:not(.strong) { font-weight: 500; color: var(--muted); }
+.inbox-card-actions button:hover { text-decoration: underline; text-decoration-color: color-mix(in srgb, #c08a2e 60%, transparent); text-underline-offset: 3px; }
+.inbox-card-actions .quiet.strong { color: var(--fg); }
+.note-edit div { gap: 18px; }
+
+/* The detail pane (iPad and laptop). */
+.vault-detail { padding: 20px 22px 24px; }
+.detail-top .kicker { font-size: 0.8125rem; letter-spacing: 0; text-transform: none; font-weight: 500; }
+.detail-section h3 { font-size: 0.875rem; font-weight: 560; letter-spacing: 0; text-transform: none; }
+.detail-primary, .detail-secondary { min-height: 40px; padding: 0 18px; border-radius: 999px; font-size: 0.9375rem; font-weight: 560; }
+.detail-secondary { border: 0; background: none; color: var(--fg); font-weight: 520; padding: 0 12px; }
+.detail-secondary:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.detail-actions { gap: 6px; align-items: center; }
+.vault-detail .detail-close { margin-right: -8px; }
+
+/* Backup and sync: a soft panel, one dark action. */
+.vault-data { width: min(760px, calc(100% - 36px)); max-width: none; margin: 0 auto 12px; padding: 14px 16px 12px; border-radius: 16px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.vault-data .data-actions { gap: 8px; padding-top: 10px; }
+.vault-data .data-actions .btn { flex: none; height: 38px; padding: 0 18px; border-radius: 999px; font-size: 0.9375rem; font-weight: 560; }
+.vault-data .data-actions .btn + .btn { background: none; color: var(--fg); border: 0; font-weight: 520; }
+.vault-data .data-actions .btn + .btn:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.vault-data .data-actions .btn:disabled { opacity: .5; }
+
+/* Nothing kept yet: calm, not a poster. */
+.vault-empty { padding: 56px 4px 0; max-width: 520px; }
+.vault-empty h1 { font-size: 2.25rem; letter-spacing: -0.03em; line-height: 1.05; margin: 0 0 12px; }
+.vault-empty .lede { font-size: 1rem; line-height: 1.5; }
+.app-shell:not(.nav-sidebar):not(.nav-rail) .source-head { padding-right: 0; }
+.inbox-card.image { padding-left: 0; }
+/* A voice note in a card: no box inside the card, a smaller play button, quiet text actions. */
+.passages .voice-block { padding: 0; border: 0; background: none; margin-top: 10px; }
+.passages .inbox-card.voice-card .voice-block { margin-top: 0; }
+.passages .player-play { width: 36px; height: 36px; }
+.passages .player-play svg { width: 16px; height: 16px; }
+.passages .voice-actions { margin-top: 4px; }
+.passages .voice-actions .quiet { font-size: 0.875rem; }
+.passages .scan-read { border: 0; background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); font-weight: 520; font-size: 0.875rem; }
+.passages .scan-read:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+/* Laptop: the three columns hold their widths when a passage opens (the iPad's two-column rule is more specific otherwise). */
+.nav-sidebar .vault-grid.split.triple { grid-template-columns: minmax(180px, 220px) minmax(0, 1.15fr) minmax(280px, 0.95fr); }

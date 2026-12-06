@@ -362,7 +362,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   const total = items?.length || 0;
-  const filtering = Boolean(query.trim() || sourceFilter || kinds.length);
+  // The Inbox view is the Vault already narrowed to the Inbox: that kind alone is not a filter to announce.
+  const extraKinds = kinds.filter((kind) => kind !== initialKind).length;
+  const filtering = Boolean(query.trim() || sourceFilter || extraKinds);
+  const inboxTotal = useMemo(() => (items || []).filter((item) => item.bookId === INBOX_ID).length, [items]);
 
   function renderItem(item: Highlight, position: number, withSource: boolean) {
     const terms = results.hits.get(item.id)?.terms || [];
@@ -372,6 +375,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
         className={[position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
         aria-current={split && selected === item.id ? "true" : undefined}
+        onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
         onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
         {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
@@ -720,15 +724,15 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div>
           {onBack ? <button className="back" onClick={onBack}>‹ Library</button> : null}
           <h1 className="brand">{initialKind === "inbox" ? "Inbox" : "Vault"}</h1>
-          <div className="count">{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`} <SyncStatus /></div>
+          <div className="count">{initialKind === "inbox" ? (inboxTotal === 1 ? "1 item" : `${inboxTotal} items`) : <>{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`}</>} <SyncStatus /></div>
         </div>
         <div className="tools more-wrap">
-          <button type="button" className="more-btn" aria-label="Vault options" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
+          <button type="button" className="add quiet-add" data-testid="vault-export" aria-label="Export Markdown" title="Export everything as Markdown" disabled={!total} onClick={() => { setMenu(""); exportAll(); }}>Export</button>
+          <button type="button" className="more-btn" aria-label="Vault options" aria-haspopup="menu" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
           </button>
           {menu === "vault" ? (
             <div className="more-menu" data-testid="vault-menu">
-              <button type="button" onClick={() => { setMenu(""); exportAll(); }} disabled={!total}>Export Markdown</button>
               <button type="button" data-testid="vault-data" aria-expanded={dataOpen} onClick={() => { setMenu(""); setDataOpen((value) => !value); }}>{dataOpen ? "Hide backup and sync" : "Backup and sync"}</button>
               <button type="button" data-testid="vault-bin" onClick={() => { setMenu(""); setBinOpen(true); }}>Recently deleted</button>
               {onShortcut ? <button type="button" data-testid="vault-shortcut" onClick={() => { setMenu(""); onShortcut(); }}>iPhone Shortcut</button> : null}
@@ -778,14 +782,14 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
             <button
               type="button"
-              className={filtersOpen || kinds.length || sourceFilter ? "filter-toggle on" : "filter-toggle"}
+              className={filtersOpen || extraKinds || sourceFilter ? "filter-toggle on" : "filter-toggle"}
               aria-expanded={filtersOpen}
               aria-controls="vault-filter-panel"
               data-testid="vault-filter"
               onClick={() => setFiltersOpen((value) => !value)}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
-              Filter{kinds.length || sourceFilter ? ` · ${kinds.length + (sourceFilter ? 1 : 0)}` : ""}
+              Filter{extraKinds || sourceFilter ? ` · ${extraKinds + (sourceFilter ? 1 : 0)}` : ""}
             </button>
           </div>
           {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{[bookHits.length ? (bookHits.length === 1 ? "1 book" : `${bookHits.length} books`) : "", results.list.length ? (results.list.length === 1 ? "1 match" : `${results.list.length} matches`) : !bookHits.length ? "0 matches" : ""].filter(Boolean).join(" · ")}</span>{parsed.text && meaning.state === "offline" ? <span className="meaning-hint" data-testid="meaning-hint" role="status">Meaning search needs a connection</span> : null}</div> : null}
@@ -826,27 +830,41 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {items === null ? <p className="note">Opening the Vault…</p> : null}
         {items && !total && !query.trim() && !kinds.length && !sourceFilter ? (
           <div className="empty vault-empty">
-            <div className="kicker">Second brain</div>
             <h1>Nothing kept yet</h1>
-            <p className="lede">Select a passage while you read and tap Save to Vault.<br />It comes back here, linked to the exact line. Or paste a link, a quote or an idea above.</p>
+            <p className="lede">Select a passage while you read and tap Save to Vault. It comes back here, linked to the exact line. Or tap + to keep a link, a quote or an idea.</p>
           </div>
         ) : null}
-        {items && !results.list.length && !bookHits.length && (query.trim() || kinds.length || sourceFilter) ? <p className="note" data-testid="no-results">Nothing matches “{query || "these filters"}”.</p> : null}
+        {items && !results.list.length && !bookHits.length && (query.trim() || kinds.length || sourceFilter) ? <p className="note" data-testid="no-results">{filtering ? <>Nothing matches “{query || "these filters"}”.</> : "Your Inbox is empty. Tap + to keep a link, a quote or an idea."}</p> : null}
         {flat ? (
           <ol className="passages flat">{shown.map((item) => renderItem(item, position++, true))}</ol>
-        ) : sources.map((source) => (
+        ) : sources.map((source) => {
+          // The Inbox view is one list: its heading would only repeat the page title.
+          const hideHead = initialKind === "inbox" && sources.length === 1 && source.kind === "inbox";
+          return (
           <section className="source" key={source.id} data-testid="source">
+            {hideHead ? null : (
             <div className="source-head">
-              <div className="kicker">{source.kind === "inbox" ? "Pasted and jotted" : source.kind === "article" ? "Article" : "Book"}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge"> · Removed from library</span> : null}</div>
               <div className="source-title-row">
-                <h2>{source.title}</h2>
-                <button className="quiet source-export" onClick={() => exportOne(allSources.find((full) => full.id === source.id) || source)} aria-label={`Export ${source.title} as Markdown`}>Export</button>
+                <h2>{source.title}<span className="source-count" aria-label={`${source.items.length} passages`}>{source.items.length}</span></h2>
+                <span className="more-wrap source-more">
+                  <button type="button" className="more-btn" aria-label={`More for ${source.title}`} aria-haspopup="menu" aria-expanded={menu === `src:${source.id}`} data-testid="source-more" onClick={() => setMenu((value) => (value === `src:${source.id}` ? "" : `src:${source.id}`))}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
+                  </button>
+                  {menu === `src:${source.id}` ? (
+                    <span className="more-menu" data-testid="source-menu">
+                      <button type="button" onClick={() => { setMenu(""); exportOne(allSources.find((full) => full.id === source.id) || source); }}>Export as Markdown</button>
+                      {source.kind !== "inbox" && onOpenBook && !removedIds.has(source.id) ? <button type="button" onClick={() => { setMenu(""); onOpenBook(source.id); }}>{source.kind === "article" ? "Open article" : "Open book"}</button> : null}
+                    </span>
+                  ) : null}
+                </span>
               </div>
-              <p className="where">{[source.author, source.kind === "article" && source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ")}</p>
+              <p className="where">{[source.kind === "inbox" ? "Pasted, shared and jotted" : source.author, source.kind === "article" ? ["Article", source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ") : ""].filter(Boolean).join(" · ")}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge">{" · Removed from library"}</span> : null}</p>
             </div>
+            )}
             <ol className="passages">{source.items.map((item) => renderItem(item, position++, false))}</ol>
           </section>
-        ))}
+          );
+        })}
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
         </div>
         </div>

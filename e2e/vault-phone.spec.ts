@@ -107,7 +107,7 @@ test("phone: editing a Vault note opens the Apple Books sheet, and iPad/laptop s
   }
 });
 
-test("the sticky matches row stays solid, Connected to is quiet, and Export clears the +", async ({ page }, info) => {
+test("the sticky matches row stays solid, Connected to is quiet, and the last source menu button clears the +", async ({ page }, info) => {
   await fresh(page);
   await page.setInputFiles("input[type=file]", [`${dir}/pride.epub`, `${dir}/frank.epub`]);
   await openBook(page, "Pride and Prejudice");
@@ -178,13 +178,13 @@ test("the sticky matches row stays solid, Connected to is quiet, and Export clea
   // left sidebar, not under the list, so only the overlap check applies there.
   if (!info.project.name.startsWith("ipad")) {
     await expect(page.getByTestId("capture-open")).toBeVisible();
-    const lastExport = page.getByRole("button", { name: /Export / }).last();
+    const lastExport = page.getByTestId("source-more").last();
     await lastExport.scrollIntoViewIfNeeded();
     await page.waitForTimeout(100);
     const exp = (await lastExport.boundingBox())!;
     const fab = (await page.getByTestId("capture-open").boundingBox())!;
     const overlap = !(exp.x + exp.width <= fab.x || fab.x + fab.width <= exp.x || exp.y + exp.height <= fab.y || fab.y + fab.height <= exp.y);
-    expect(overlap, "the + must not cover Export").toBe(false);
+    expect(overlap, "the + must not cover the source menu button").toBe(false);
     const laptop = !info.project.name.includes("iphone") && !info.project.name.startsWith("ipad");
     if (!laptop) expect(exp.y + exp.height).toBeLessThanOrEqual(fab.y + 1);
   }

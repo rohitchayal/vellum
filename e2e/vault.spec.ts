@@ -283,8 +283,7 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   await page.getByRole("button", { name: "Vault" }).click();
   await expect(page.getByTestId("vault-item")).toHaveCount(2);
 
-  await page.getByTestId("vault-more").click();
-
+  // Export is a plain header action.
   const [zipDownload] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export Markdown" }).click()]);
   expect(zipDownload.suggestedFilename()).toBe("vellum-vault.zip");
   const files = unzipSync(new Uint8Array(readFileSync(await zipDownload.path())));
@@ -296,7 +295,9 @@ test("Vault exports Logseq/Obsidian Markdown, one page per source", async ({ pag
   expect(pride).toMatch(/ {2}- Location: Chapter 1 · epubcfi\(\/6\/2!\/4,:\d+,:\d+\)/);
   expect(pride).toMatch(/\[Open in Vellum\]\(http:\/\/127\.0\.0\.1:4731\/read\/[\w-]+\?hl=[\w-]+\)/);
 
-  const [one] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export Frankenstein as Markdown" }).click()]);
+  // One source exports from the "…" beside its heading.
+  await page.getByTestId("source").filter({ hasText: "Frankenstein" }).getByTestId("source-more").click();
+  const [one] = await Promise.all([page.waitForEvent("download"), page.getByTestId("source-menu").getByRole("button", { name: "Export as Markdown" }).click()]);
   expect(one.suggestedFilename()).toBe("Frankenstein.md");
   expect(readFileSync(await one.path(), "utf8")).toContain("- > Chapter 1, passage 2");
 

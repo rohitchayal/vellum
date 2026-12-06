@@ -253,7 +253,7 @@ test("walkthrough on iPhone: features 1–6", async ({ browser }, info) => {
   await tap(page, page.getByTestId("inbox-article"));
   await expect(page.getByTestId("capture-toast")).toHaveText("Saved as an article and kept", { timeout: 20_000 });
   await page.waitForTimeout(800);
-  await reveal(page.getByTestId("source").filter({ hasText: "Pasted and jotted" }));
+  await reveal(page.getByTestId("source").filter({ hasText: "Pasted, shared and jotted" }));
   await shot(page, "3-paste-inbox_iphone_inbox-cards");
 
   // 5 · A page photo becomes a quote card with its source; the photo is kept.
