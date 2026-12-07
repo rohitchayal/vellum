@@ -845,6 +845,7 @@ p, h1, h2 { margin: 0; }
 .sc-steps b { font-weight: 600; color: var(--fg); }
 .sc-copyline { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-width: 0; }
 .sc-copyline code { font-size: 0.8125rem; flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.sc-script { white-space: pre-wrap; line-height: 1.45; }
 .inbox-card.image { margin: 0; padding: 2px 0 2px 14px; }
 .inbox-image-link { display: block; max-width: 420px; }
 .inbox-card.image img { display: block; max-width: 100%; max-height: 360px; border-radius: 12px; border: 1px solid var(--line); object-fit: contain; background: var(--panel); }

@@ -6,7 +6,7 @@ import { classify, inboxCard, type InboxInput } from "../shared/inbox";
 import type { Fields } from "../shared/sync";
 import { isAppleBooksUrl, bookShareShape } from "../shared/books";
 import { addWaitingBook, confirmBook, EpubError, importEpub, isEpub, isPdf, lookupAppleBookId, pdfImporter } from "./books";
-import { readLink, type Article } from "./article";
+import { extractArticle, readLink, type Article } from "./article";
 import type { Store } from "./store";
 
 /**
@@ -18,6 +18,8 @@ import type { Store } from "./store";
 const PREFIX = "vc_";
 export const MAX_IMAGE = 15 * 1024 * 1024;
 const MAX_TEXT = 20_000;
+/** Page HTML the iPhone Shortcut may send when the server itself is blocked. A few megabytes is enough for a loaded Safari page. */
+export const MAX_HTML = 5 * 1024 * 1024;
 /** A book or PDF shared in can be bigger than a photo. */
 export const MAX_UPLOAD = 80 * 1024 * 1024;
 
@@ -55,7 +57,7 @@ function allow(key: string, perMinute = 20): boolean {
   return recent.length <= perMinute;
 }
 
-type Incoming = { url?: string; text?: string; note?: string; as?: string; title?: string; image?: { bytes: Uint8Array; mime: string }; file?: { bytes: Uint8Array; name: string; mime: string } };
+type Incoming = { url?: string; text?: string; note?: string; as?: string; title?: string; html?: string; image?: { bytes: Uint8Array; mime: string }; file?: { bytes: Uint8Array; name: string; mime: string } };
 
 /** What the bytes are, whatever the Shortcut called them: the picture formats Vellum keeps. */
 export function sniffImage(bytes: Uint8Array): string | null {
@@ -122,13 +124,14 @@ async function incomingFromBytes(bytes: Uint8Array, mime: string, extra: Incomin
 async function readIncoming(c: Context): Promise<Incoming | null> {
   const type = (c.req.header("content-type") || "").toLowerCase();
   const q = (name: string) => c.req.query(name) || undefined;
-  const fromQuery: Incoming = { url: first(q("url"), q("link")), note: first(q("note"), q("comment")), as: q("as"), title: q("title") };
+  const fromQuery: Incoming = { url: first(q("url"), q("link")), note: first(q("note"), q("comment")), as: q("as"), title: q("title"), html: q("html") };
   const merge = (body: Incoming): Incoming => ({
     url: first(body.url, fromQuery.url),
     text: body.text,
     note: first(body.note, fromQuery.note),
     as: first(body.as, fromQuery.as),
     title: first(body.title, fromQuery.title),
+    html: clipHtml(first(body.html, fromQuery.html)),
     image: body.image,
     file: body.file,
   });
@@ -140,16 +143,20 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     const form = await c.req.parseBody().catch(() => null);
     if (!form) return null;
     const pick = (...names: string[]) => first(...names.map((name) => (typeof form[name] === "string" ? (form[name] as string) : undefined)));
+    const htmlPart = form.html ?? form.page;
+    const html = typeof htmlPart === "string" ? htmlPart : htmlPart instanceof File && htmlPart.size <= MAX_HTML ? await htmlPart.text() : undefined;
     const base: Incoming = {
       url: pick("url", "URL", "link", "href"),
       text: pick("text", "input", "body", "content"),
       note: pick("note", "comment"),
       as: pick("as"),
       title: pick("title", "name"),
+      html,
     };
     // A file part: a picture, or a file that holds a link or some text (a Shortcut "File" field sends Shortcut Input this way).
+    // An `html` file part is the page the phone already loaded, not a shared book or photo.
     const file = ["image", "file", "photo", "input", "attachment"].map((name) => form[name]).find((value) => value instanceof File) as File | undefined
-      || Object.values(form).find((value) => value instanceof File) as File | undefined;
+      || Object.entries(form).find(([name, value]) => value instanceof File && name !== "html" && name !== "page")?.[1] as File | undefined;
     if (file) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const mime = (file.type || "").toLowerCase();
@@ -167,6 +174,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
       note: first(str(body.note), str(body.comment)),
       as: str(body.as),
       title: first(str(body.title), str(body.name)),
+      html: first(str(body.html), str(body.page)),
     });
   }
   // A raw body (what "Get Contents of URL" sends with a File or Text body): text, a link file, or a picture with no honest type.
@@ -224,6 +232,27 @@ export function findLink(raw: string, options: { anyText?: boolean } = {}): { ur
   const url = first.replace(/[).,;!?]+$/, "");
   const title = raw.replace(first, "\n").split(/\r?\n/).map((line) => line.replace(/^[\s"“”'‘’([<-]+|[\s"“”'‘’)\]>:-]+$/g, "").trim()).find(Boolean) || "";
   return { url, title: title.slice(0, 300) };
+}
+
+/** Drop page HTML that is empty or larger than the cap, so a huge body never reaches Readability. */
+export function clipHtml(raw: string | undefined): string | undefined {
+  const text = (raw || "").trim();
+  if (!text || Buffer.byteLength(text, "utf8") > MAX_HTML) return undefined;
+  return text;
+}
+
+/**
+ * The same readability pass used on a server-fetched page, run on HTML the iPhone already loaded.
+ * Challenge and access-denied pages are refused, just as they are when the server fetches them.
+ */
+export function articleFromPhoneHtml(html: string | undefined, rawUrl: string): Article | null {
+  const page = clipHtml(html);
+  if (!page) return null;
+  try {
+    return extractArticle(page, withoutFragment(rawUrl));
+  } catch {
+    return null;
+  }
 }
 
 const withoutFragment = (raw: string) => { try { return normalizeUrl(raw); } catch { return raw; } };
@@ -354,12 +383,18 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
       let linkCard: InboxInput;
       try {
         const { peek, article } = await readLink(withoutFragment(guess.url), { allowPrivate: process.env.VELLUM_ALLOW_PRIVATE_FETCH === "1" });
-        if (article) {
+        // The server always tries the URL first (open sites such as Substack stay as they are). Phone-sent HTML is
+        // used only when that fetch is blocked or the page is unreadable.
+        const usable = article || articleFromPhoneHtml(incoming.html, peek.url);
+        if (usable) {
           try {
-            const saved = saveArticleBook(store, article, now);
+            const saved = saveArticleBook(store, usable, now);
             // No Inbox card: the article is in the Library (the thing that was asked for). A note typed with it stays as a card.
             if (note) {
-              const card = { ...inboxCard({ kind: "link", text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
+              const meta = article
+                ? { text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt }
+                : { text: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt };
+              const card = { ...inboxCard({ kind: "link", ...meta, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
               const f: Fields = {};
               for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
               store.apply([{ kind: "highlight", id, f }], now);
@@ -374,6 +409,21 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
         const bare = !peek.readable && !peek.excerpt && /^[a-z0-9.-]+(?:\/\S*)?$/i.test(peek.title);
         linkCard = { kind: "link", text: bare && incoming.title?.trim() ? incoming.title.trim().slice(0, 300) : peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
       } catch {
+        const usable = articleFromPhoneHtml(incoming.html, guess.url);
+        if (usable) {
+          try {
+            const saved = saveArticleBook(store, usable, now);
+            if (note) {
+              const card = { ...inboxCard({ kind: "link", text: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
+              const f: Fields = {};
+              for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
+              store.apply([{ kind: "highlight", id, f }], now);
+            }
+            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
+          } catch (error) {
+            console.warn("capture: saving the article failed, kept as a link card:", error instanceof Error ? error.message : "error");
+          }
+        }
         linkCard = { kind: "link", text: incoming.title?.trim() || guess.url, url: guess.url, readable: false, note };
       }
       input = linkCard;

@@ -139,6 +139,36 @@ describe("a shared link becomes a Library article", () => {
     expect(rows("book")).toHaveLength(0);
   });
 
+  it("uses the page HTML the phone sent when the server cannot fetch the article", async () => {
+    const db = store();
+    const app = new Hono();
+    mountCapture(app, db);
+    const { token } = makeToken(db, "iPhone");
+    // Own client address, so these posts do not share the rest of the file's per-IP capture limit.
+    const send = (body: BodyInit, type: string) =>
+      app.request("/api/capture", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": type, "x-forwarded-for": "203.0.113.48" }, body });
+    const rows = (kind: string) => db.all().filter((record) => record.kind === kind).map((record) => ({ id: record.id, ...Object.fromEntries(Object.entries(record.f).map(([key, [value]]) => [key, value])) })) as Record<string, any>[];
+    const blocked = "http://127.0.0.1:1/blocked-article";
+    const saved = await (await send(new URLSearchParams({ url: blocked, html: page }).toString(), "application/x-www-form-urlencoded")).json();
+    expect(saved.kind).toBe("article");
+    expect(saved.message).toBe("Article saved to your Library: The Quiet Art of Attention");
+    expect(rows("book")).toHaveLength(1);
+    expect(rows("highlight")).toHaveLength(0);
+    const html = readFileSync(db.fileInfo(saved.id, "article.html")!.path, "utf8");
+    expect(html).toContain("rarest and purest form of generosity");
+    expect(html).toContain("http://127.0.0.1:1/images/margin.png");
+
+    const challenge = `<!doctype html><html><head><title>A quick browser check, then you're on your way.</title></head><body>
+      <h1>A quick browser check, then you're on your way.</h1>
+      <p>This is an automatic process that's usually very quick. We'll be with you again soon, and the page you asked for will load as soon as this check is done.</p>
+      <p>Please wait while we make sure you are not a robot. Enable JavaScript and cookies if this screen does not continue on its own. Thanks for your patience during this browser check.</p>
+    </body></html>`;
+    const link = await (await send(JSON.stringify({ url: "http://127.0.0.1:1/challenge", html: challenge }), "application/json")).json();
+    expect(link.kind).toBe("link");
+    expect(rows("highlight")).toHaveLength(1);
+    expect(rows("book")).toHaveLength(1);
+  });
+
   it("accepts the address however the Shortcut sends it", async () => {
     const { send, rows } = setup();
     const url = `${base}/article.html`;
