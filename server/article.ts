@@ -92,11 +92,41 @@ async function fetchPage(raw: string, options: { allowPrivate?: boolean }): Prom
     break;
   }
   if (!response || (response.status >= 300 && response.status < 400)) throw new ArticleError("The page redirected too many times.", 502);
+  if (response.status === 403 || response.status === 429 || response.status === 503) {
+    let snippet = "";
+    const type = response.headers.get("content-type") || "";
+    if (!type || /html|xml|text/i.test(type)) {
+      try { snippet = (await readCapped(response)).slice(0, 4000); } catch { /* headers are enough */ }
+    }
+    if (isChallengeResponse(response.status, response.headers, snippet)) throw new ArticleError("No readable article was found on that page.");
+  }
   if (!response.ok) throw new ArticleError(`The page answered with an error (${response.status}).`, 502);
   const type = response.headers.get("content-type") || "";
   if (type && !/html|xml/i.test(type)) throw new ArticleError("That link is not a web page with an article.");
   const html = await readCapped(response);
   return { html, url: url.toString() };
+}
+
+/** Phrases that mark a bot-check, challenge, or access-denied page rather than an article. */
+const CHALLENGE_RE = /browser check|just a moment|checking your browser|verify you are human|are you a robot|access denied|enable javascript and cookies|attention required|captcha/i;
+const CHALLENGE_MAX_CHARS = 1500;
+
+/**
+ * A short interstitial (Cloudflare, "browser check", captcha, access denied) is not a readable article.
+ * Long pages that merely mention those words, such as an essay about captchas, are left alone.
+ */
+export function isChallengePage(title: string, text: string, maxChars = CHALLENGE_MAX_CHARS): boolean {
+  const body = String(text || "").replace(/\s+/g, " ").trim();
+  if (body.length >= maxChars) return false;
+  return CHALLENGE_RE.test(String(title || "")) || CHALLENGE_RE.test(body);
+}
+
+/** 403, 429 or 503 together with a Cloudflare mitigation header or a challenge marker in the body. */
+export function isChallengeResponse(status: number, headers: { get(name: string): string | null }, body = ""): boolean {
+  if (status !== 403 && status !== 429 && status !== 503) return false;
+  if (headers.get("cf-mitigated")) return true;
+  const marker = `${headers.get("server") || ""} ${body}`;
+  return CHALLENGE_RE.test(marker) || /cf-challenge|challenge-platform|cdn-cgi\/challenge/i.test(marker);
 }
 
 export function extractArticle(html: string, url: string): Article {
@@ -105,6 +135,10 @@ export function extractArticle(html: string, url: string): Article {
   const titleFallback = document.querySelector("title")?.textContent?.trim() || new URL(url).hostname;
   const parsed = new Readability(document as unknown as Document, { charThreshold: 300, keepClasses: false }).parse();
   const text = parsed?.textContent?.replace(/\s+/g, " ").trim() || "";
+  const bodyText = (document.body?.textContent || "").replace(/\s+/g, " ").trim() || text;
+  if (isChallengePage(parsed?.title || titleFallback, text) || isChallengePage(titleFallback, bodyText)) {
+    throw new ArticleError("No readable article was found on that page.");
+  }
   if (!parsed?.content || text.length < 200) throw new ArticleError("No readable article was found on that page.");
   return {
     url,

@@ -14,7 +14,8 @@ import { appleBook } from "./capture";
  *   admin.js counts                  what the store holds
  *   admin.js convert-idea <card id>  turn an Inbox idea that is really a book's title and authors (Apple Books share) into a Library entry
  *                                    with no file yet, and move the idea to the Bin if it is not there yet (takes a backup first)
- *   admin.js purge-book <id>         hard-delete one book's records and files (takes a backup first)
+ *   admin.js delete-book <id>        tombstone one book the way the app does, so devices pull the removal (takes a backup first)
+ *   admin.js purge-book <id>         hard-delete one book's records and files (takes a backup first; does not sync to devices)
  */
 const data = process.env.VELLUM_DATA_DIR || "/var/lib/vellum";
 const backups = process.env.VELLUM_BACKUP_DIR || join(data, "backups");
@@ -72,6 +73,41 @@ switch (command) {
     store.close();
     break;
   }
+  case "delete-book": {
+    if (!a) fail("usage: delete-book <book id>");
+    const made = createBackup(data, backups);
+    const store = new Store(data);
+    const row = store.db.prepare("SELECT f FROM records WHERE kind = 'book' AND id = ?").get(a) as { f: string } | undefined;
+    if (!row) fail("no such book");
+    const fields = JSON.parse(row.f) as Record<string, [unknown, number]>;
+    const live = (db: Store) => {
+      const rows = db.db.prepare("SELECT f FROM records WHERE kind = 'book'").all() as { f: string }[];
+      return rows.filter((item) => (JSON.parse(item.f) as Record<string, [unknown, number]>).deleted?.[0] !== true).length;
+    };
+    const before = { ...store.counts(), liveBooks: live(store) };
+    if (fields.deleted?.[0] === true) {
+      console.log(JSON.stringify({ backup: made.path, alreadyDeleted: true, id: a, title: fields.title?.[0], url: fields.url?.[0], before, after: before }));
+      store.close();
+      break;
+    }
+    const now = Date.now();
+    // Same tombstone the app writes on delete: devices pull it and drop the entry. Do not remove files here —
+    // a device that has not yet pulled the tombstone would re-upload them.
+    store.apply([{ kind: "book", id: a, f: { deleted: [true, now], deletedAt: [now, now], spine: [[], now], toc: [[], now], locator: [null, now], read: [null, now] } }], now);
+    const afterRow = store.db.prepare("SELECT f FROM records WHERE kind = 'book' AND id = ?").get(a) as { f: string };
+    const afterFields = JSON.parse(afterRow.f) as Record<string, [unknown, number]>;
+    console.log(JSON.stringify({
+      backup: made.path,
+      id: a,
+      title: fields.title?.[0],
+      url: fields.url?.[0],
+      deleted: afterFields.deleted?.[0] === true,
+      before,
+      after: { ...store.counts(), liveBooks: live(store) },
+    }));
+    store.close();
+    break;
+  }
   case "purge-book": {
     if (!a) fail("usage: purge-book <book id>");
     const made = createBackup(data, backups);
@@ -81,5 +117,5 @@ switch (command) {
     break;
   }
   default:
-    fail("usage: admin.js backup | verify <tarball> | restore <tarball> <dir> | new-epoch | counts | purge-book <id>");
+    fail("usage: admin.js backup | verify <tarball> | restore <tarball> <dir> | new-epoch | counts | delete-book <id> | purge-book <id>");
 }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contextWindow, estimateTokens, plainAnswer, userPrompt } from "../shared/prompts";
 import { cfiFor, fileName, groupBySource, locateQuote, quoteContext, sourceMarkdown, vaultMarkdownFiles, type VaultItem } from "../shared/vault";
-import { extractArticle, isPrivate } from "../server/article";
+import { extractArticle, isChallengeResponse, isPrivate } from "../server/article";
 import { DEFAULT_ROUTES, parseRoutes } from "../server/gemini";
 
 const TEXT = "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. Later, another truth universally acknowledged appears.";
@@ -103,6 +103,21 @@ describe("articles", () => {
 
   it("refuses pages without an article", () => {
     expect(() => extractArticle("<html><body><p>Hi</p></body></html>", "https://e.example/")).toThrow(/No readable article/);
+  });
+
+  it("refuses a short browser-check page", () => {
+    const html = `<!doctype html><html><head><title>A quick browser check, then you're on your way.</title></head><body>
+      <h1>A quick browser check, then you're on your way.</h1>
+      <p>This is an automatic process that's usually very quick. We'll be with you again soon, and the page you asked for will load as soon as this check is done.</p>
+      <p>Please wait while we make sure you are not a robot. Enable JavaScript and cookies if this screen does not continue on its own. Thanks for your patience during this browser check.</p>
+    </body></html>`;
+    expect(() => extractArticle(html, "https://www.psychologytoday.com/us/blog/adaptation/201703/how-to-be-less-awkward-at-ending-small-talk")).toThrow(/No readable article/);
+    expect(isChallengeResponse(403, { get: (name: string) => name.toLowerCase() === "cf-mitigated" ? "challenge" : null })).toBe(true);
+    expect(isChallengeResponse(200, { get: () => null })).toBe(false);
+    const long = `<!doctype html><html><head><title>How websites use captcha</title></head><body><article><h1>How websites use captcha</h1>${"<p>People discuss how sites verify you are human and what a captcha does in practice, at useful length. ".repeat(80)}</p></article></body></html>`;
+    const article = extractArticle(long, "https://example.com/captcha-essay");
+    expect(article.title).toMatch(/captcha/i);
+    expect(article.chars).toBeGreaterThan(1500);
   });
 
   it("knows private addresses", () => {

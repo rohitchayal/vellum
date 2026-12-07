@@ -3,6 +3,7 @@
 #
 #   scripts/deploy-contabo.sh            build, upload, back up the data, install units, switch, restart, health-check
 #   scripts/deploy-contabo.sh --setup    first time only: user, Node, systemd unit, Caddy site, env file; then deploy
+#   scripts/deploy-contabo.sh --delete-book <id>  tombstone one book (syncs the removal to devices) after a backup; live counts before/after
 #   scripts/deploy-contabo.sh --purge-book <id>   hard-delete one TEST book (smoke-test leftovers) after a backup; counts before/after
 #   scripts/deploy-contabo.sh --env      rewrite the server env file (key + password) and restart (keeps the VELLUM_MAIL_* lines)
 #   scripts/deploy-contabo.sh --mail     set up Email to Vellum from VELLUM_MAIL_ADDRESS, VELLUM_MAIL_ALLOW and
@@ -192,10 +193,14 @@ case "$mode" in
   --setup) setup; push_env; deploy ;;
   --mail) push_mail_env; "${SSH[@]}" 'systemctl restart vellum' ;;
   --env) push_env; "${SSH[@]}" 'systemctl restart vellum' ;;
+  --delete-book)
+    id="${2:?usage: $0 --delete-book <book id>}"
+    [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad id" >&2; exit 2; }
+    "${SSH[@]}" "set -e; cd /opt/vellum/current && runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning dist-server/admin.js delete-book $id" ;;
   --purge-book)
     id="${2:?usage: $0 --purge-book <book id>}"
     [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bad id" >&2; exit 2; }
     "${SSH[@]}" "set -e; cd /opt/vellum/current && runuser -u vellum -- env VELLUM_DATA_DIR=/var/lib/vellum /opt/vellum/node/bin/node --disable-warning=ExperimentalWarning dist-server/admin.js purge-book $id" ;;
   deploy|"") deploy ;;
-  *) echo "usage: $0 [--setup|--env|--mail]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--setup|--env|--mail|--delete-book|--purge-book]" >&2; exit 2 ;;
 esac
