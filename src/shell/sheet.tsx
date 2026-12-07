@@ -129,6 +129,8 @@ export function watchViewport() {
   const apply = () => {
     frame = 0;
     const kb = Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop));
+    // The keyboard is gone (or the screen turned): an installed app can be left scrolled; put the page back at the top.
+    if (kb === 0 && (window.scrollY || window.scrollX || view.offsetTop)) window.scrollTo(0, 0);
     const key = `${view.offsetTop}|${view.height}|${kb}`;
     if (key === last) return;
     last = key;
@@ -141,6 +143,9 @@ export function watchViewport() {
   view.addEventListener("resize", schedule);
   view.addEventListener("scroll", schedule);
   window.addEventListener("resize", schedule);
+  window.addEventListener("pageshow", schedule);
+  window.addEventListener("orientationchange", schedule);
+  document.addEventListener("visibilitychange", schedule);
   apply();
 }
 

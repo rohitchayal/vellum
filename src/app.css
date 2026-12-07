@@ -22,6 +22,14 @@
 }
 html, body, #root { height: 100%; margin: 0; }
 html, body { overflow-x: clip; }
+/* The app never scrolls or bounces as a whole page: only its own lists scroll. On touch screens the page is pinned to the
+   window (an installed iPad or iPhone app otherwise rubber-bands, or is left shifted after the keyboard or a rotation,
+   showing a blank band above the header). */
+html, body { overscroll-behavior: none; }
+@media (pointer: coarse) {
+  html, body { overflow: hidden; }
+  body { position: fixed; inset: 0; width: 100%; }
+}
 /* No double-tap zoom anywhere in the app (pinch-zoom and scrolling still work). */
 html { touch-action: manipulation; }
 /* Reading a book: the app itself never scrolls or rubber-bands. */
@@ -1861,3 +1869,14 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .margin-setup-actions .primary { background: var(--read); color: var(--paper); }
 .margin-setup-actions .quiet { color: var(--read); border: 1px solid var(--line); }
 .margin-text-btn { min-height: 34px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 0.8125rem; color: var(--read); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+
+/* Margin notes on the book's notes page: a small picture of the ink beside the line it was written next to. */
+.margin-notes { margin-top: 28px; }
+.margin-notes .kicker { margin-bottom: 4px; }
+.hl-list .margin-note { display: flex; align-items: center; gap: 14px; }
+.margin-thumb { flex: none; width: 112px; height: 64px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
+.margin-thumb svg { width: 100%; height: 100%; display: block; }
+.margin-note-text { min-width: 0; flex: 1; }
+.margin-note-text b { font-size: 1rem; }
+/* Contents: where you are now (a quiet accent bar and heavier type). */
+.drawer button.on { color: var(--read); font-weight: 650; box-shadow: inset 3px 0 0 var(--fg); padding-left: 12px; margin-left: -4px; background: color-mix(in srgb, var(--fg) 6%, transparent); border-radius: 6px; }

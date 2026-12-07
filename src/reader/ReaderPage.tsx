@@ -32,7 +32,8 @@ import { SettingsPanel } from "./SettingsPanel";
 import { MarginInkController, type MarginTools } from "../margins/controller";
 import { MarginToolbar } from "../margins/MarginToolbar";
 import { MarginSetup } from "../margins/MarginSetup";
-import { MARGIN_TEXT, lockedMarginText, marginLayoutId, type MarginText } from "../../shared/margins";
+import { MARGIN_TEXT, lockedMarginText, marginLayoutId, marginMarkup, type MarginInk, type MarginText } from "../../shared/margins";
+import { decodeStroke } from "../../shared/ink";
 import { isIPad } from "../device";
 import { startCurl, type Curl } from "./curl";
 import { turnStyle } from "./turnStyle";
@@ -137,6 +138,10 @@ const slidePaging = () => true;
 const swipeOnly = () => touchFirst();
 /** Touch screens turn with a paper curl when that is the chosen style (and motion is welcome). */
 const curlOn = () => touchFirst() && turnStyle() === "curl" && !reducedMotion();
+/** How long a curl waits for its pages to be laid out before the swipe slides instead (a safety only). */
+const CURL_WAIT_MS = 900;
+/** A finger down this long before it moves is a long-press (text selection), not a swipe. */
+const HOLD_MS = 450;
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
@@ -241,6 +246,9 @@ export function ReaderPage({
   const noteLive = useRef<{ saved: Highlight | null; draft: string }>({ saved: null, draft: "" });
   const [panel, setPanel] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
+  /** The Contents entry the reader is in (index into the list shown); null while unknown. */
+  const [tocNow, setTocNow] = useState<number | null>(null);
+  const tocRef = useRef<HTMLElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [brightOpen, setBrightOpen] = useState(false);
   const display = useDisplay();
@@ -280,7 +288,7 @@ export function ReaderPage({
   const dismissedAt = useRef(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; crossTo: (delta: number) => Promise<void>; touched: () => void; readyPeek: (dir: number) => HTMLIFrameElement | null; showPeek: (el: HTMLIFrameElement | null) => void; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
+  const live = useRef<{ turn: (delta: number) => Promise<void>; crossTo: (delta: number) => Promise<void>; touched: () => void; readyPeek: (dir: number) => HTMLIFrameElement | null; warmPeeks: () => Promise<void>; closeToc: () => boolean; showPeek: (el: HTMLIFrameElement | null) => void; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -302,7 +310,7 @@ export function ReaderPage({
   /** Inside the peek box: the window the curl moves (its edge is the fold). Still, and unclipped, otherwise. */
   const peekWinRef = useRef<HTMLDivElement>(null);
   const peekClipRef = useRef<HTMLDivElement>(null);
-  const peeks = useRef<Record<number, { key: string; ready: boolean } | undefined>>({});
+  const peeks = useRef<Record<number, { key: string; ready: boolean; done?: Promise<void> } | undefined>>({});
   const peekTimer = useRef(0);
   const touchedAt = useRef(-1e9); // last touch on the page (peeks wait for the reader to be still)
   // A turn across a window boundary is loading the next window out of sight (the peek, if any, stands in for it).
@@ -1029,13 +1037,20 @@ export function ReaderPage({
   }
 
   /** Lay out the page next to this one in its hidden frame, exactly as the reader would show it. */
-  async function buildPeek(dir: number) {
+  function buildPeek(dir: number): Promise<void> {
     const el = dir === 0 ? peekTwinRef.current : dir > 0 ? peekNextRef.current : peekPrevRef.current;
     const t = peekTarget(dir);
-    if (!el || !t) { peeks.current[dir] = undefined; return; }
+    if (!el || !t) { peeks.current[dir] = undefined; return Promise.resolve(); }
     const key = peekKey(t);
-    if (peeks.current[dir]?.key === key) return;
-    peeks.current[dir] = { key, ready: false };
+    const have = peeks.current[dir];
+    if (have?.key === key) return have.done || Promise.resolve();
+    const state: { key: string; ready: boolean; done?: Promise<void> } = { key, ready: false };
+    peeks.current[dir] = state;
+    state.done = buildPeekFor(dir, el, t, key).catch(() => undefined);
+    return state.done;
+  }
+
+  async function buildPeekFor(dir: number, el: HTMLIFrameElement, t: { spine: number; chunk: number; last: boolean }, key: string) {
     const current = () => peeks.current[dir]?.key === key;
     placePeekClip();
     const parts = await chapterParts(t.spine).catch(() => null);
@@ -1070,7 +1085,8 @@ export function ReaderPage({
     }
     // Margin mode: the page brings its own notes with it.
     if (marginOnRef.current) marginInk.current.renderInto(el, { spineIndex: t.spine, textStart: part.textStart, textLength: part.textLength });
-    peeks.current[dir] = { key, ready: true };
+    const done = peeks.current[dir];
+    if (done) done.ready = true;
   }
 
   /** Lay out both neighbours a moment after a window is placed (touch devices only; never on the open's own path). */
@@ -1087,6 +1103,23 @@ export function ReaderPage({
         await buildPeek(-1);
       } catch { /* a peek is an optimisation: a boundary turn without one still works */ }
     }, delay);
+  }
+
+  /**
+   * A page curl needs the pages beside this one laid out. They are normally built when the reader is idle, but a
+   * swipe right after a chapter change (or while swiping on) is not idle: so a touch asks for them at once. The
+   * curl then waits for them instead of falling back to the slide, so the chosen turn never changes.
+   */
+  function warmPeeks(): Promise<void> {
+    if (!usePeeks || crossingRef.current || !frameRef.current) return Promise.resolve();
+    window.clearTimeout(peekTimer.current);
+    return (async () => {
+      try {
+        if (curlOn()) await buildPeek(0);
+        await buildPeek(1);
+        await buildPeek(-1);
+      } catch { /* a peek is an optimisation */ }
+    })();
   }
 
   /** The peek frame for the page beside this one, when it is laid out for the current settings; otherwise null. */
@@ -1129,7 +1162,8 @@ export function ReaderPage({
       setCrossing(false);
       if (!covered && !reducedMotion()) frame.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
       peeks.current = {};
-      schedulePeeks();
+      // Curl must work from the very first swipe in the new chapter: the neighbours are laid out now, not when idle.
+      if (curlOn()) void warmPeeks(); else schedulePeeks();
     }
   }
 
@@ -1207,6 +1241,64 @@ export function ReaderPage({
       if (target < 0) { showToast("That link points outside this book."); return; }
     } else if (!id && !label) return;
     await goToAnchor(target, id, path ? "" : id ? "" : label);
+  }
+
+  /** This book's handwritten margin notes in reading order, each with a small picture of the ink (highlights page). */
+  function marginNotesList(): { note: MarginInk; svg: string; chapter: string }[] {
+    return [...marginInk.current.notes.values()]
+      .filter((note) => !note.deleted && note.strokes.length)
+      .sort((a, b) => a.spineIndex - b.spineIndex || a.anchor.start - b.anchor.start)
+      .map((note) => {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const stroke of note.strokes) for (const [x, y] of decodeStroke(stroke.p)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+        if (!isFinite(x0)) return { note, svg: "", chapter: "" };
+        const pad = 10;
+        const box = `${(x0 - pad).toFixed(1)} ${(y0 - pad).toFixed(1)} ${(x1 - x0 + 2 * pad).toFixed(1)} ${(y1 - y0 + 2 * pad).toFixed(1)}`;
+        const ink = THEMES[(prefsRef.current as ReadingPrefs).theme]?.read;
+        return { note, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" preserveAspectRatio="xMidYMid meet">${marginMarkup(note.strokes, ink)}</svg>`, chapter: book.spine[note.spineIndex]?.title || `Chapter ${note.spineIndex + 1}` };
+      });
+  }
+
+  /** Open a margin note's page: go to the line it was written beside, with margin mode on so the ink shows. */
+  async function openMarginNote(note: MarginInk) {
+    setHighlightsOpen(false);
+    await showChapter(note.spineIndex, 0, performance.now(), settings, note.anchor.start);
+    if (!marginOnRef.current) toggleMargin();
+  }
+
+  /** The Contents list as shown (a book without one lists its files). */
+  function tocItems(): { title: string; href: string; spineIndex: number; anchor?: string; find?: string; nth?: number }[] {
+    return book.toc.length ? book.toc : book.spine.map((item, index) => ({ title: item.title, href: item.href, spineIndex: index }));
+  }
+
+  /**
+   * Which Contents entry the reader is in: the last entry that starts at or before the page on screen. Entries are in
+   * reading order; several can share one file (each is placed by its anchor or its heading's words), and a file the
+   * contents does not list belongs to the entry before it. Best effort: an entry that cannot be placed is skipped.
+   */
+  async function currentTocEntry(): Promise<number | null> {
+    const items = tocItems();
+    const here = spineIndexRef.current;
+    const c = chunk.current;
+    const pos = c.textStart + ((pageRef.current + 0.35) / Math.max(1, pagesRef.current)) * c.textLength;
+    let best: number | null = null;
+    let firstHere: number | null = null;
+    let parts: Parts | null = null;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.spineIndex > here) break;
+      if (item.spineIndex < here) { best = i; continue; }
+      if (firstHere === null) firstHere = i;
+      if (!item.anchor && !item.find) { if (item.spineIndex === here && !items.slice(0, i).some((x) => x.spineIndex === here && !x.anchor && !x.find)) best = i; else if (i === firstHere) best = i; continue; }
+      parts = parts || await chapterParts(here).catch(() => null);
+      if (!parts) { best = i; continue; }
+      const at = anchorOffset(parts, item.anchor || "", item.anchor ? "" : item.find || "", item.nth || 0);
+      if (at < 0) continue;
+      if (at <= pos) best = i;
+    }
+    // Entries of this file that could not be placed: the file's first entry still is where the reader is.
+    if (best === null || (items[best].spineIndex < here && firstHere !== null && !items.some((x) => x.spineIndex === here && (x.anchor || x.find)))) best = firstHere ?? best;
+    return best;
   }
 
   /** The saved plain-text locator for a page of the current window. */
@@ -1388,7 +1480,7 @@ export function ReaderPage({
       doc.addEventListener("scroll", pin, { passive: true });
       doc.addEventListener("dblclick", (event) => event.preventDefault());
     }
-    let touchStart: { x: number; y: number; t: number; id: number; swiping: boolean; samples: [number, number][]; tried: boolean; h: number } | null = null;
+    let touchStart: { x: number; y: number; t: number; id: number; swiping: boolean; samples: [number, number][]; tried: boolean; h: number; swipeAt: number; dir: 1 | -1; dx: number; fy: number } | null = null;
     let tapHandled = 0;
     const width = () => doc.documentElement.clientWidth;
     const step = () => layout.current.column + layout.current.gap;
@@ -1534,7 +1626,8 @@ export function ReaderPage({
     let pressHadPopup = false;
     let dismissedAt = -1e9; // when a tap last closed a popup: the same tap's late events must not also act
     doc.addEventListener("pointerdown", (event) => {
-      pressHadPopup = live.current.hasSelection() || selecting();
+      const tocWas = live.current.closeToc(); // a press outside the Contents panel only closes it
+      pressHadPopup = live.current.hasSelection() || selecting() || tocWas;
       live.current.touched();
       // A real new press on the page can dismiss again; leftover clicks have no new pointerdown.
       if (event.pointerType === "touch" || event.pointerType === "pen") ignoreIframeClick = false;
@@ -1543,7 +1636,9 @@ export function ReaderPage({
       settling?.finishNow();
       if (frame.contentDocument !== doc) return;
       if (!scrolling && slideMode) promote(true); // ready on the compositor before the first move
-      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, swiping: false, samples: [[event.clientX, performance.now()]], tried: false, h: doc.documentElement.clientHeight || 1 };
+      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, swiping: false, samples: [[event.clientX, performance.now()]], tried: false, h: doc.documentElement.clientHeight || 1, swipeAt: 0, dir: 1, dx: 0, fy: 0.5 };
+      // A curl needs its neighbour pages laid out: ask for them now (right after a chapter change nothing is idle yet).
+      if (curlOn() && !pressHadPopup) void live.current.warmPeeks();
     });
     doc.addEventListener("pointermove", (event) => {
       const start = touchStart;
@@ -1555,27 +1650,44 @@ export function ReaderPage({
       const dy = event.clientY - start.y;
       if (!start.swiping) {
         // Decide once: a clear horizontal drag, not a held finger (selection) and no live selection.
-        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2 || selecting() || performance.now() - start.t > 600) return;
+        // (A press held about as long as iOS's long-press, or one that has become a selection, is never a page turn.)
+        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2 || selecting() || performance.now() - start.t > HOLD_MS) return;
         start.swiping = true;
+        start.swipeAt = performance.now();
+        start.dir = dx < 0 ? 1 : -1; // like the curl, the first move sets the direction; the other way does nothing
         if (live.current.hasSelection()) live.current.closeSelection();
       }
       event.preventDefault();
       start.samples.push([event.clientX, performance.now()]);
       if (start.samples.length > 6) start.samples.shift();
       const page = pageRef.current;
-      const dir = dx < 0 ? 1 : -1;
+      const dir = start.dir;
+      // Same for both turn styles: a drag back past where it began leaves the page at rest (the curl does the same).
+      const dragX = dir > 0 ? Math.min(0, dx) : Math.max(0, dx);
+      start.dx = dx;
+      start.fy = event.clientY / start.h;
       // The paper curl: the direction is set by the first move; the page follows the finger until it is let go.
       if (curling) { curling.curl.move(dx, event.clientY / start.h); return; }
       if (!start.tried) {
+        if (beginCurl(dir)) { start.tried = true; curling!.curl.move(dx, event.clientY / start.h); return; }
+        // The chosen turn is a curl but its pages are still being laid out (a swipe right after a chapter change):
+        // hold the page for a moment rather than switching to the slide; the curl takes over the instant they are ready.
+        if (curlOn() && !atBookEnd(dir) && performance.now() - start.swipeAt < CURL_WAIT_MS) {
+          // The curl starts the moment its pages are ready, even if the finger has stopped moving.
+          void live.current.warmPeeks().then(() => {
+            if (touchStart !== start || curling || start.tried || !start.swiping) return;
+            if (beginCurl(start.dir)) { start.tried = true; curling!.curl.move(start.dx, start.fy); }
+          });
+          return;
+        }
         start.tried = true;
-        if (beginCurl(dir)) { curling!.curl.move(dx, event.clientY / start.h); return; }
       }
       // Past the first or last page of the window the next window's page (laid out ahead) comes in with the finger;
       // without one ready, or at either end of the book, the page resists.
       const edge = (dir > 0 && page >= pagesRef.current - 1) || (dir < 0 && page <= 0);
       if (edge && !atBookEnd(dir)) usePeek(dir);
       else usePeek(0);
-      const follow = !edge || peek ? dx : dx * (atBookEnd(dir) ? 0.12 : 0.3);
+      const follow = !edge || peek ? dragX : dragX * (atBookEnd(dir) ? 0.12 : 0.3);
       setOffset(follow);
     }, { passive: false });
     // iOS: no touchmove in a book may scroll anything (the first one decides). A live selection's handles still move.
@@ -1602,9 +1714,11 @@ export function ReaderPage({
         tapHandled = performance.now();
         const [x0, t0] = start.samples[0];
         const velocity = (event.clientX - x0) / Math.max(1, performance.now() - t0);
-        const far = Math.abs(dx) > width() * 0.22 || (Math.abs(velocity) > 0.35 && Math.abs(dx) > 24);
-        if (curling) { endCurl(far && (dx < 0 ? 1 : -1) === curling.dir); return; }
-        settle(far ? (dx < 0 ? 1 : -1) : 0);
+        const sameWay = (dx < 0 ? 1 : -1) === start.dir;
+        const far = sameWay && (Math.abs(dx) > width() * 0.22 || (Math.abs(velocity) > 0.35 && Math.abs(dx) > 24));
+        if (!curling && !start.tried && curlOn() && beginCurl(start.dir)) curling!.curl.move(dx, event.clientY / start.h);
+        if (curling) { endCurl(far && start.dir === curling.dir); return; }
+        settle(far ? start.dir : 0);
         return;
       }
       if (!commit) promote(false);
@@ -2319,6 +2433,33 @@ export function ReaderPage({
   }
 
   // Something open (a panel, a selection, writing) keeps the chrome up; otherwise it leaves after a few seconds.
+  // A tap or click anywhere outside the Contents panel closes it (and does nothing else: the page does not turn).
+  const tocOpenRef = useRef(false);
+  tocOpenRef.current = tocOpen;
+  useEffect(() => {
+    if (!tocOpen) return;
+    const away = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(".drawer, [aria-label=Contents]")) return;
+      setTocOpen(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [tocOpen]);
+  // Opening Contents marks where the reader is and brings that entry into view.
+  useEffect(() => {
+    if (!tocOpen) { setTocNow(null); return; }
+    let alive = true;
+    void currentTocEntry().then((now) => { if (alive) setTocNow(now); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [tocOpen]);
+  useEffect(() => {
+    if (!tocOpen || tocNow === null) return;
+    const drawer = tocRef.current;
+    const el = drawer?.querySelector<HTMLElement>("button.on");
+    if (!drawer || !el) return;
+    drawer.scrollTop = Math.max(0, el.offsetTop - (drawer.clientHeight - el.offsetHeight) / 2);
+  }, [tocOpen, tocNow]);
   const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || (!ready && !openedOnce.current);
   // A sheet or a kept passage's card is open: the page behind stays put (no scroll, no page turn, no rubber-band).
   const noteSheetOpen = Boolean(popPos?.sheet && saved && keptMode !== "menu");
@@ -2645,6 +2786,8 @@ export function ReaderPage({
     crossTo,
     touched: () => { touchedAt.current = performance.now(); },
     readyPeek,
+    warmPeeks,
+    closeToc: () => { if (!tocOpenRef.current) return false; setTocOpen(false); return true; },
     showPeek,
     closeSelection,
     openKept,
@@ -2671,6 +2814,7 @@ export function ReaderPage({
   };
 
   void marginTick;
+  const marginNotes = highlightsOpen ? marginNotesList() : [];
   const marginCount = ready ? marginInk.current.countIn(spineIndex) : 0;
   const marginOnPage = ready && marginOn ? marginInk.current.onPage().length : 0;
 
@@ -2820,10 +2964,10 @@ export function ReaderPage({
       ) : null}
       {inkNotice ? <div className="ink-notice" role="status" data-testid="ink-notice">{inkNotice}</div> : null}
       {tocOpen ? (
-        <nav className="drawer" data-testid="toc">
+        <nav className="drawer" data-testid="toc" ref={tocRef}>
           <div className="kicker">Contents</div>
-          {(book.toc.length ? book.toc : book.spine.map((item, index) => ({ title: item.title, href: item.href, spineIndex: index }))).map((item, index) => (
-            <button key={`${item.spineIndex}-${item.title}-${index}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{item.title}</button>
+          {tocItems().map((item, index) => (
+            <button key={`${item.spineIndex}-${item.title}-${index}`} className={index === tocNow ? "on" : ""} aria-current={index === tocNow ? "location" : undefined} data-current={index === tocNow ? "true" : undefined} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{item.title}</button>
           ))}
         </nav>
       ) : null}
@@ -2846,7 +2990,7 @@ export function ReaderPage({
           <main className="empty" style={{ width: "min(680px, 100%)", margin: "0 auto" }}>
             <div className="kicker">This {article ? "article" : "book"}</div>
             <h1>Highlights</h1>
-            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : "Nothing kept yet. Select a line in the text."}</p>
+            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : marginNotes.length ? "No passages kept yet. Select a line in the text." : "Nothing kept yet. Select a line in the text."}</p>
             <div className="hl-list">
               {highlights.map((item) => (
                 <button key={item.id} onClick={() => { setHighlightsOpen(false); void jumpTo(item); }}>
@@ -2855,6 +2999,19 @@ export function ReaderPage({
                 </button>
               ))}
             </div>
+            {marginNotes.length ? (
+              <section className="margin-notes" data-testid="margin-notes">
+                <div className="kicker">Handwritten in the margin · {marginNotes.length}</div>
+                <div className="hl-list">
+                  {marginNotes.map(({ note, svg, chapter }) => (
+                    <button key={note.id} className="margin-note" data-testid="margin-note" onClick={() => void openMarginNote(note)}>
+                      <span className="margin-thumb" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />
+                      <span className="margin-note-text"><b>{note.anchor.prefix.replace(/\s+/g, " ").trim().slice(0, 90) || chapter}…</b><span className="note">{chapter}</span></span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </main>
         </div>
       ) : null}

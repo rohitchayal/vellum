@@ -8,7 +8,9 @@ import "./app.css";
 import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
 import { watchForUpdates } from "./update";
+import { openLibraryOnLaunch } from "./launch";
 
+openLibraryOnLaunch();
 bootChrome();
 watchViewport();
 
