@@ -22,6 +22,11 @@
 }
 html, body, #root { height: 100%; margin: 0; }
 html, body { overflow-x: clip; }
+/* No double-tap zoom anywhere in the app (pinch-zoom and scrolling still work). */
+html { touch-action: manipulation; }
+/* Reading a book: the app itself never scrolls or rubber-bands. */
+html.reading-book, html.reading-book body { overscroll-behavior: none; overflow: hidden; }
+.reader[data-kind="book"] .frame-wrap { touch-action: none; }
 body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; }
@@ -118,7 +123,9 @@ p, h1, h2 { margin: 0; }
    lies over the page, so it must not be over the page at all. Still laid out at the page's size, so it stays ready. */
 .peek-clip { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; visibility: hidden; z-index: 1; translate: -400vw 0; }
 .peek-clip.on { visibility: visible; translate: none; }
-.peek-clip iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; visibility: hidden; will-change: transform; }
+.peek-win { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+.peek-win.curling { overflow: hidden; will-change: transform; }
+.peek-clip iframe { position: absolute; left: 0; top: 0; width: var(--peek-w, 100%); height: var(--peek-h, 100%); border: 0; background: transparent; visibility: hidden; will-change: transform; transform-origin: 0 0; }
 .peek-clip.on iframe.on { visibility: visible; }
 .add-page { background: var(--bg); }
 .add-status { flex: 1; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); font-size: 0.9375rem; text-align: center; }
@@ -1819,3 +1826,38 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .passages .scan-read:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
 /* Laptop: the three columns hold their widths when a passage opens (the iPad's two-column rule is more specific otherwise). */
 .nav-sidebar .vault-grid.split.triple { grid-template-columns: minmax(180px, 220px) minmax(0, 1.15fr) minmax(280px, 0.95fr); }
+
+/* A newer version is out (the installed app was only resumed): a quiet pill that reloads into it. */
+.update-pill {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 90;
+  padding: 9px 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--read);
+  font: inherit; font-size: 0.875rem; box-shadow: 0 6px 20px var(--shadow); cursor: pointer; touch-action: manipulation;
+}
+.settings-version { margin: 8px 4px 24px; font-size: 0.8125rem; color: var(--muted); }
+
+/* Page curl (touch screens): the back of the turning sheet and its shadows, over the page box. */
+.curl-fx { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; z-index: 3; visibility: hidden; }
+.curl-fx.on { visibility: visible; }
+.curl-fx > div { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform; transform-origin: 0 0; }
+.curl-shade { background: linear-gradient(to right, rgba(0,0,0,.26), rgba(0,0,0,0)); }
+.curl-cast { background: linear-gradient(to left, rgba(0,0,0,.16), rgba(0,0,0,0)); }
+.segs.one { grid-template-columns: 1fr; }
+
+/* Margin mode's text for this book: a sheet low on the screen, so the page above shows each choice live. */
+.settings.margin-setup {
+  top: auto; bottom: calc(86px + env(safe-area-inset-bottom)); right: auto; left: 50%; transform: translateX(-50%);
+  width: min(420px, calc(100vw - 24px)); padding: 10px 18px 14px; animation: none; z-index: 52;
+}
+.margin-setup-head { display: flex; justify-content: space-between; align-items: center; }
+.margin-setup-head h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.margin-setup-note { margin: 6px 0 8px; color: var(--muted); line-height: 1.4; -webkit-user-select: text; user-select: text; }
+.margin-setup-note.strong { color: var(--read); font-weight: 520; }
+.margin-setup-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
+.margin-setup-controls:disabled { opacity: .5; }
+.margin-setup .seg { margin: 4px 0 6px; }
+.margin-setup .size-row { border-top: 0; margin-top: 0; padding-top: 4px; }
+.margin-setup-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 8px; }
+.margin-setup-actions button { min-height: 38px; padding: 0 16px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.margin-setup-actions .primary { background: var(--read); color: var(--paper); }
+.margin-setup-actions .quiet { color: var(--read); border: 1px solid var(--line); }
+.margin-text-btn { min-height: 34px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 0.8125rem; color: var(--read); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }

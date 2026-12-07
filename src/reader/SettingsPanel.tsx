@@ -1,6 +1,8 @@
 import { DataSection } from "../sync/DataSection";
 import { useEffect, useRef, useState } from "react";
 import { setDisplay, useDisplay } from "../display";
+import { isIPad } from "../device";
+import { setTurnStyle, turnStyle, type TurnStyle } from "./turnStyle";
 import type { Settings } from "../storage/db";
 import {
   FONTS, FONT_ORDER, MARGINS, MARGIN_ORDER, SIZE_MAX, SIZE_MIN, SPACING, SPACING_ORDER, THEMES, THEME_ORDER,
@@ -25,6 +27,10 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
   }, [onClose]);
 
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
+  // How a swipe turns the page: kept on this device (a phone and an iPad can differ).
+  const [turn, setTurn] = useState<TurnStyle>(turnStyle);
+  // The page-turn style ships on iPad first (v42); phones get it in their own release.
+  const touchScreen = isIPad();
   const size = prefs.fontSize;
 
   // Swipe down on the handle or the header to dismiss.
@@ -93,6 +99,17 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
               : { auto: false, theme: prefs.theme })} />
         </label>
 
+        {touchScreen ? (
+          <div className="segs one">
+            <div className="seg-wrap"><span className="seg-cap" aria-hidden="true">Page turn</span>
+            <div className="seg" role="radiogroup" aria-label="Page turn">
+              {(["curl", "slide"] as TurnStyle[]).map((id) => (
+                <button key={id} type="button" role="radio" aria-checked={turn === id} className={turn === id ? "on" : ""} data-testid={`turn-${id}`}
+                  onClick={() => { setTurnStyle(id); setTurn(id); }}>{id === "curl" ? "Curl" : "Slide"}</button>
+              ))}
+            </div></div>
+          </div>
+        ) : null}
         {prefs.margin ? <p className="set-locked" data-testid="margin-locked">Margin mode keeps one text size and layout so your handwriting stays where you wrote it. Turn it off to change them.</p> : null}
         <fieldset className="set-lockable" disabled={Boolean(prefs.margin)} data-testid="text-controls">
         <div className="set-row size-row">

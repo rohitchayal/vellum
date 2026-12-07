@@ -337,11 +337,8 @@ test("brightness dims below the screen's minimum, over everything, without block
   expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [x, y])).toBe("IFRAME");
   if (touch(info.project.name)) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
-  await expect(page.getByTestId("page-label")).not.toHaveText(before!);
-  if (touch(info.project.name)) {
-    // A horizontal swipe turns too (synthetic touch pointers; Playwright has no swipe gesture).
-    const afterTap = await page.getByTestId("page-label").textContent();
-    await page.evaluate(() => {
+  // On iPad only a swipe turns (v42): the tap reaches the page and shows the bar instead.
+  const swipeOnce = () => page.evaluate(() => {
       const doc = document.querySelector("iframe")!.contentDocument!;
       const w = doc.documentElement.clientWidth;
       const init = { pointerType: "touch", isPrimary: true, pointerId: 7, bubbles: true, clientY: 300 };
@@ -349,6 +346,17 @@ test("brightness dims below the screen's minimum, over everything, without block
       for (let i = 1; i <= 8; i++) doc.body.dispatchEvent(new PointerEvent("pointermove", { ...init, cancelable: true, clientX: w * (0.7 - 0.05 * i) }));
       doc.body.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: w * 0.3 }));
     });
+  if (info.project.name.startsWith("ipad")) {
+    await page.waitForTimeout(400);
+    await expect(page.getByTestId("page-label")).toHaveText(before!);
+    await swipeOnce(); // where a tap used to turn, a swipe does
+  }
+  await expect(page.getByTestId("page-label")).not.toHaveText(before!);
+  if (touch(info.project.name)) {
+    // A horizontal swipe turns too (synthetic touch pointers; Playwright has no swipe gesture).
+    const afterTap = await page.getByTestId("page-label").textContent();
+    await page.waitForTimeout(500);
+    await swipeOnce();
     await expect(page.getByTestId("page-label")).not.toHaveText(afterTap!);
   }
 

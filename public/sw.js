@@ -1,4 +1,4 @@
-const CACHE = "vellum-shell-v41";
+const CACHE = "vellum-shell-v42";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/", "/index.html", "/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png", "/icon-192.png", "/manifest.webmanifest"])));
@@ -6,7 +6,10 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  // Old versions' caches go, so nothing of an earlier app shell can be served again.
+  event.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((key) => key.startsWith("vellum-shell-") && key !== CACHE).map((key) => caches.delete(key))))
+    .then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (event) => {
@@ -28,8 +31,10 @@ self.addEventListener("fetch", (event) => {
     }
     const cached = await cache.match(event.request);
     if (cached && url.pathname.startsWith("/dict/")) return cached;
+    // Pages and other unhashed files skip the browser's HTTP cache (an old index.html there would keep an old app).
+    const fresh = event.request.mode === "navigate" || !url.pathname.startsWith("/assets/");
     try {
-      const response = await fetch(event.request);
+      const response = await fetch(fresh ? new Request(event.request, { cache: "no-cache" }) : event.request);
       if (response.ok) cache.put(event.request, response.clone());
       return response;
     } catch (error) {

@@ -25,6 +25,8 @@ export type MarginHost = {
   night: () => boolean;
   /** Something the toolbar shows changed (undo, redo, notes). */
   changed: () => void;
+  /** The layout id new notes carry (the book's margin text). */
+  layout?: () => string;
 };
 
 type Placed = { x: number; y: number; page: number };
@@ -32,6 +34,108 @@ type Change = Map<string, MarginInk | undefined>;
 type Step = { before: Change; after: Change };
 
 const JOIN_MS = 2600;
+
+type Ctx = { frame: HTMLIFrameElement; doc: Document; root: HTMLElement; scroller: HTMLElement; geo: NonNullable<ReturnType<typeof marginLayout>>; box: DOMRect };
+
+/**
+ * The stroke being written, drawn on two canvases over the page (a low-latency 2D context where the browser offers
+ * one): full strength in the margins, translucent and blended over the text column, matching how a kept note looks.
+ * Segments are added as the pen moves (never a full redraw); the predicted tail is drawn on its own canvas.
+ */
+type LivePen = {
+  start: (x: number, y: number, pressure: number, width: number) => void;
+  to: (x: number, y: number, width: number) => void;
+  predict: (points: [number, number][]) => void;
+  clear: () => void;
+};
+const livePens = new WeakMap<Document, LivePen>();
+/** Blend the live stroke over the text like a kept note (costly to composite on some devices). */
+const BLEND_LIVE = (globalThis as { __vellumBlendLive?: boolean }).__vellumBlendLive ?? true;
+
+function livePen(c: Ctx, look: { colour: string; marker: boolean; night: boolean }): LivePen | null {
+  const { doc } = c;
+  const view = doc.defaultView;
+  if (!view) return null;
+  const w = doc.documentElement.clientWidth;
+  const h = doc.documentElement.clientHeight;
+  const dpr = view.devicePixelRatio || 1;
+  // The text column on screen (the page is aligned to the frame, so its columns sit at side .. side + column).
+  const colLeft = c.geo.side;
+  const colRight = c.geo.side + c.geo.column;
+  // Each canvas covers only where it draws and is hidden between strokes, so it costs the compositor nothing
+  // while reading (and as little as possible while writing).
+  const make = (id: string, style: string, left = 0, width = w) => {
+    let canvas = doc.getElementById(id) as HTMLCanvasElement | null;
+    if (!canvas) {
+      canvas = doc.createElement("canvas");
+      canvas.id = id;
+      canvas.setAttribute("aria-hidden", "true");
+      doc.body.appendChild(canvas);
+    }
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    canvas.setAttribute("style", `position:fixed;left:${left}px;top:0;width:${width}px;height:${h}px;pointer-events:none;z-index:6;touch-action:none;display:none;${style}`);
+    const g = (canvas.getContext("2d", { desynchronized: true } as CanvasRenderingContext2DSettings) || canvas.getContext("2d"))!;
+    g.setTransform(dpr, 0, 0, dpr, -left * dpr, 0);
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    g.strokeStyle = look.colour;
+    return g;
+  };
+  const alpha = look.marker ? "opacity:.5;" : "";
+  // The margins: one small canvas each side of the text column.
+  const sideL = make("vm-c-side", alpha, 0, Math.max(1, colLeft));
+  const sideR = make("vm-c-side-r", alpha, colRight, Math.max(1, w - colRight));
+  const text = make("vm-c-text", `opacity:${(look.marker ? 0.5 : 1) * OVER_TEXT_OPACITY};${BLEND_LIVE ? `mix-blend-mode:${look.night ? "screen" : "multiply"};` : ""}`, colLeft, Math.max(1, colRight - colLeft));
+  const pred = make("vm-c-pred", `opacity:${look.marker ? 0.25 : 0.6};`);
+  const show = (on: boolean) => { for (const g of [sideL, sideR, text, pred]) g.canvas.style.display = on ? "block" : "none"; };
+  let last: [number, number] = [0, 0];
+  // A segment is drawn on each canvas it crosses (each canvas clips to itself, so a stroke stays continuous).
+  const seg = (g: CanvasRenderingContext2D, a: [number, number], b: [number, number], width: number, from: number, to: number) => {
+    const pad = width + 1;
+    if (Math.max(a[0], b[0]) + pad < from || Math.min(a[0], b[0]) - pad > to) return;
+    g.lineWidth = width;
+    g.beginPath();
+    g.moveTo(a[0], a[1]);
+    g.lineTo(b[0], b[1]);
+    g.stroke();
+  };
+  const segs = (a: [number, number], b: [number, number], width: number) => {
+    seg(sideL, a, b, width, 0, colLeft);
+    seg(text, a, b, width, colLeft, colRight);
+    seg(sideR, a, b, width, colRight, w);
+  };
+  const wipe = (g: CanvasRenderingContext2D) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); g.restore(); };
+  let width = 2;
+  let guess: [number, number, number, number] | null = null;
+  const pen: LivePen = {
+    start(x, y, _pressure, w0) { show(true); width = w0; last = [x, y]; segs(last, last, width); },
+    to(x, y, w1) {
+      width = w1;
+      const next: [number, number] = [x, y];
+      segs(last, next, width);
+      last = next;
+    },
+    predict(points) {
+      // Only the box the last guess covered is wiped (never the whole screen per move).
+      if (guess) { pred.clearRect(guess[0], guess[1], guess[2] - guess[0], guess[3] - guess[1]); guess = null; }
+      if (!points.length) return;
+      pred.lineWidth = width;
+      pred.beginPath();
+      pred.moveTo(last[0], last[1]);
+      let box: [number, number, number, number] = [last[0], last[1], last[0], last[1]];
+      for (const [x, y] of points) { pred.lineTo(x, y); box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)]; }
+      pred.stroke();
+      const pad = width + 2;
+      guess = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
+    },
+    clear() { wipe(sideL); wipe(sideR); wipe(text); wipe(pred); guess = null; show(false); },
+  };
+  livePens.set(doc, pen);
+  return pen;
+}
 const ERASE_PX = 12;
 
 const clone = (note: MarginInk | undefined) => (note ? { ...note, anchor: { ...note.anchor }, strokes: note.strokes.slice() } : undefined);
@@ -44,7 +148,7 @@ export class MarginInkController {
   private redos: Step[] = [];
   /** The note the last strokes went into (strokes written close together in time join it). */
   private open: { id: string; page: number; spine: number; at: number } | null = null;
-  private live: { id: number; points: InkPoint[]; eraser: boolean; before: Change; frame: number } | null = null;
+  private live: { id: number; points: InkPoint[]; eraser: boolean; before: Change; frame: number; c: Ctx; pen: LivePen | null } | null = null;
   private lastStrokeAt = -1e9;
   private attached = new WeakSet<Document>();
 
@@ -77,8 +181,8 @@ export class MarginInkController {
 
   // ---- drawing on the page ----
 
-  private ctx() {
-    const frame = this.host.frame();
+  private ctx(target?: HTMLIFrameElement | null): Ctx | null {
+    const frame = target === undefined ? this.host.frame() : target;
     const doc = frame?.contentDocument;
     const root = doc?.getElementById("flow");
     const scroller = doc?.getElementById("scroller");
@@ -89,7 +193,7 @@ export class MarginInkController {
   }
 
   /** Frame (viewport) point to scroller content point. */
-  private content(c: NonNullable<ReturnType<MarginInkController["ctx"]>>, x: number, y: number): [number, number] {
+  private content(c: Ctx, x: number, y: number): [number, number] {
     return [x - c.box.left + c.scroller.scrollLeft, y - c.box.top + c.scroller.scrollTop];
   }
 
@@ -105,7 +209,7 @@ export class MarginInkController {
   }
 
   /** The line beside a point on this page: the chunk offset of a character on it, or null. */
-  private lineAt(c: NonNullable<ReturnType<MarginInkController["ctx"]>>, x: number, y: number): number | null {
+  private lineAt(c: Ctx, x: number, y: number): number | null {
     const { doc, root, geo } = c;
     const cx = Math.min(Math.max(x, geo.side + 6), geo.side + geo.column - 6);
     const width = doc.documentElement.clientWidth;
@@ -126,8 +230,7 @@ export class MarginInkController {
   }
 
   /** Content-space origin (column left, line top) and page of a note, or null when its line is not in this chunk. */
-  private place(note: MarginInk, c: NonNullable<ReturnType<MarginInkController["ctx"]>>, text: string): Placed | null {
-    const chunk = this.host.chunk();
+  private place(note: MarginInk, c: Ctx, text: string, chunk = this.host.chunk()): Placed | null {
     if (note.spineIndex !== chunk.spineIndex) return null;
     const local = note.anchor.start - chunk.textStart;
     if (local < 0 || local >= chunk.textLength + 1) return null;
@@ -141,17 +244,28 @@ export class MarginInkController {
 
   /** Draw every note of this chunk into the frame (call after a layout change, a load or an edit). */
   render() {
-    const c = this.ctx();
-    const frame = this.host.frame();
+    this.paint(this.host.frame(), this.host.chunk(), true);
+  }
+
+  /**
+   * Draw this book's notes into another frame laid out for margin mode (the page beside this one, or a copy of this
+   * window used for a page curl), so a turning page brings its own ink with it.
+   */
+  renderInto(frame: HTMLIFrameElement | null, chunk: { spineIndex: number; textStart: number; textLength: number }) {
+    this.paint(frame, chunk, false);
+  }
+
+  private paint(frame: HTMLIFrameElement | null, chunk: { spineIndex: number; textStart: number; textLength: number }, main: boolean) {
+    const c = this.ctx(frame);
     const doc = frame?.contentDocument;
     if (!c || !this.host.on()) {
       doc?.getElementById("vm-side")?.remove();
       doc?.getElementById("vm-text")?.remove();
-      this.placed.clear();
+      if (main) this.placed.clear();
       return;
     }
     const text = c.root.textContent || "";
-    this.placed.clear();
+    if (main) this.placed.clear();
     const width = Math.max(c.scroller.scrollWidth, c.geo.step);
     const height = c.geo.height;
     const pages = Math.ceil(width / c.geo.step);
@@ -159,9 +273,9 @@ export class MarginInkController {
     let notes = "";
     for (const note of this.notes.values()) {
       if (note.deleted || !note.strokes.length) continue;
-      const at = this.place(note, c, text);
+      const at = this.place(note, c, text, chunk);
       if (!at) continue;
-      this.placed.set(note.id, at);
+      if (main) this.placed.set(note.id, at);
       const left = at.page * c.geo.step;
       notes += `<svg x="${left}" y="0" width="${c.geo.step}" height="${height}" overflow="hidden" data-note="${note.id}"><g transform="translate(${(at.x - left).toFixed(1)} ${at.y.toFixed(1)}) scale(${c.geo.scale.toFixed(4)})">${marginMarkup(note.strokes, read)}</g></svg>`;
     }
@@ -182,19 +296,23 @@ export class MarginInkController {
       }
       svg.setAttribute("width", String(width));
       svg.setAttribute("height", String(height));
-      svg.setAttribute("style", `position:absolute;left:0;top:0;width:${width}px;height:${height}px;pointer-events:none;overflow:hidden;z-index:4;${style}`);
+      // The layer moves with the text: a page being dragged or turned carries its ink (see the reader's setOffset).
+      const moved = c.root.style.transform;
+      svg.setAttribute("style", `position:absolute;left:0;top:0;width:${width}px;height:${height}px;pointer-events:none;overflow:hidden;z-index:4;${moved ? `transform:${moved};` : ""}${style}`);
       svg.innerHTML = `<defs><clipPath id="${id}-clip" clipPathUnits="userSpaceOnUse">${rects}</clipPath></defs><g clip-path="url(#${id}-clip)">${notes}<path class="vm-live" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>`;
     };
     layer("vm-side", sideRects, "");
     // Over the words: translucent and blended (multiply on paper, screen on a dark page) so the text reads through.
     layer("vm-text", textRects, `opacity:${OVER_TEXT_OPACITY};mix-blend-mode:${this.host.night() ? "screen" : "multiply"};`);
-    c.doc.documentElement.dataset.marginNotes = String(this.placed.size);
+    if (main) c.doc.documentElement.dataset.marginNotes = String(this.placed.size);
   }
 
+  /** The live stroke: drawn straight onto a low-latency canvas as the pen moves (see LivePen). */
   private drawLive() {
-    const c = this.ctx();
     const live = this.live;
-    if (!c || !live || live.eraser) return;
+    if (!live || live.eraser) return;
+    if (live.pen) return;
+    const c = live.c;
     const points = live.points;
     const tool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
     const d = strokePath(points);
@@ -210,6 +328,8 @@ export class MarginInkController {
 
   private clearLive(doc: Document) {
     for (const path of doc.querySelectorAll<SVGPathElement>(".vm-live")) path.removeAttribute("d");
+    this.live?.pen?.clear();
+    livePens.get(doc)?.clear();
   }
 
   /** Should this pointer draw? The Pencil always does in margin mode; a finger or mouse only in Draw mode (never a finger once a Pencil has been used). */
@@ -231,28 +351,38 @@ export class MarginInkController {
       if (this.live || !this.draws(event) || !event.isPrimary) return;
       stop(event);
       doc.getSelection()?.removeAllRanges();
+      // Everything the stroke needs is measured once, here: a pen move does no layout reads.
       const c = this.ctx();
       if (!c) return;
       const eraser = this.tools.tool === "eraser" || (event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) === 32));
       const [x, y] = this.content(c, event.clientX, event.clientY);
-      this.live = { id: event.pointerId, points: [[x, y, event.pressure || 0.5]], eraser, before: new Map(), frame: 0 };
+      const tool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
+      const pen = eraser ? null : livePen(c, { colour: marginColour({ t: tool, c: this.tools.colour }, this.host.night() ? this.host.readColour() : undefined), marker: tool === "marker", night: this.host.night() });
+      this.live = { id: event.pointerId, points: [[x, y, event.pressure || 0.5]], eraser, before: new Map(), frame: 0, c, pen };
       try { (event.target as Element).setPointerCapture?.(event.pointerId); } catch { /* synthetic events */ }
       if (eraser) this.erase(x, y);
+      else if (pen) pen.start(event.clientX, event.clientY, event.pressure || 0.5, this.liveWidth(this.live.points, tool, c.geo.scale));
       else this.drawLive();
     }, true);
     doc.addEventListener("pointermove", (event) => {
       const live = this.live;
       if (!live || event.pointerId !== live.id) return;
       stop(event);
-      const c = this.ctx();
-      if (!c) return;
+      const c = live.c;
       const events = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+      const tool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
       for (const e of events.length ? events : [event]) {
         const [x, y] = this.content(c, e.clientX, e.clientY);
         live.points.push([x, y, e.pressure || 0.5]);
         if (live.eraser) this.erase(x, y);
+        // Straight onto the canvas, in this event: no state, no waiting for a frame.
+        else live.pen?.to(e.clientX, e.clientY, this.liveWidth(live.points, tool, c.geo.scale));
       }
-      if (!live.eraser && !live.frame) live.frame = requestAnimationFrame(() => { live.frame = 0; this.drawLive(); });
+      if (live.pen) {
+        // Where the pen is about to be (iPadOS predicts a few ms ahead): drawn faintly ahead, replaced on the next move.
+        const predicted = typeof event.getPredictedEvents === "function" ? event.getPredictedEvents() : [];
+        live.pen.predict(predicted.map((e) => [e.clientX, e.clientY] as [number, number]));
+      } else if (!live.eraser && !live.frame) live.frame = requestAnimationFrame(() => { live.frame = 0; this.drawLive(); });
     }, true);
     const up = (event: PointerEvent) => {
       const live = this.live;
@@ -261,9 +391,11 @@ export class MarginInkController {
       this.live = null;
       cancelAnimationFrame(live.frame);
       this.lastStrokeAt = performance.now();
-      this.clearLive(doc);
+      // The kept stroke is drawn into the page (render) and the live one cleared in the same task: no gap, no double.
       if (live.eraser) this.finishErase(live.before);
       else if (event.type === "pointerup") this.addStroke(live.points);
+      this.clearLive(doc);
+      live.pen?.clear();
     };
     doc.addEventListener("pointerup", up, true);
     doc.addEventListener("pointercancel", up, true);
@@ -278,6 +410,12 @@ export class MarginInkController {
     // The click a mouse stroke ends with is not a tap.
     doc.addEventListener("click", (event) => { if (this.host.on() && performance.now() - this.lastStrokeAt < 450) stop(event); }, true);
     for (const type of ["selectstart", "dragstart", "contextmenu"] as const) doc.addEventListener(type, (event) => { if (this.live) stop(event); }, true);
+  }
+
+  /** The live stroke's width in px, the same rule the kept stroke uses (so nothing changes when it is kept). */
+  private liveWidth(points: InkPoint[], tool: MarginTool, scale: number): number {
+    const sample = points.length > 40 ? points.slice(-40) : points;
+    return marginWidth(sample.map(([x, y, p]) => [x / scale, y / scale, p] as InkPoint), tool) * scale;
   }
 
   // ---- edits ----
@@ -307,7 +445,7 @@ export class MarginInkController {
       if (local === null) return;
       const text = c.root.textContent || "";
       const stamped = stamp();
-      note = { id: marginId(this.host.bookId, chunk.spineIndex), bookId: this.host.bookId, spineIndex: chunk.spineIndex, anchor: { start: chunk.textStart + local, prefix: text.slice(local, local + 24) }, strokes: [], layout: MARGIN_LAYOUT, createdAt: stamped, updatedAt: stamped };
+      note = { id: marginId(this.host.bookId, chunk.spineIndex), bookId: this.host.bookId, spineIndex: chunk.spineIndex, anchor: { start: chunk.textStart + local, prefix: text.slice(local, local + 24) }, strokes: [], layout: this.host.layout?.() || MARGIN_LAYOUT, createdAt: stamped, updatedAt: stamped };
       this.notes.set(note.id, note);
       origin = this.place(note, c, text) || undefined;
       if (!origin) return;

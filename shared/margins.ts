@@ -16,6 +16,41 @@ export const MARGIN_COLUMN = 440;
 export const MARGIN_FONT = 18;
 /** The layout the notes were written in; a future change to the margin layout bumps it. */
 export const MARGIN_LAYOUT = "m1";
+/**
+ * A book's margin-mode text: size (in margin units) and line spacing. Set per book before any note is written; the
+ * notes then carry it in their layout id, so the book stays locked to it (handwriting stays beside its words).
+ * The original layout ("m1") is 18 units at normal spacing; every note written before this existed carries it.
+ */
+export type MarginSpacing = "compact" | "normal" | "relaxed" | "loose";
+export type MarginText = { size: number; spacing: MarginSpacing };
+export const MARGIN_TEXT: MarginText = { size: MARGIN_FONT, spacing: "normal" };
+export const MARGIN_SIZE_MIN = 15;
+export const MARGIN_SIZE_MAX = 24;
+const SPACINGS: MarginSpacing[] = ["compact", "normal", "relaxed", "loose"];
+
+/** The layout id notes written with this text carry ("m1" for the original, else "m1/<size>/<spacing>"). */
+export function marginLayoutId(text: MarginText): string {
+  return text.size === MARGIN_TEXT.size && text.spacing === MARGIN_TEXT.spacing ? MARGIN_LAYOUT : `${MARGIN_LAYOUT}/${text.size}/${text.spacing}`;
+}
+
+/** The text a layout id stands for (anything unknown is the original layout). */
+export function marginTextOf(layout: string | undefined): MarginText {
+  const m = /^m1\/(\d{2})\/(compact|normal|relaxed|loose)$/.exec(layout || "");
+  if (!m) return { ...MARGIN_TEXT };
+  const size = Math.max(MARGIN_SIZE_MIN, Math.min(MARGIN_SIZE_MAX, Number(m[1])));
+  return { size, spacing: SPACINGS.includes(m[2] as MarginSpacing) ? (m[2] as MarginSpacing) : "normal" };
+}
+
+/** The text a book's margin mode is locked to: that of its notes (the earliest written), or null while it has none. */
+export function lockedMarginText(notes: Iterable<MarginInk>): MarginText | null {
+  let first: MarginInk | null = null;
+  for (const note of notes) {
+    if (note.deleted || !note.strokes.length) continue;
+    if (!first || note.createdAt < first.createdAt) first = note;
+  }
+  return first ? marginTextOf(first.layout) : null;
+}
+
 /** Ink over the text: this opacity, blended (multiply on light paper, screen on dark) so the words show through. */
 export const OVER_TEXT_OPACITY = 0.5;
 

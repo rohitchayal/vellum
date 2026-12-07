@@ -73,9 +73,10 @@ test("a tap with the meaning popup open only closes it; the lookup leaves no col
     await expect(label(page), `a ${name} tap with the popup open`).toHaveText("Page 2");
     expect(await tint(page)).toEqual({ kept: 0, sel: 0 });
   }
-  // Nothing open: the edge tap turns the page again.
+  // Nothing open: the edge tap turns the page again (on iPad only a swipe turns, so the tap just shows the bar).
   await tapPage(page, 0.92);
-  await expect(label(page)).toHaveText("Page 3");
+  if (test.info().project.name.startsWith("ipad")) { await page.waitForTimeout(450); await expect(label(page)).toHaveText("Page 2"); }
+  else await expect(label(page)).toHaveText("Page 3");
   expect(await highlightCount(page)).toBe(0);
   expect(await storedHighlights(page)).toBe(0);
   // The transient tint is not the kept (yellow) colour.

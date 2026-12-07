@@ -51,6 +51,8 @@ test("measure iPad page turns", async ({ page }, info) => {
   const dir = `${OUT}/${info.project.name}`;
   mkdirSync(dir, { recursive: true });
   await mockAi(page);
+  // TURN=curl|slide measures one page-turn style (default: the device's own).
+  if (process.env.TURN) await page.addInitScript((turn) => { try { localStorage.setItem("vellum:page-turn", turn); } catch { /* opaque origin */ } }, process.env.TURN);
   // Against the hosted app: nothing may reach the store (the test book stays in this throwaway browser).
   if (process.env.SWIPE_LIVE === "1") await page.route(/\/api\/(sync|files)/, (route) => route.abort());
   await page.goto("/");

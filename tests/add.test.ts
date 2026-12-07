@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { APP_VERSION } from "../src/version";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -50,7 +51,7 @@ describe("parseAddInput", () => {
 describe("the service worker and /add", () => {
   it("does not cache /add, and falls back to the app shell", () => {
     const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-    expect(source).toMatch(/vellum-shell-v41/);
+    expect(source).toMatch(new RegExp(`vellum-shell-v${APP_VERSION}"`));
     expect(source).toMatch(/pathname === "\/add"/);
     expect(source).toMatch(/cache\.match\("\/index\.html"\)/);
     expect(source).not.toMatch(/cache\.put\(event\.request.*add/s);

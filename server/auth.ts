@@ -17,6 +17,7 @@ const RENEW_BELOW = 60 * 60 * 24 * 60;
 const OPEN = new Set([
   "/login",
   "/manifest.webmanifest",
+  "/sw.js", // no secrets in it; an installed app must always be able to learn of a new version
   "/favicon.ico",
   "/favicon-32.png",
   "/apple-touch-icon.png",

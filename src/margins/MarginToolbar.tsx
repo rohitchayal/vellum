@@ -5,7 +5,7 @@ import type { MarginTools } from "./controller";
  * Margin mode's pen bar, under the page: pen, marker, eraser, colours, undo, redo, clear the page, and (when no
  * Pencil has been used here) Draw, which lets a finger or the mouse write instead of turning pages.
  */
-export function MarginToolbar({ tools, onTools, canUndo, canRedo, onPage, showDraw, hint, onUndo, onRedo, onClear }: {
+export function MarginToolbar({ tools, onTools, canUndo, canRedo, onPage, showDraw, hint, onUndo, onRedo, onClear, onText, textLocked }: {
   tools: MarginTools;
   onTools: (next: MarginTools) => void;
   canUndo: boolean;
@@ -17,12 +17,22 @@ export function MarginToolbar({ tools, onTools, canUndo, canRedo, onPage, showDr
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
+  /** Margin mode's text for this book (size and spacing; locked once it has notes). */
+  onText?: () => void;
+  textLocked?: boolean;
 }) {
   const set = (patch: Partial<MarginTools>) => onTools({ ...tools, ...patch });
   return (
     <div className="margin-tools" role="toolbar" aria-label="Margin pen" data-testid="margin-tools" data-tool={tools.tool} data-draw={tools.draw ? "1" : "0"}>
       <span className="margin-hint" data-testid="margin-hint">{hint}</span>
       <div className="figview-tools margin-bar">
+        {onText ? (
+          <div className="figview-group">
+            <button type="button" className="margin-text-btn" data-testid="margin-text" aria-label={textLocked ? "Margin text (locked by your notes)" : "Margin text size and spacing"} onClick={onText}>
+              <span style={{ fontFamily: "Newsreader, Georgia, serif", fontSize: 17 }}>Aa</span>{textLocked ? <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></svg> : null}
+            </button>
+          </div>
+        ) : null}
         {showDraw ? (
           <div className="figview-group">
             <button type="button" className={`figview-draw${tools.draw ? " on" : ""}`} data-testid="margin-draw" aria-pressed={tools.draw} aria-label={tools.draw ? "Drawing with a finger or the mouse (tap to stop)" : "Draw with a finger or the mouse"} onClick={() => set({ draw: !tools.draw })}>

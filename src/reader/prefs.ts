@@ -1,4 +1,4 @@
-import { MARGIN_FONT } from "../../shared/margins";
+import { MARGIN_TEXT, type MarginText } from "../../shared/margins";
 
 /**
  * Reading appearance: themes, fonts, size, spacing, margins, justification.
@@ -33,8 +33,9 @@ export type ReadingPrefs = { theme: ThemeName; fontSize: number; font: FontId; s
  * Margin mode keeps one layout (so handwriting stays where it was written): the book serif at the margin size,
  * normal spacing, ragged right, hyphenation on. The theme is still yours.
  */
-export function marginPrefs(base: ReadingPrefs): ReadingPrefs {
-  return { ...base, fontSize: MARGIN_FONT, font: "newsreader", spacing: "normal", margins: "normal", justify: false, hyphens: true, margin: true };
+export function marginPrefs(base: ReadingPrefs, text: MarginText = MARGIN_TEXT): ReadingPrefs {
+  // fontSize is in margin units here (see frameCss); spacing is the book's own margin-mode spacing.
+  return { ...base, fontSize: text.size, font: "newsreader", spacing: text.spacing, margins: "normal", justify: false, hyphens: true, margin: true };
 }
 
 export const SIZE_MIN = 12;
@@ -172,7 +173,7 @@ export function frameCss(prefs: ReadingPrefs): string {
   const margins = MARGINS[prefs.margins];
   const size = Math.round(prefs.fontSize * font.scale * 10) / 10;
   // Margin mode: the size is in margin units; the layout sets --mu (px per unit) for this screen.
-  const fontSize = prefs.margin ? `calc(var(--mu, 1) * ${MARGIN_FONT}px)` : `${size}px`;
+  const fontSize = prefs.margin ? `calc(var(--mu, 1) * ${prefs.fontSize}px)` : `${size}px`;
   return `
     html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};box-sizing:border-box;overflow-x:clip;}
     *,*::before,*::after{box-sizing:inherit;}

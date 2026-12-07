@@ -7,11 +7,14 @@ import { App } from "./App";
 import "./app.css";
 import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
+import { watchForUpdates } from "./update";
 
 bootChrome();
 watchViewport();
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+// updateViaCache "none": the browser always asks the server for sw.js itself (never its HTTP cache).
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
+watchForUpdates();
 
 if ("PerformanceObserver" in window) {
   try {

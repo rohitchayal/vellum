@@ -5,6 +5,7 @@ import { EmailToVellum } from "./EmailToVellum";
 import { DataSection } from "../sync/DataSection";
 import { SyncStatus } from "../sync/SyncStatus";
 import { listAllHighlights, type BookRecord } from "../storage/db";
+import { APP_VERSION } from "../version";
 
 /** Export every Vault card as Markdown: one file for one source, else a zip with a page per source. */
 export async function exportVaultMarkdown(books: BookRecord[]): Promise<boolean> {
@@ -62,6 +63,7 @@ export function SettingsPage({ books, onShortcut }: { books: BookRecord[]; onSho
           <button type="button" className="settings-action" data-testid="settings-export" onClick={() => void exportVaultMarkdown(books).then((done) => setNote(done ? "Exported." : "The Vault is empty, so there is nothing to export yet."))}>Export Markdown</button>
           {note ? <p className="settings-text" role="status">{note}</p> : null}
         </section>
+        <p className="settings-version" data-testid="app-version">Version {APP_VERSION}</p>
       </div>
     </div>
   );

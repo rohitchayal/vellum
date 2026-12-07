@@ -31,7 +31,11 @@ import { THEMES, marginPrefs, reflows, type ReadingPrefs } from "./prefs";
 import { SettingsPanel } from "./SettingsPanel";
 import { MarginInkController, type MarginTools } from "../margins/controller";
 import { MarginToolbar } from "../margins/MarginToolbar";
+import { MarginSetup } from "../margins/MarginSetup";
+import { MARGIN_TEXT, lockedMarginText, marginLayoutId, type MarginText } from "../../shared/margins";
 import { isIPad } from "../device";
+import { startCurl, type Curl } from "./curl";
+import { turnStyle } from "./turnStyle";
 import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
@@ -129,6 +133,10 @@ const touchScreen = () => typeof window !== "undefined" && Boolean(window.matchM
 /** A touch-first screen: taps slide the page, and the page keeps its own compositor layer. */
 const touchFirst = () => isIPad() || touchScreen();
 const slidePaging = () => true;
+/** Touch screens where only a swipe turns (a tap shows the bar): iPad first (v42), phones next. */
+const swipeOnly = () => isIPad();
+/** Touch screens turn with a paper curl when that is the chosen style (and motion is welcome). */
+const curlOn = () => touchFirst() && turnStyle() === "curl" && !reducedMotion();
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
@@ -173,7 +181,20 @@ export function ReaderPage({
   // even if margin mode was stored on here (the stored value is simply ignored; notes stay in the data).
   const marginAllowed = !article && isIPad();
   const [marginOn, setMarginOn] = useState(() => marginAllowed && readMarginMode());
-  const prefs = useMemo(() => (marginOn && marginAllowed ? marginPrefs(basePrefs) : basePrefs), [marginOn, marginAllowed, basePrefs]);
+  // Margin mode's text for this book: locked to its notes' layout once it has any; until then the size and spacing
+  // chosen for it here (or the original layout), with a choice being tried shown live.
+  const [marginLock, setMarginLock] = useState<MarginText | null>(null);
+  const [marginChosen, setMarginChosen] = useState(() => readMarginText(book.id));
+  const [marginPreview, setMarginPreview] = useState<MarginText | null>(null);
+  const [marginSetupOpen, setMarginSetupOpen] = useState(false);
+  const marginLockedRef = useRef(false);
+  const marginText: MarginText = marginLock || marginPreview || marginChosen?.text || MARGIN_TEXT;
+  const marginTextKey = `${marginText.size}/${marginText.spacing}`;
+  const marginTextRef = useRef(marginText);
+  marginTextRef.current = marginText;
+  const prefs = useMemo(() => (marginOn && marginAllowed ? marginPrefs(basePrefs, marginTextRef.current) : basePrefs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [marginOn, marginAllowed, basePrefs, marginTextKey]);
   const popRef = useRef<HTMLDivElement>(null);
   const [spineIndex, setSpineIndex] = useState(book.locator?.spineIndex || 0);
   const [page, setPage] = useState(0);
@@ -275,6 +296,11 @@ export function ReaderPage({
   const usePeeks = slideMode;
   const peekNextRef = useRef<HTMLIFrameElement>(null);
   const peekPrevRef = useRef<HTMLIFrameElement>(null);
+  /** A copy of the window on screen, for the page curl: the page under (or over) the turning one is a real page. */
+  const peekTwinRef = useRef<HTMLIFrameElement>(null);
+  const curlFxRef = useRef<HTMLDivElement>(null);
+  /** Inside the peek box: the window the curl moves (its edge is the fold). Still, and unclipped, otherwise. */
+  const peekWinRef = useRef<HTMLDivElement>(null);
   const peekClipRef = useRef<HTMLDivElement>(null);
   const peeks = useRef<Record<number, { key: string; ready: boolean } | undefined>>({});
   const peekTimer = useRef(0);
@@ -326,7 +352,23 @@ export function ReaderPage({
       on: () => marginOnRef.current,
       readColour: (): string | undefined => THEMES[(prefsRef.current as ReadingPrefs).theme]?.read,
       night: (): boolean => Boolean(THEMES[(prefsRef.current as ReadingPrefs).theme]?.night),
-      changed: () => { setMarginTick((value) => value + 1); setPencilUsed(penSeen()); },
+      layout: () => marginLayoutId(marginTextRef.current),
+      changed: () => {
+        setMarginTick((value) => value + 1);
+        // The first note locks the book's margin text; erasing every note frees it again.
+        const lock = lockedMarginText(marginInk.current.notes.values());
+        setMarginLock((prev) => (prev?.size === lock?.size && prev?.spacing === lock?.spacing ? prev : lock));
+        // Writing the first note while the setup sheet is up settles it: the sheet steps aside (what is on the
+        // page, a preview included, is what the note was written beside and is now kept).
+        if (lock && !marginLockedRef.current) { setMarginSetupOpen(false); setMarginPreview(null); }
+        marginLockedRef.current = Boolean(lock);
+        setPencilUsed(penSeen());
+        // The copy of this window used by the page curl gets the new ink too (off the pen's path).
+        window.setTimeout(() => {
+          const twin = peekTwinRef.current;
+          if (marginOnRef.current && twin && peeks.current[0]?.ready) marginInk.current.renderInto(twin, chunk.current);
+        }, 0);
+      },
     });
   }
   marginInk.current.tools = marginTools;
@@ -420,6 +462,7 @@ export function ReaderPage({
     if (changesLayout && selectionRef.current) closeSelection();
     applyPrefs(frame, prefs);
     if (changesLayout) void reflowKeepingPlace();
+    else refreshPeeks(before);
   }, [prefs, ready]);
 
   useEffect(() => {
@@ -480,6 +523,32 @@ export function ReaderPage({
     // Open once per book. Chapter changes call showChapter directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id]);
+
+  // A book never moves up or down on a touch screen: outside the page (its margins, the bars) no drag may scroll or
+  // rubber-band the app, and the window is pinned at the top. Lists, sheets and fields that really scroll still do.
+  useEffect(() => {
+    if (article) return;
+    const root = document.documentElement;
+    root.classList.add("reading-book");
+    const canScroll = (start: EventTarget | null) => {
+      for (let el = start instanceof Element ? start : null; el && el !== document.body; el = el.parentElement) {
+        if (el.matches("input, textarea, select, [contenteditable=true]")) return true;
+        const style = getComputedStyle(el);
+        if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return true;
+        if (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) return true;
+      }
+      return false;
+    };
+    const onMove = (event: TouchEvent) => { if (event.cancelable && !canScroll(event.target)) event.preventDefault(); };
+    const pin = () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); };
+    document.addEventListener("touchmove", onMove, { passive: false, capture: true });
+    window.addEventListener("scroll", pin, { passive: true });
+    return () => {
+      root.classList.remove("reading-book");
+      document.removeEventListener("touchmove", onMove, { capture: true } as EventListenerOptions);
+      window.removeEventListener("scroll", pin);
+    };
+  }, [article]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -695,6 +764,9 @@ export function ReaderPage({
     setPencilUsed(penSeen());
     setMarginOn(next);
     if (!next) setMarginTools((value) => ({ ...value, draw: false }));
+    // First time in margin mode for a book with no notes: choose its text (size and spacing) for the narrow column.
+    if (next && !marginLock && !marginChosen?.confirmed) setMarginSetupOpen(true);
+    if (!next) { setMarginSetupOpen(false); setMarginPreview(null); }
     const notes = marginInk.current.countIn(spineIndexRef.current);
     showToast(next
       ? (penSeen() ? "Margin mode: write anywhere with the Pencil" : coarse ? "Margin mode: write with the Pencil, or tap the hand to use a finger" : "Margin mode: click Draw to write with the mouse")
@@ -901,6 +973,7 @@ export function ReaderPage({
   /** The window next to this one (dir 1: the one after, -1: the one before; chunk -1 is a chapter's last window). */
   function peekTarget(dir: number): { spine: number; chunk: number; last: boolean } | null {
     const c = chunk.current;
+    if (dir === 0) return { spine: c.spineIndex, chunk: c.index, last: false };
     if (dir > 0) {
       if (c.index < c.count - 1) return { spine: c.spineIndex, chunk: c.index + 1, last: false };
       if (c.spineIndex < book.spine.length - 1) return { spine: c.spineIndex + 1, chunk: 0, last: false };
@@ -912,9 +985,27 @@ export function ReaderPage({
   }
 
   /** Everything a peek's look depends on: a peek laid out for other settings or another frame size is not used. */
-  function peekKey(t: { spine: number; chunk: number; last: boolean }): string {
+  function peekKey(t: { spine: number; chunk: number; last: boolean }, prefs: unknown = prefsRef.current): string {
     const frame = frameRef.current;
-    return `${book.id}|${t.spine}|${t.chunk}|${t.last}|${frame?.clientWidth}x${frame?.clientHeight}|${window.innerWidth > window.innerHeight}|${highlightsRef.current.length}|${JSON.stringify(prefsRef.current)}`;
+    return `${book.id}|${t.spine}|${t.chunk}|${t.last}|${frame?.clientWidth}x${frame?.clientHeight}|${window.innerWidth > window.innerHeight}|${highlightsRef.current.length}|${JSON.stringify(prefs)}`;
+  }
+
+  /**
+   * Colours changed (no line moves): the neighbours already laid out take the new stylesheet as they are, so the
+   * very next swipe still curls or slides against a ready page. With margin notes they are laid out again.
+   */
+  function refreshPeeks(before: unknown) {
+    if (!usePeeks) return;
+    if (marginOnRef.current) { peeks.current = {}; schedulePeeks(120); return; }
+    for (const dir of [0, 1, -1]) {
+      const state = peeks.current[dir];
+      const t = peekTarget(dir);
+      const el = dir === 0 ? peekTwinRef.current : dir > 0 ? peekNextRef.current : peekPrevRef.current;
+      if (!state?.ready || !t || !el?.contentDocument || state.key !== peekKey(t, before)) continue;
+      applyPrefs(el, prefsRef.current as ReadingPrefs);
+      state.key = peekKey(t);
+    }
+    schedulePeeks(400); // anything that was not ready is laid out a moment later
   }
 
   function placePeekClip() {
@@ -925,11 +1016,21 @@ export function ReaderPage({
     clip.style.top = `${frame.offsetTop}px`;
     clip.style.width = `${frame.offsetWidth}px`;
     clip.style.height = `${frame.offsetHeight}px`;
+    // The peek frames keep the page's exact size whatever box holds them (the curl's window is wider).
+    clip.style.setProperty("--peek-w", `${frame.offsetWidth}px`);
+    clip.style.setProperty("--peek-h", `${frame.offsetHeight}px`);
+    const fx = curlFxRef.current;
+    if (fx) {
+      fx.style.left = clip.style.left;
+      fx.style.top = clip.style.top;
+      fx.style.width = clip.style.width;
+      fx.style.height = clip.style.height;
+    }
   }
 
   /** Lay out the page next to this one in its hidden frame, exactly as the reader would show it. */
   async function buildPeek(dir: number) {
-    const el = dir > 0 ? peekNextRef.current : peekPrevRef.current;
+    const el = dir === 0 ? peekTwinRef.current : dir > 0 ? peekNextRef.current : peekPrevRef.current;
     const t = peekTarget(dir);
     if (!el || !t) { peeks.current[dir] = undefined; return; }
     const key = peekKey(t);
@@ -967,6 +1068,8 @@ export function ReaderPage({
         .filter((range): range is Range => Boolean(range) && !range!.collapsed);
       paintHighlights(el, ranges);
     }
+    // Margin mode: the page brings its own notes with it.
+    if (marginOnRef.current) marginInk.current.renderInto(el, { spineIndex: t.spine, textStart: part.textStart, textLength: part.textLength });
     peeks.current[dir] = { key, ready: true };
   }
 
@@ -978,6 +1081,8 @@ export function ReaderPage({
       // Never lay a peek out while a finger is on the page or a page is sliding: that work would cost frames.
       if (crossingRef.current || !frameRef.current || performance.now() - touchedAt.current < 250 || document.getAnimations().length) { schedulePeeks(160); return; }
       try {
+        // The page curl turns within this window against a copy of it: laid out first when curling is on.
+        if (curlOn()) await buildPeek(0);
         await buildPeek(1);
         await buildPeek(-1);
       } catch { /* a peek is an optimisation: a boundary turn without one still works */ }
@@ -991,15 +1096,15 @@ export function ReaderPage({
     const state = peeks.current[dir];
     if (!t || !state?.ready || state.key !== peekKey(t)) return null;
     placePeekClip();
-    return dir > 0 ? peekNextRef.current : peekPrevRef.current;
+    return dir === 0 ? peekTwinRef.current : dir > 0 ? peekNextRef.current : peekPrevRef.current;
   }
 
   function showPeek(el: HTMLIFrameElement | null) {
     peekClipRef.current?.classList.toggle("on", Boolean(el));
-    for (const node of [peekNextRef.current, peekPrevRef.current]) {
+    for (const node of [peekNextRef.current, peekPrevRef.current, peekTwinRef.current]) {
       if (!node) continue;
       node.classList.toggle("on", node === el);
-      if (node !== el) node.style.transform = "";
+      if (node !== el) { node.style.transform = ""; node.style.clipPath = ""; }
     }
   }
 
@@ -1272,7 +1377,18 @@ export function ReaderPage({
     // held still never becomes a swipe, and a live text selection turns swiping off.
     const scroller = doc.getElementById("scroller")!;
     const scrolling = isScrolling(frame);
-    let touchStart: { x: number; y: number; t: number; id: number; swiping: boolean; samples: [number, number][] } | null = null;
+    // A book never moves vertically, whatever iOS does (double-tap, focus, a rubber-band): any vertical drift is undone.
+    if (!scrolling) {
+      const pin = () => {
+        if (scroller.scrollTop) scroller.scrollTop = 0;
+        const top = doc.scrollingElement;
+        if (top && (top.scrollTop || top.scrollLeft)) { top.scrollTop = 0; top.scrollLeft = 0; }
+      };
+      scroller.addEventListener("scroll", pin, { passive: true });
+      doc.addEventListener("scroll", pin, { passive: true });
+      doc.addEventListener("dblclick", (event) => event.preventDefault());
+    }
+    let touchStart: { x: number; y: number; t: number; id: number; swiping: boolean; samples: [number, number][]; tried: boolean; h: number } | null = null;
     let tapHandled = 0;
     const width = () => doc.documentElement.clientWidth;
     const step = () => layout.current.column + layout.current.gap;
@@ -1284,9 +1400,12 @@ export function ReaderPage({
     let anims: Animation[] = [];
     let commit: (() => void) | null = null;
     const tx = (x: number) => (x ? `translate3d(${x}px,0,0)` : "");
+    // Margin ink lives in layers beside the text: they move with it, so a turning page carries its own ink.
+    const inkLayers = () => [doc.getElementById("vm-side"), doc.getElementById("vm-text")].filter((el): el is HTMLElement => Boolean(el));
     const setOffset = (x: number) => {
       offset = x;
       root.style.transform = tx(x);
+      for (const layer of inkLayers()) layer.style.transform = tx(x);
       if (peek) peek.style.transform = `translate3d(${peekDir * step() + x}px,0,0)`;
     };
     const usePeek = (dir: number) => {
@@ -1317,7 +1436,7 @@ export function ReaderPage({
       const remaining = Math.abs(target - from) / Math.max(1, step());
       const duration = Math.round((quick ? 240 : 300) * Math.min(1, Math.max(0.4, remaining)));
       const timing: KeyframeAnimationOptions = { duration, easing: "cubic-bezier(.22,.7,.3,1)", fill: "forwards" };
-      anims = [root.animate([{ transform: tx(from) || "none" }, { transform: tx(target) || "none" }], timing)];
+      anims = [root, ...inkLayers()].map((el) => el.animate([{ transform: tx(from) || "none" }, { transform: tx(target) || "none" }], timing));
       if (peek) anims.push(peek.animate([{ transform: `translate3d(${peekDir * step() + from}px,0,0)` }, { transform: `translate3d(${peekDir * step() + target}px,0,0)` }], timing));
       anims[0].onfinish = finish;
       // Safety: a hidden or throttled document may never finish its animation.
@@ -1362,6 +1481,53 @@ export function ReaderPage({
       setOffset(0);
       slide(-delta * step(), commitCross(delta), true);
     };
+    // ---- the page curl (touch screens, when chosen) ----
+    let curling: { curl: Curl; dir: 1 | -1; within: boolean; next: number; other: HTMLIFrameElement } | null = null;
+    let settling: Curl | null = null;
+    let paper = "";
+    /** Lift the page for a curl in `dir`; false when the pages it needs are not laid out yet (the slide takes over). */
+    const beginCurl = (dir: 1 | -1): boolean => {
+      const fx = curlFxRef.current;
+      if (!curlOn() || !fx || frame.contentDocument !== doc) return false;
+      const next = pageRef.current + dir;
+      const within = next >= 0 && next < pagesRef.current;
+      if (!within && atBookEnd(dir)) return false;
+      const other = live.current.readyPeek(within ? 0 : dir);
+      if (!other) return false;
+      if (within) showPage(other, next, layout.current.column, layout.current.gap);
+      if (!paper) paper = getComputedStyle(doc.body).backgroundColor || getComputedStyle(doc.documentElement).backgroundColor || "#fff";
+      other.style.transform = "";
+      other.style.background = paper;
+      // Forward: the current page curls away over the next one. Back: the previous page comes back over this one.
+      usePeek(0);
+      setOffset(0);
+      const win = peekWinRef.current;
+      if (!win) return false;
+      live.current.showPeek(other);
+      const theme = THEMES[(prefsRef.current as ReadingPrefs).theme];
+      const curl = startCurl({ win, page: other, dir, fx, paper, night: Boolean(theme?.night), width: frame.clientWidth, height: frame.clientHeight });
+      curling = { curl, dir, within, next, other };
+      return true;
+    };
+    const endCurl = (turnIt: boolean) => {
+      const cur = curling;
+      curling = null;
+      if (!cur) return;
+      settling = cur.curl;
+      cur.curl.settle(turnIt, () => {
+        settling = null;
+        cur.other.style.background = "";
+        if (!turnIt) { live.current.showPeek(null); promote(false); return; }
+        if (cur.within) {
+          commitWithin(cur.dir, cur.next)();
+          live.current.showPeek(null);
+          return;
+        }
+        // Across a window: the frame hides and loads the next window under the peek, which stays until it is placed.
+        void live.current.crossTo(cur.dir).finally(() => { if (frame.contentDocument === doc) promote(false); });
+      });
+    };
+
     const selecting = () => Boolean(doc.getSelection()?.toString().trim());
     // A press that began while a popup or a selection was open only closes it: it never turns the page, opens a link
     // or a kept passage. Page turns come from a swipe, or from a tap when nothing is open.
@@ -1374,9 +1540,10 @@ export function ReaderPage({
       if (event.pointerType === "touch" || event.pointerType === "pen") ignoreIframeClick = false;
       if (event.pointerType !== "touch" || !event.isPrimary) return;
       finishSlide();
+      settling?.finishNow();
       if (frame.contentDocument !== doc) return;
       if (!scrolling && slideMode) promote(true); // ready on the compositor before the first move
-      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, swiping: false, samples: [[event.clientX, performance.now()]] };
+      touchStart = { x: event.clientX, y: event.clientY, t: performance.now(), id: event.pointerId, swiping: false, samples: [[event.clientX, performance.now()]], tried: false, h: doc.documentElement.clientHeight || 1 };
     });
     doc.addEventListener("pointermove", (event) => {
       const start = touchStart;
@@ -1397,6 +1564,12 @@ export function ReaderPage({
       if (start.samples.length > 6) start.samples.shift();
       const page = pageRef.current;
       const dir = dx < 0 ? 1 : -1;
+      // The paper curl: the direction is set by the first move; the page follows the finger until it is let go.
+      if (curling) { curling.curl.move(dx, event.clientY / start.h); return; }
+      if (!start.tried) {
+        start.tried = true;
+        if (beginCurl(dir)) { curling!.curl.move(dx, event.clientY / start.h); return; }
+      }
       // Past the first or last page of the window the next window's page (laid out ahead) comes in with the finger;
       // without one ready, or at either end of the book, the page resists.
       const edge = (dir > 0 && page >= pagesRef.current - 1) || (dir < 0 && page <= 0);
@@ -1430,6 +1603,7 @@ export function ReaderPage({
         const [x0, t0] = start.samples[0];
         const velocity = (event.clientX - x0) / Math.max(1, performance.now() - t0);
         const far = Math.abs(dx) > width() * 0.22 || (Math.abs(velocity) > 0.35 && Math.abs(dx) > 24);
+        if (curling) { endCurl(far && (dx < 0 ? 1 : -1) === curling.dir); return; }
         settle(far ? (dx < 0 ? 1 : -1) : 0);
         return;
       }
@@ -1437,7 +1611,7 @@ export function ReaderPage({
       if (selecting()) return;
       if (Math.hypot(dx, dy) < 10 && held < 400) {
         tapHandled = performance.now();
-        tapAt(event.clientX, event.clientY, true);
+        tapAt(event.clientX, event.clientY, true, true);
       }
     });
     /** A swipe let go: turn by `delta` (sliding the rest of the way), or spring back when 0. */
@@ -1521,10 +1695,12 @@ export function ReaderPage({
     doc.addEventListener("pointercancel", () => {
       const start = touchStart;
       touchStart = null;
+      if (curling) { endCurl(false); return; }
       if (start?.swiping) slide(0, () => { usePeek(0); promote(false); });
       else if (!commit) promote(false);
     });
-    const tapAt = (x: number, y: number, pressed = false) => {
+    /** `touch`: a finger (or Pencil) tap. On touch screens only a swipe turns the page; a tap shows or hides the bar. */
+    const tapAt = (x: number, y: number, pressed = false, touch = false) => {
       // iOS can deliver a touch over a position:fixed popover to the iframe underneath.
       if (live.current.overPop(x, y)) return;
       if (selecting()) return; // a fresh selection (a drag that just ended) is not a tap
@@ -1557,8 +1733,9 @@ export function ReaderPage({
         return;
       }
       // Articles scroll; a tap anywhere only brings the bar back (or sends it away).
-      if (!scrolling && x < width() * 0.28) slideTurn(-1);
-      else if (!scrolling && x > width() * 0.72) slideTurn(1);
+      const tapTurns = !(touch && swipeOnly());
+      if (!scrolling && tapTurns && x < width() * 0.28) slideTurn(-1);
+      else if (!scrolling && tapTurns && x > width() * 0.72) slideTurn(1);
       else live.current.toggleChrome();
     };
     // Nothing in a book navigates, downloads or opens a window by itself: every link click is taken here
@@ -1581,7 +1758,9 @@ export function ReaderPage({
     }
     doc.addEventListener("click", (event) => {
       if (performance.now() - tapHandled < 600) return;
-      tapAt(event.clientX, event.clientY, event.detail > 0 && performance.now() - lastMouseDown < 1500);
+      const mouse = event.detail > 0 && performance.now() - lastMouseDown < 1500;
+      // A click on a touch-first screen without a real mouse press is a finger's (or the Pencil's): it never turns.
+      tapAt(event.clientX, event.clientY, mouse, touchFirst() && !mouse);
     });
     // A real mouse press in this page (a touch's compatibility mousedown/click is not one: it can land here after a pop
     // button shrank the pop, and must not close it).
@@ -2551,10 +2730,14 @@ export function ReaderPage({
           <iframe ref={frameRef} title={book.title} data-testid="page" sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
           {usePeeks ? (
             <div className="peek-clip" ref={peekClipRef} aria-hidden="true">
-              <iframe ref={peekPrevRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
-              <iframe ref={peekNextRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+              <div className="peek-win" ref={peekWinRef}>
+                <iframe ref={peekPrevRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+                <iframe ref={peekNextRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+                <iframe ref={peekTwinRef} title="" tabIndex={-1} sandbox="allow-same-origin allow-scripts" referrerPolicy="no-referrer" />
+              </div>
             </div>
           ) : null}
+          {usePeeks ? <div className="curl-fx" ref={curlFxRef} aria-hidden="true" data-testid="curl-fx" /> : null}
           {!ready && !crossing ? <div className={`opening-status${openedOnce.current ? " later" : ""}`} data-testid="content-loading" role="status">{notice || "Opening"}</div> : null}
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
@@ -2571,6 +2754,8 @@ export function ReaderPage({
           onUndo={() => marginInk.current.undo()}
           onRedo={() => marginInk.current.redo()}
           onClear={() => { const n = marginInk.current.clearPage(); if (n) showToast(n === 1 ? "Note cleared" : `${n} notes cleared`, () => marginInk.current.undo()); }}
+          textLocked={Boolean(marginLock)}
+          onText={() => setMarginSetupOpen((open) => !open)}
         />
       ) : null}
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
@@ -2641,6 +2826,15 @@ export function ReaderPage({
             <button key={`${item.spineIndex}-${item.title}-${index}`} className={item.spineIndex === spineIndex ? "on" : ""} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{item.title}</button>
           ))}
         </nav>
+      ) : null}
+      {marginSetupOpen && marginOn && marginAllowed ? (
+        <MarginSetup
+          text={marginText}
+          locked={Boolean(marginLock)}
+          onPreview={setMarginPreview}
+          onSave={(text) => { writeMarginText(book.id, text); setMarginChosen({ text, confirmed: true }); setMarginPreview(null); setMarginSetupOpen(false); }}
+          onClose={() => { setMarginPreview(null); setMarginSetupOpen(false); }}
+        />
       ) : null}
       {settingsOpen ? <Boundary name="settings" onError={() => setSettingsOpen(false)}><SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /></Boundary> : null}
       {highlightsOpen ? (
@@ -2863,6 +3057,18 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+/** A book's margin-mode text chosen on this device (before it has notes), and whether it was confirmed. */
+function readMarginText(bookId: string): { text: MarginText; confirmed: boolean } | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`vellum:margin-text:${bookId}`) || "null");
+    if (!raw || typeof raw.size !== "number" || typeof raw.spacing !== "string") return null;
+    return { text: { size: raw.size, spacing: raw.spacing }, confirmed: Boolean(raw.confirmed) };
+  } catch { return null; }
+}
+function writeMarginText(bookId: string, text: MarginText) {
+  try { localStorage.setItem(`vellum:margin-text:${bookId}`, JSON.stringify({ ...text, confirmed: true })); } catch { /* private mode */ }
 }
 
 const MARGIN_KEY = "vellum:margin-mode";

@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { gate } from "./auth";
+import { APP_VERSION } from "../src/version";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
@@ -56,6 +57,12 @@ if (store && embedder) {
   embedder.poke(Number(process.env.VELLUM_EMBED_START_MS ?? 8000));
 }
 mountMeaning(app, vectors, embedder);
+
+// The running version: an installed app that was only resumed asks this to learn a newer one is out.
+app.get("/api/version", (c) => {
+  c.header("cache-control", "no-store");
+  return c.json({ version: APP_VERSION });
+});
 
 app.get("/api/health", (c) =>
   c.json({
@@ -174,6 +181,15 @@ app.post("/api/article", async (c) => {
 });
 
 if (prod) {
+  // The HTML, the service worker and the manifest are always revalidated (a stale index.html would keep an old app);
+  // hashed build files never change, so they are cached for good.
+  app.use("/*", async (c, next) => {
+    await next();
+    const path = new URL(c.req.url).pathname;
+    if (c.res.headers.get("cache-control")) return;
+    if (path.startsWith("/assets/")) c.res.headers.set("cache-control", "public, max-age=31536000, immutable");
+    else if (!/\.[a-z0-9]+$/i.test(path) || /\.(html|webmanifest)$/.test(path) || path === "/sw.js") c.res.headers.set("cache-control", "no-cache");
+  });
   app.use("/*", serveStatic({ root: "./dist" }));
   app.get("*", serveStatic({ root: "./dist", path: "index.html" }));
 }
