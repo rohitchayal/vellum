@@ -8,7 +8,7 @@ import { offerResume, percentLabel } from "../../shared/resume";
 import { deviceId, deviceName } from "../sync/device";
 import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
 import { swallowGhostClick } from "../ghostClick";
-import { contextWindow, plainAnswer } from "../../shared/prompts";
+import { contextWindow, LATER_AFTER, LATER_BEFORE, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
@@ -67,8 +67,16 @@ function rememberSelRect(rect: SelRect | null) {
 
 /** A live selection. start/end are offsets in the whole chapter's text. */
 type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
-type Turn = { q: string; a: string; streaming: boolean; error: string };
-type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; thread?: Turn[] };
+type Turn = { q: string; a: string; streaming: boolean; error: string; needsLater?: boolean; later?: boolean };
+type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; thread?: Turn[];
+  /** The earlier text could not answer: waiting for the reader's "Show anyway" (spoiler warning). */
+  needsLater?: boolean;
+  /** Answered with text after the reader's position, because they chose Show anyway. */
+  later?: boolean;
+  /** What was asked, so Show anyway can ask it again. */
+  text?: string;
+  freeform?: string;
+};
 type InkTarget = { id: string; anchor: { left: number; top: number }; seed?: { x: number; y: number; pressure: number; pointerId: number }; mode?: "page" | "pad" };
 type Toast = { id: number; text: string; undo?: () => void };
 type InkMark = { id: string; left: number; top: number; ink: Ink };
@@ -713,15 +721,21 @@ export function ReaderPage({
     if (sel && chipsFor(sel.text).some((chip) => chip.id === "meaning")) void answerLocal("meaning", sel.text).catch(() => null);
   }, [selectionKey]);
 
-  async function buildContext(sel: Selection | null): Promise<{ surroundingText: string; story: string }> {
+  /**
+   * The text an AI answer may use: everything up to the end of the selection (or, with no selection, up to the end of the
+   * page being read), plus the summaries of earlier chapters. Text after that is only added for "Show anyway".
+   */
+  async function buildContext(sel: Selection | null, allowLater = false): Promise<{ surroundingText: string; story: string }> {
     let surroundingText = "";
+    const before = allowLater ? LATER_BEFORE : undefined;
+    const after = allowLater ? LATER_AFTER : 0;
     try {
       const parts = await chapterParts(spineIndex);
-      if (sel) surroundingText = contextWindow(parts.fullText, sel.start, sel.end);
+      if (sel) surroundingText = contextWindow(parts.fullText, sel.start, sel.end, before, after);
       else {
         const length = parts.chunks.find((entry) => entry.textStart === chunk.current.textStart)?.textLength || 0;
-        const at = chunk.current.textStart + Math.round((page / Math.max(1, pages)) * length);
-        surroundingText = contextWindow(parts.fullText, at, at);
+        const at = Math.min(parts.fullText.length, chunk.current.textStart + Math.round(((page + 1) / Math.max(1, pages)) * length));
+        surroundingText = contextWindow(parts.fullText, at, at, before, after);
       }
     } catch { /* fall back to no window */ }
     const story = await storySoFar(book, spineIndex).catch(() => "");
@@ -2248,13 +2262,14 @@ export function ReaderPage({
     return null;
   }
 
-  async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string) {
+  async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string, allowLater = false) {
     const token = ++askToken.current;
     const live = () => token === askToken.current;
     const tapped = performance.now();
     let visibleMs: number | undefined;
     let firstAiMs: number | undefined;
-    setAsk({ origin, intent: kind, label, answer: "", streaming: true, error: "" });
+    let needsLater = false;
+    setAsk({ origin, intent: kind, label, answer: "", streaming: true, error: "", later: allowLater || undefined, text, freeform });
     setNotice("");
     let dictionary: string | undefined;
     if (kind === "meaning" || kind === "synonyms") {
@@ -2262,22 +2277,22 @@ export function ReaderPage({
       if (!live()) return;
       // Synonyms stay offline. Meaning shows the dictionary at once, then streams the nuance in this passage.
       if (local && (kind === "synonyms" || aiReady === false)) {
-        setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "" });
+        setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", text, freeform });
         return;
       }
       if (local) {
         dictionary = local;
         visibleMs = Math.round(performance.now() - tapped);
-        setAsk({ origin, intent: kind, label, answer: "", local, streaming: true, error: "" });
+        setAsk({ origin, intent: kind, label, answer: "", local, streaming: true, error: "", text, freeform });
       }
     }
     if (aiReady === false) {
-      setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "AI not configured." });
+      setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "AI not configured.", text, freeform });
       return;
     }
     const sel = selectionRef.current;
     const key = sel ? `${spineIndex}:${sel.start}:${sel.end}` : "";
-    const ready = origin === "chip" && sel && prepared.current?.key === key ? prepared.current.context : buildContext(origin === "chip" ? sel : null);
+    const ready = !allowLater && origin === "chip" && sel && prepared.current?.key === key ? prepared.current.context : buildContext(origin === "chip" ? sel : null, allowLater);
     const { surroundingText, story } = await ready;
     if (!live()) return;
     try {
@@ -2293,18 +2308,20 @@ export function ReaderPage({
         bookId: book.id,
         contextMode: "window",
         dictionary,
+        allowLater,
       }, (delta) => {
         if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);
         if (visibleMs === undefined) visibleMs = firstAiMs;
         if (live()) setAsk((prev) => (prev ? { ...prev, answer: prev.answer + delta } : prev));
       }, (done) => {
+        if (done.needsLater) needsLater = true;
         const tokens = done.inputTokens || done.estimatedTokens || 0;
         window.__vellumTokens = [...(window.__vellumTokens || []), {
           kind: `tap:${kind}`, tokens, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, cached: done.cached,
           model: done.model, uiVisibleMs: visibleMs, uiFirstAiMs: firstAiMs, uiTotalMs: Math.round(performance.now() - tapped),
         }];
       });
-      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false } : prev));
+      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, needsLater: needsLater || undefined, answer: needsLater ? "" : prev.answer } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, error: message } : prev));
@@ -2318,7 +2335,7 @@ export function ReaderPage({
     if (!sel) return;
     const parts = await chapterParts(spineIndex).catch(() => null);
     const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
-    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && (ask.answer || ask.local) ? { intent: ask.intent, label: ask.label, text: answerText(ask) } : undefined;
+    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && !ask.needsLater && (ask.answer || ask.local) ? { intent: ask.intent, label: ask.label, text: keptText(ask) } : undefined;
     const highlight: Highlight = {
       id: crypto.randomUUID(),
       bookId: book.id,
@@ -2362,14 +2379,21 @@ export function ReaderPage({
     commentRef.current?.focus();
   }, [saved, keptMode]);
 
-  async function runFollowUp(q: string) {
+  async function runFollowUp(q: string, allowLater = false) {
     const current = ask;
     if (!current || current.origin !== "chip" || !q.trim()) return;
     const token = askToken.current;
     const live = () => token === askToken.current;
-    const history = [{ q: current.label, a: answerText(current) }, ...keptThread(current)].slice(-MAX_TURNS);
+    // A turn that still waits for "Show anyway" is the one being asked again. Earlier answers that used later text
+    // are not fed back into an ordinary question, so a spoiler cannot leak in through the conversation.
+    const usable = (turn: Turn) => !turn.streaming && !turn.error && !turn.needsLater && turn.a.trim() && (allowLater || !turn.later);
+    const history = [
+      ...(current.later && !allowLater ? [] : [{ q: current.label, a: answerText(current) }]),
+      ...(current.thread || []).filter(usable).map((turn) => ({ q: turn.q, a: plainAnswer(turn.a).trim() })),
+    ].slice(-MAX_TURNS);
     setFollowDraft("");
-    setAsk((prev) => (prev ? { ...prev, thread: [...(prev.thread || []), { q: q.trim(), a: "", streaming: true, error: "" }] } : prev));
+    const fresh: Turn = { q: q.trim(), a: "", streaming: true, error: "", later: allowLater || undefined };
+    setAsk((prev) => (prev ? { ...prev, thread: [...(allowLater ? (prev.thread || []).slice(0, -1) : prev.thread || []), fresh] } : prev));
     const update = (fn: (turn: Turn) => Turn) => setAsk((prev) => {
       if (!prev?.thread?.length) return prev;
       const thread = [...prev.thread];
@@ -2378,9 +2402,10 @@ export function ReaderPage({
     });
     const sel = selectionRef.current;
     const key = sel ? `${spineIndex}:${sel.start}:${sel.end}` : "";
-    const { surroundingText, story } = await (sel && prepared.current?.key === key ? prepared.current.context : buildContext(sel));
+    const { surroundingText, story } = await (!allowLater && sel && prepared.current?.key === key ? prepared.current.context : buildContext(sel, allowLater));
     const tapped = performance.now();
     let firstAiMs: number | undefined;
+    let needsLater = false;
     try {
       await streamAnswer({
         intent: "followup",
@@ -2394,15 +2419,17 @@ export function ReaderPage({
         history,
         bookId: book.id,
         contextMode: "window",
+        allowLater,
       }, (delta) => {
         if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);
         if (live()) update((turn) => ({ ...turn, a: turn.a + delta }));
       }, (done) => {
+        if (done.needsLater) needsLater = true;
         window.__vellumTokens = [...(window.__vellumTokens || []), {
           kind: "tap:followup", tokens: done.inputTokens || done.estimatedTokens || 0, outputTokens: done.outputTokens, thoughtTokens: done.thoughtTokens, firstTokenMs: done.firstTokenMs, totalMs: done.totalMs, model: done.model, uiFirstAiMs: firstAiMs, uiTotalMs: Math.round(performance.now() - tapped),
         }];
       });
-      if (live()) update((turn) => ({ ...turn, streaming: false }));
+      if (live()) update((turn) => ({ ...turn, streaming: false, needsLater: needsLater || undefined, a: needsLater ? "" : turn.a }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
       if (live()) update((turn) => ({ ...turn, streaming: false, error: message }));
@@ -2413,7 +2440,8 @@ export function ReaderPage({
   useEffect(() => {
     if (!saved || !ask || ask.origin !== "chip" || ask.streaming || ask.error) return;
     if (ask.thread?.some((turn) => turn.streaming)) return;
-    const text = answerText(ask);
+    if (ask.needsLater) return;
+    const text = keptText(ask);
     if (!text) return;
     const thread = keptThread(ask);
     const same = saved.answer?.text === text && saved.answer.intent === ask.intent && JSON.stringify(saved.thread || []) === JSON.stringify(thread);
@@ -2564,7 +2592,7 @@ export function ReaderPage({
   const chips: Chip[] = selection ? chipsFor(selection.text) : [];
   const chipAsk = ask?.origin === "chip" ? ask : null;
   const panelAsk = ask?.origin === "panel" ? ask : null;
-  const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && (chipAsk.answer || chipAsk.local);
+  const answerDone = chipAsk && !chipAsk.streaming && !chipAsk.error && !chipAsk.needsLater && (chipAsk.answer || chipAsk.local);
 
   const menu = Boolean(saved && keptMode === "menu");
   const pencil = (
@@ -2665,7 +2693,10 @@ export function ReaderPage({
           ) : (
             <>
               {chipAsk.local ? <p className="pop-dict" data-testid="dictionary">{chipAsk.local}</p> : null}
-              {chipAsk.error ? null : chipAsk.streaming && !chipAsk.answer ? (
+              {chipAsk.needsLater ? (
+                <SpoilerWarning onShow={() => void runAsk("chip", chipAsk.intent, chipAsk.label, chipAsk.text ?? selection.text, chipAsk.freeform, true)} onSkip={() => setAsk(null)} />
+              ) : chipAsk.later && (chipAsk.answer || chipAsk.streaming) ? <SpoilerTag /> : null}
+              {chipAsk.needsLater ? null : chipAsk.error ? null : chipAsk.streaming && !chipAsk.answer ? (
                 <p className="typing" data-testid="typing" aria-label="Thinking"><span className="thinking-label" data-testid="thinking">Thinking…</span><i /><i /><i /></p>
               ) : chipAsk.answer || !chipAsk.local ? (
                 <Streamed testId="answer" className={chipAsk.local ? "pop-nuance" : undefined} text={chipAsk.answer} streaming={chipAsk.streaming} />
@@ -2677,7 +2708,9 @@ export function ReaderPage({
               <p className="turn-q">{turn.q}</p>
               {turn.error ? <p className="pop-error">{turn.error}</p> : turn.streaming && !turn.a ? (
                 <p className="typing" aria-label="Thinking"><i /><i /><i /></p>
-              ) : <Streamed testId="turn-answer" text={turn.a} streaming={turn.streaming} />}
+              ) : turn.needsLater ? (
+                <SpoilerWarning onShow={() => void runFollowUp(turn.q, true)} onSkip={() => setAsk((prev) => (prev ? { ...prev, thread: (prev.thread || []).slice(0, -1) } : prev))} />
+              ) : <>{turn.later ? <SpoilerTag /> : null}<Streamed testId="turn-answer" text={turn.a} streaming={turn.streaming} /></>}
             </div>
           ))}
           {answerDone && aiReady !== false && !chipAsk.thread?.some((turn) => turn.streaming) ? (
@@ -2768,8 +2801,12 @@ export function ReaderPage({
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
         </button>
       </div>
-      {panelAsk || notice || aiReady === false ? (
-        <div className="answer" data-testid="panel-answer">{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+      {panelAsk?.needsLater ? (
+        <div className="answer" data-testid="panel-answer">
+          <SpoilerWarning onShow={() => void runAsk("panel", "freeform", "Question", panelAsk.text ?? "", panelAsk.freeform, true)} onSkip={() => setAsk(null)} />
+        </div>
+      ) : panelAsk || notice || aiReady === false ? (
+        <div className="answer" data-testid="panel-answer">{panelAsk?.later && panelAsk.answer ? <SpoilerTag /> : null}{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
       ) : (
         <p className="companion-empty">Highlight a passage, or type a question.</p>
       )}
@@ -3140,7 +3177,31 @@ function startDismissDrag(event: React.PointerEvent<HTMLElement>, closest: strin
 
 /** Finished follow-ups, as kept in the Vault. */
 function keptThread(ask: Ask): { q: string; a: string }[] {
-  return (ask.thread || []).filter((turn) => !turn.streaming && !turn.error && turn.a.trim()).map((turn) => ({ q: turn.q, a: plainAnswer(turn.a).trim() }));
+  return (ask.thread || []).filter((turn) => !turn.streaming && !turn.error && !turn.needsLater && turn.a.trim()).map((turn) => ({ q: turn.q, a: `${turn.later ? SPOILER_NOTE : ""}${plainAnswer(turn.a).trim()}` }));
+}
+
+/** An answer that used text after the reader's position says so wherever it is kept. */
+const SPOILER_NOTE = "May contain spoilers. ";
+function keptText(ask: Ask): string {
+  return `${ask.later ? SPOILER_NOTE : ""}${answerText(ask)}`;
+}
+
+/** The earlier text could not answer, so the reader decides: nothing after their position is used unless they say so. */
+function SpoilerWarning({ onShow, onSkip }: { onShow: () => void; onSkip: () => void }) {
+  return (
+    <div className="spoiler-warning" data-testid="spoiler-warning" role="alert">
+      <p className="spoiler-title">This might contain spoilers. Show anyway?</p>
+      <p className="spoiler-sub">What you have read so far does not answer this. Showing it means reading ahead of where you are.</p>
+      <div className="spoiler-actions">
+        <button type="button" className="spoiler-show" data-testid="spoiler-show" {...activate(onShow)}>Show anyway</button>
+        <button type="button" className="spoiler-skip" data-testid="spoiler-skip" {...activate(onSkip)}>Not now</button>
+      </div>
+    </div>
+  );
+}
+
+function SpoilerTag() {
+  return <span className="spoiler-tag" data-testid="spoiler-tag">May contain spoilers</span>;
 }
 
 /** An answer revealed word by word as it streams. */
@@ -3163,13 +3224,13 @@ function labelled(text: string) {
     : <span key={index}>{part}</span>));
 }
 
-async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string }) => void) {
+async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onDone?: (data: { needsLater?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string }) => void) {
   const ac = new AbortController();
   let gotToken = false;
   const timer = window.setTimeout(() => { if (!gotToken) ac.abort(); }, 12_000);
   let response: Response;
   try {
-    response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: ac.signal });
+    response = await fetch("/api/companion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ canAskLater: true, ...(body as object) }), signal: ac.signal });
   } catch (error) {
     window.clearTimeout(timer);
     if (ac.signal.aborted && !gotToken) throw new Error("That took too long. Try again.");
@@ -3193,7 +3254,7 @@ async function streamAnswer(body: unknown, onDelta: (delta: string) => void, onD
     for (const part of parts) {
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      const data = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string };
+      const data = JSON.parse(line.slice(5).trim()) as { needsLater?: boolean; delta?: string; error?: string; done?: boolean; inputTokens?: number; estimatedTokens?: number; outputTokens?: number; thoughtTokens?: number; firstTokenMs?: number; totalMs?: number; cached?: boolean; model?: string };
       if (data.error) throw new Error(data.error);
       if (data.delta) {
         gotToken = true;

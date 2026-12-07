@@ -6,6 +6,9 @@ import {
   summarySystemPrompt,
   systemPrompt,
   userPrompt,
+  boundSurrounding,
+  LEXICAL,
+  NEEDS_LATER,
   STORY_MAX,
   SUMMARY_SOURCE_MAX,
   SURROUNDING_MAX,
@@ -144,11 +147,14 @@ function log(kind: string, model: string, estimated: number, usage?: Usage) {
 export function companionResponse(raw: unknown): Response {
   const input = normalize(raw);
   if (!input) return json({ message: "The companion needs a book and a question." }, 400);
-  const system = systemPrompt();
+  // The sentinel is only asked for when this client can show the spoiler warning and the chip is not a plain word lookup.
+  const probe = Boolean(input.canAskLater) && !input.allowLater && !LEXICAL.includes(input.intent);
+  const system = systemPrompt({ allowLater: input.allowLater, canAskLater: input.canAskLater, intent: input.intent });
   const prompt = userPrompt(input);
   const estimated = estimateTokens(system, prompt);
   const route = routeFor(input.intent);
-  const cacheKey = `${route.model}\n${system}\n${prompt}`;
+  // The prompt already carries exactly the text that is sent, so the reader's position is part of the key; the mode is stated too.
+  const cacheKey = `${route.model}\n${input.allowLater ? "later" : "bounded"}\n${system}\n${prompt}`;
   const stream = new ReadableStream({
     async start(controller) {
       const send = (data: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
@@ -156,6 +162,10 @@ export function companionResponse(raw: unknown): Response {
       controller.enqueue(encoder.encode(": open\n\n"));
       try {
         const cached = cache.get(cacheKey);
+        if (cached === NEEDS_LATER) {
+          send({ needsLater: true, done: true, cached: true, inputTokens: 0, estimatedTokens: estimated });
+          return;
+        }
         if (cached) {
           for (const part of chunks(cached)) send({ delta: part });
           send({ done: true, cached: true, inputTokens: 0, estimatedTokens: estimated });
@@ -182,6 +192,30 @@ export function companionResponse(raw: unknown): Response {
         let buffer = "";
         let full = "";
         let meta: GeminiChunk["usageMetadata"];
+        // While the first characters could still turn out to be the sentinel they are held back (at most 16), so the
+        // warning never flashes as an answer. After that, text streams as before.
+        let held = "";
+        let probing = probe;
+        let needsLater = false;
+        const emit = (delta: string) => {
+          if (needsLater) return;
+          if (!probing) {
+            full += delta;
+            send({ delta });
+            return;
+          }
+          held += delta;
+          const head = held.trimStart();
+          if (head.length < NEEDS_LATER.length && NEEDS_LATER.startsWith(head)) return;
+          probing = false;
+          if (head.startsWith(NEEDS_LATER)) {
+            needsLater = true;
+            return;
+          }
+          full += held;
+          send({ delta: held });
+          held = "";
+        };
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -193,9 +227,20 @@ export function companionResponse(raw: unknown): Response {
             if (parsed.usage) meta = parsed.usage;
             if (!parsed.delta) continue;
             if (firstTokenMs === undefined) firstTokenMs = Date.now() - t0;
-            full += parsed.delta;
-            send({ delta: parsed.delta });
+            emit(parsed.delta);
           }
+        }
+        if (probing && held) {
+          full += held;
+          send({ delta: held });
+        }
+        if (needsLater) {
+          if (useCache) cache.set(cacheKey, NEEDS_LATER);
+          if (cache.size > 200) cache.delete(cache.keys().next().value!);
+          const usage: Usage = { ...usageOf(meta), firstTokenMs, totalMs: Date.now() - t0 };
+          log(`companion:${input.intent}:needs-later`, route.model, estimated, usage);
+          send({ needsLater: true, done: true, ...usage, inputTokens: usage.inputTokens || estimated, estimatedTokens: estimated, model: route.model });
+          return;
         }
         if (full.trim()) {
           if (useCache) cache.set(cacheKey, full);
@@ -281,7 +326,10 @@ function normalize(raw: unknown): CompanionRequest | null {
     bookAuthor: String(body.bookAuthor || "").slice(0, 200),
     chapterTitle: String(body.chapterTitle || "").slice(0, 200),
     selectedText: String(body.selectedText || "").slice(0, 1200),
-    surroundingText: String(body.surroundingText || "").slice(0, SURROUNDING_MAX + 200),
+    // Whatever a client sends, text after the selection marker is dropped unless the reader chose "Show anyway".
+    surroundingText: boundSurrounding(String(body.surroundingText || ""), body.allowLater === true).slice(0, SURROUNDING_MAX + 200),
+    allowLater: body.allowLater === true,
+    canAskLater: body.canAskLater === true,
     storySoFar: body.storySoFar ? String(body.storySoFar).slice(0, STORY_MAX + 200) : undefined,
     question: body.question ? String(body.question).slice(0, 500) : undefined,
     dictionary: body.dictionary ? String(body.dictionary).slice(0, 400) : undefined,

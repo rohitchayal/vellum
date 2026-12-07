@@ -67,7 +67,7 @@ test("selecting shows a few questions; the AI answers only after a tap, inline",
   expect(calls[0].intent).toBe("explain");
   expect(calls[0].selectedText).toBe(phrase);
   expect(calls[0].surroundingText).toContain(`⟦${phrase}⟧`);
-  expect(calls[0].surroundingText.length).toBeGreaterThan(1500); // a real window, not a snippet
+  expect(calls[0].surroundingText.length).toBeGreaterThan(200); // the text before the selection (nothing after it is sent)
   expect(calls[0].surroundingText.length).toBeLessThan(10_500); // and not the whole book
   if (info.project.name === "webkit-iphone") await page.screenshot({ path: `${shots}/vault_phone_inline_answer.png` });
   if (info.project.name === "chromium") await page.screenshot({ path: `${shots}/vault_desktop_inline_answer.png` });
