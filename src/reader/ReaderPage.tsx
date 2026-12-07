@@ -1590,7 +1590,6 @@ export function ReaderPage({
     // ---- the page curl (touch screens, when chosen) ----
     let curling: { curl: Curl; dir: 1 | -1; within: boolean; next: number; other: HTMLIFrameElement } | null = null;
     let settling: Curl | null = null;
-    let paper = "";
     /** Lift the page for a curl in `dir`; false when the pages it needs are not laid out yet (the slide takes over). */
     const beginCurl = (dir: 1 | -1): boolean => {
       const fx = curlFxRef.current;
@@ -1601,7 +1600,9 @@ export function ReaderPage({
       const other = live.current.readyPeek(within ? 0 : dir);
       if (!other) return false;
       if (within) showPage(other, next, layout.current.column, layout.current.gap);
-      if (!paper) paper = getComputedStyle(doc.body).backgroundColor || getComputedStyle(doc.documentElement).backgroundColor || "#fff";
+      const theme = THEMES[(prefsRef.current as ReadingPrefs).theme];
+      // Theme paper (not computed body colour): with grain on, the body is transparent so the tile can show through.
+      const paper = theme?.paper || getComputedStyle(doc.documentElement).backgroundColor || "#fff";
       other.style.transform = "";
       other.style.background = paper;
       // Forward: the current page curls away over the next one. Back: the previous page comes back over this one.
@@ -1610,7 +1611,6 @@ export function ReaderPage({
       const win = peekWinRef.current;
       if (!win) return false;
       live.current.showPeek(other);
-      const theme = THEMES[(prefsRef.current as ReadingPrefs).theme];
       const curl = startCurl({ win, page: other, dir, fx, paper, night: Boolean(theme?.night), width: frame.clientWidth, height: frame.clientHeight });
       curling = { curl, dir, within, next, other };
       return true;

@@ -91,10 +91,15 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
           })}
         </div>
         <label className="set-toggle">
+          <span>Paper grain</span>
+          <input type="checkbox" role="switch" checked={Boolean(settings.grain)} aria-label="Paper grain" data-testid="grain-toggle"
+            onChange={(event) => set({ grain: event.target.checked })} />
+        </label>
+        <label className="set-toggle">
           <span>Match system (day / night)</span>
           <input type="checkbox" role="switch" checked={Boolean(settings.auto)} aria-label="Match system appearance"
             onChange={(event) => set(event.target.checked
-              ? { auto: true, dayTheme: THEMES[settings.theme]?.night ? settings.dayTheme || "light" : settings.theme, nightTheme: THEMES[settings.theme]?.night ? settings.theme : settings.nightTheme || "dark" }
+              ? { auto: true, dayTheme: (THEMES[settings.theme]?.night || THEMES[settings.theme]?.dim) ? settings.dayTheme || "light" : settings.theme, nightTheme: (THEMES[settings.theme]?.night || THEMES[settings.theme]?.dim) ? settings.theme : settings.nightTheme || "dark" }
               : { auto: false, theme: prefs.theme })} />
         </label>
 

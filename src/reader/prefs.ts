@@ -1,11 +1,12 @@
 import { MARGIN_TEXT, type MarginText } from "../../shared/margins";
+import { GRAIN_NIGHT, GRAIN_PAPER, GRAIN_SIZE } from "./grain";
 
 /**
  * Reading appearance: themes, fonts, size, spacing, margins, justification.
  * One source of truth for the reading frame (iframe CSS) and the app chrome (CSS variables).
  */
 
-export type ThemeName = "light" | "sepia" | "grey" | "dark" | "black";
+export type ThemeName = "light" | "sepia" | "grey" | "dark" | "black" | "dusk" | "ink" | "moon";
 export type FontId = "newsreader" | "literata" | "atkinson" | "dyslexic";
 export type Spacing = "compact" | "normal" | "relaxed" | "loose";
 export type Margins = "narrow" | "normal" | "wide";
@@ -24,10 +25,12 @@ export type ReadingSettings = {
   auto?: boolean;
   dayTheme?: ThemeName;
   nightTheme?: ThemeName;
+  /** A faint paper grain on the page and the reader bars. Off by default. */
+  grain?: boolean;
 };
 
 /** Everything the reading frame needs, fully resolved. */
-export type ReadingPrefs = { theme: ThemeName; fontSize: number; font: FontId; spacing: Spacing; margins: Margins; justify: boolean; hyphens: boolean; margin?: boolean };
+export type ReadingPrefs = { theme: ThemeName; fontSize: number; font: FontId; spacing: Spacing; margins: Margins; justify: boolean; hyphens: boolean; margin?: boolean; grain?: boolean };
 
 /**
  * Margin mode keeps one layout (so handwriting stays where it was written): the book serif at the margin size,
@@ -46,6 +49,8 @@ export type Theme = {
   id: ThemeName;
   label: string;
   night: boolean;
+  /** A dimmed light page (dark ink on grey paper): not a dark scheme, but images are toned down and it counts as a night pick. */
+  dim?: boolean;
   /** Reading page and app chrome. */
   paper: string;
   read: string;
@@ -70,8 +75,11 @@ export const THEMES: Record<ThemeName, Theme> = {
   grey: { id: "grey", label: "Dim", night: true, paper: "#44413d", read: "#eee9e1", muted: "#ddd7cd", tag: "#f0c779", panel: "#4c4945", bg: "#403d39", card: "#4a4743", line: "rgba(238,233,225,.18)", hl: "rgba(232,172,52,.3)", flash: "rgba(240,175,60,.42)", ink: "#b9d3f2", shadow: "rgba(0,0,0,.3)" },
   dark: { id: "dark", label: "Dark", night: true, paper: "#1b1a19", read: "#e3ddd2", muted: "#b8b0a4", tag: "#e0b35e", panel: "#262523", bg: "#1b1a19", card: "#242321", line: "rgba(227,221,210,.15)", hl: "rgba(246,190,64,.30)", flash: "rgba(236,170,60,.42)", ink: "#9fc0ea", shadow: "rgba(0,0,0,.45)" },
   black: { id: "black", label: "Black", night: true, paper: "#000000", read: "#d2cdc5", muted: "#aaa399", tag: "#d9aa55", panel: "#141414", bg: "#000000", card: "#111111", line: "rgba(210,205,197,.16)", hl: "rgba(240,184,60,.30)", flash: "rgba(226,160,50,.42)", ink: "#8fb3e0", shadow: "rgba(0,0,0,.6)" },
+  dusk: { id: "dusk", label: "Dusk", night: false, dim: true, paper: "#b2afa7", read: "#26231f", muted: "#3d3933", tag: "#4f3309", panel: "#bbb8b0", bg: "#a6a39b", card: "#c0bdb5", line: "rgba(38,35,31,.2)", hl: "rgba(214,160,40,.38)", flash: "rgba(176,108,16,.5)", ink: "#22406a", shadow: "rgba(30,26,20,.22)" },
+  ink: { id: "ink", label: "Ink", night: true, paper: "#1d1d1b", read: "#aeada6", muted: "#93928c", tag: "#c4a468", panel: "#272725", bg: "#171716", card: "#232321", line: "rgba(174,173,166,.16)", hl: "rgba(196,150,60,.26)", flash: "rgba(205,150,55,.36)", ink: "#98b4d6", shadow: "rgba(0,0,0,.5)" },
+  moon: { id: "moon", label: "Moon", night: true, paper: "#22262b", read: "#cfcac1", muted: "#a5a199", tag: "#d1b277", panel: "#2b3036", bg: "#1c1f23", card: "#282c32", line: "rgba(207,202,193,.15)", hl: "rgba(210,165,70,.30)", flash: "rgba(214,160,60,.38)", ink: "#9cbbe0", shadow: "rgba(0,0,0,.45)" },
 };
-export const THEME_ORDER: ThemeName[] = ["light", "sepia", "grey", "dark", "black"];
+export const THEME_ORDER: ThemeName[] = ["light", "sepia", "dusk", "grey", "dark", "ink", "moon", "black"];
 
 export type FontSpec = { id: FontId; label: string; family: string; stack: string; note: string; files: { file: string; weight: string; style: string; range: "latin" | "latin-ext" }[]; scale: number };
 
@@ -141,6 +149,7 @@ export function readingPrefs(settings: ReadingSettings, systemDark = false): Rea
     margins: settings.margins && settings.margins in MARGINS ? settings.margins : "normal",
     justify: Boolean(settings.justify),
     hyphens: settings.hyphens ?? true,
+    grain: Boolean(settings.grain),
   };
 }
 
@@ -148,7 +157,7 @@ export function readingPrefs(settings: ReadingSettings, systemDark = false): Rea
 export function pickTheme(settings: ReadingSettings, theme: ThemeName): ReadingSettings {
   const next = { ...settings, theme };
   if (settings.auto) {
-    if (THEMES[theme].night) next.nightTheme = theme;
+    if (THEMES[theme].night || THEMES[theme].dim) next.nightTheme = theme;
     else next.dayTheme = theme;
   }
   return next;
@@ -175,7 +184,9 @@ export function frameCss(prefs: ReadingPrefs): string {
   // Margin mode: the size is in margin units; the layout sets --mu (px per unit) for this screen.
   const fontSize = prefs.margin ? `calc(var(--mu, 1) * ${prefs.fontSize}px)` : `${size}px`;
   return `
-    html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};box-sizing:border-box;overflow-x:clip;}
+    html,body{background:${theme.paper};color:${theme.read};color-scheme:${theme.night ? "dark" : "light"};box-sizing:border-box;overflow-x:clip;}${prefs.grain ? `
+    /* Grain sits on the still page behind the sliding text, so a page turn never repaints it. */
+    html{background-image:url(${theme.night ? GRAIN_NIGHT : GRAIN_PAPER});background-size:${GRAIN_SIZE}px ${GRAIN_SIZE}px;}body{background:transparent;}` : ""}
     *,*::before,*::after{box-sizing:inherit;}
     #flow{font-family:${font.stack};font-size:${fontSize};line-height:${spacing.lineHeight};padding-left:${margins.side}px;padding-right:${margins.side}px;
       text-align:${prefs.justify ? "justify" : "start"};hyphens:${prefs.hyphens ? "auto" : "manual"};-webkit-hyphens:${prefs.hyphens ? "auto" : "manual"};
@@ -186,7 +197,7 @@ export function frameCss(prefs: ReadingPrefs): string {
     /* The live selection (a word looked up, a passage being asked about) is a passing system-blue tint, never the
        kept colour: yellow means saved to the Vault, and the tint goes when the popup closes. */
     ::highlight(vellum-sel){background:${theme.night ? "rgba(10,132,255,.34)" : "rgba(0,122,255,.2)"};color:inherit;}
-    img,svg,video,iframe{max-width:100%;height:auto;${theme.night ? "filter:brightness(.88);" : ""}}
+    img,svg,video,iframe{max-width:100%;height:auto;${theme.night || theme.dim ? "filter:brightness(.88);" : ""}}
   `;
 }
 
@@ -194,6 +205,7 @@ export function frameCss(prefs: ReadingPrefs): string {
 export function chromeVars(name: ThemeName): Record<string, string> {
   const t = THEMES[name];
   return {
+    "--grain": `url(${t.night ? GRAIN_NIGHT : GRAIN_PAPER})`,
     "--bg": t.bg, "--fg": t.read, "--muted": t.muted, "--tag": t.tag, "--line": t.line, "--card": t.card,
     "--paper": t.paper, "--read": t.read, "--panel": t.panel, "--hl": t.hl, "--pen": t.ink, "--shadow": t.shadow, "--flash": t.flash,
   };

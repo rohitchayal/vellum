@@ -72,9 +72,10 @@ export function useSystemDark(): boolean {
 const THEME_KEY = "vellum.theme";
 
 /** Paint the chrome in a theme: CSS variables on <html>, the browser's theme colour, and a cached copy for the next launch. */
-export function applyChromeTheme(name: ThemeName) {
+export function applyChromeTheme(name: ThemeName, grain = false) {
   const root = document.documentElement;
   root.dataset.theme = name;
+  if (grain) root.dataset.grain = "1"; else delete root.dataset.grain;
   for (const [key, value] of Object.entries(chromeVars(name))) root.style.setProperty(key, value);
   root.style.colorScheme = THEMES[name].night ? "dark" : "light";
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEMES[name].paper);

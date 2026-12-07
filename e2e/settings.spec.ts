@@ -210,6 +210,31 @@ test("highlights and jump links still land after a size change; settings persist
   expect(parseFloat(style.size)).toBeCloseTo(30 * 0.94, 0);
 });
 
+test("Dusk, Ink and Moon are in Text and display; Paper grain is off until turned on, and both persist", async ({ page }) => {
+  await mockAi(page);
+  await fresh(page);
+  await openChapter(page);
+  await openSettings(page);
+  for (const name of ["Dusk", "Ink", "Moon"]) await expect(page.getByRole("radio", { name, exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: "Dusk", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dusk");
+  await expect(page.getByTestId("reader")).toHaveAttribute("data-theme", "dusk");
+  const grain = page.getByTestId("grain-toggle");
+  await expect(grain).not.toBeChecked();
+  await expect(page.locator("html")).not.toHaveAttribute("data-grain", "1");
+  await grain.check();
+  await expect(page.locator("html")).toHaveAttribute("data-grain", "1");
+  await closeSettings(page);
+  // Settings writes are debounced 250ms; wait so a reload keeps Dusk and grain.
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/, { timeout: 15_000 });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dusk");
+  await expect(page.locator("html")).toHaveAttribute("data-grain", "1");
+  const paper = await page.evaluate(() => getComputedStyle(document.querySelector("iframe")!.contentDocument!.documentElement).backgroundColor);
+  expect(paper).toMatch(/rgb\(\s*178,\s*175,\s*167\s*\)/);
+});
+
 function luminance(rgb: number[]) {
   const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -229,7 +254,7 @@ const over = (top: number[], under: number[]) => [0, 1, 2].map((i) => top[i] * t
 
 test("each theme: page, highlight, popover, panel, Vault and chrome meet WCAG AA contrast", async ({ page }, info) => {
   test.skip(!["chromium", "ipad-mini"].includes(info.project.name), "colours checked on two engines");
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   await mockAi(page);
   await fresh(page);
   await openChapter(page);

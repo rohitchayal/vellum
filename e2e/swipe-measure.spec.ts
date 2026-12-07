@@ -58,6 +58,22 @@ test("measure iPad page turns", async ({ page }, info) => {
   await page.goto("/");
   await page.evaluate(() => indexedDB.deleteDatabase("vellum"));
   await page.reload();
+  // Optional: measure in a given theme, with or without grain (SWIPE_THEME=dusk SWIPE_GRAIN=1).
+  if (process.env.SWIPE_THEME) {
+    await page.evaluate((patch) => new Promise<void>((done, fail) => {
+      const open = indexedDB.open("vellum");
+      open.onerror = () => fail(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("kv", "readwrite");
+        const kv = tx.objectStore("kv");
+        const get = kv.get("settings");
+        get.onsuccess = () => { kv.put({ ...(get.result || { fontSize: 20, view: "grid" }), ...patch, auto: false }, "settings"); };
+        tx.oncomplete = () => { open.result.close(); done(); };
+      };
+    }), { theme: process.env.SWIPE_THEME, grain: process.env.SWIPE_GRAIN === "1" });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", process.env.SWIPE_THEME);
+  }
   await page.setInputFiles("input[type=file]", ["e2e/fixtures/swipe-book.epub"]);
   await openBook(page, "Swipe Book");
   const result: Record<string, unknown> = {};

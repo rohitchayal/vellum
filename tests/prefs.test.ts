@@ -51,4 +51,18 @@ describe("reading prefs", () => {
     expect(dimOf(0)).toBeCloseTo(0.9);
     expect(dimOf(50)).toBeCloseTo(0.45);
   });
+  it("dusk, ink and moon use the given colours; grain is off by default and does not reflow", () => {
+    expect(THEMES.dusk.paper).toBe("#b2afa7");
+    expect(THEMES.dusk.read).toBe("#26231f");
+    expect(THEMES.ink.paper).toBe("#1d1d1b");
+    expect(THEMES.ink.read).toBe("#aeada6");
+    expect(THEMES.moon.paper).toBe("#22262b");
+    expect(THEMES.moon.read).toBe("#cfcac1");
+    const a = readingPrefs({ theme: "dusk", fontSize: 20 } as never);
+    expect(a.grain).toBe(false);
+    expect(reflows(a, { ...a, grain: true })).toBe(false);
+    expect(frameCss({ ...a, grain: true })).toContain("background-image");
+    expect(frameCss(a)).not.toContain("background-image");
+    expect(pickTheme({ theme: "light", auto: true, fontSize: 20, view: "grid" } as never, "dusk").nightTheme).toBe("dusk");
+  });
 });

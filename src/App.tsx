@@ -130,7 +130,7 @@ function Screens() {
   };
   const systemDark = useSystemDark();
   const prefs = useMemo(() => readingPrefs(settings, systemDark), [settings, systemDark]);
-  useEffect(() => applyChromeTheme(prefs.theme), [prefs.theme]);
+  useEffect(() => applyChromeTheme(prefs.theme, Boolean(prefs.grain)), [prefs.theme, prefs.grain]);
 
   const [pathname, search = ""] = path.split("?");
   const readMatch = pathname.match(/^\/read\/([^/]+)/);
