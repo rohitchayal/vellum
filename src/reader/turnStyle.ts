@@ -6,9 +6,10 @@ export type TurnStyle = "curl" | "slide";
 const KEY = "vellum:page-turn";
 let cached: TurnStyle | null = null;
 
-/** Curl is the default on iPad (v42); phones keep the slide until they get their own release. */
+/** Curl is the default on iPad (v42) and phones (v43); other screens slide. */
 export function defaultTurnStyle(): TurnStyle {
-  return isIPad() ? "curl" : "slide";
+  if (isIPad()) return "curl";
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches) ? "curl" : "slide";
 }
 
 export function turnStyle(): TurnStyle {

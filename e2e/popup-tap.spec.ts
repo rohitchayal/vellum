@@ -73,9 +73,9 @@ test("a tap with the meaning popup open only closes it; the lookup leaves no col
     await expect(label(page), `a ${name} tap with the popup open`).toHaveText("Page 2");
     expect(await tint(page)).toEqual({ kept: 0, sel: 0 });
   }
-  // Nothing open: the edge tap turns the page again (on iPad only a swipe turns, so the tap just shows the bar).
+  // Nothing open: the edge tap turns the page again (on touch screens only a swipe turns, so the tap just shows the bar).
   await tapPage(page, 0.92);
-  if (test.info().project.name.startsWith("ipad")) { await page.waitForTimeout(450); await expect(label(page)).toHaveText("Page 2"); }
+  if (/ipad|iphone/.test(test.info().project.name)) { await page.waitForTimeout(450); await expect(label(page)).toHaveText("Page 2"); }
   else await expect(label(page)).toHaveText("Page 3");
   expect(await highlightCount(page)).toBe(0);
   expect(await storedHighlights(page)).toBe(0);

@@ -12,8 +12,8 @@ writeFileSync("e2e/fixtures/v42-book.epub", makeEpub({ title: "Turning Book", au
 test.use({ serviceWorkers: "block", hasTouch: true });
 
 const label = (page: Page) => page.getByTestId("page-label");
-/** Swipe-only turning ships on iPad first (v42); phones follow in their own release. */
-const touchProject = (name: string) => /ipad/.test(name) || (Boolean(process.env.PHONE_SWIPE_ONLY) && /iphone/.test(name));
+/** Swipe-only turning: iPad (v42) and iPhone (v43). */
+const touchProject = (name: string) => /ipad|iphone/.test(name);
 
 async function fresh(page: Page, setup?: () => void) {
   await mockAi(page);
@@ -114,8 +114,8 @@ test("touch: taps never turn the page and nothing moves vertically, even tapped 
   expect(await still(page)).toEqual(before);
 });
 
-test("iPad: the swipe turns with a paper curl that follows the finger; Slide is an option", async ({ page }, info) => {
-  test.skip(!/ipad/.test(info.project.name), "Curl is the iPad default");
+test("Touch screens: the swipe turns with a paper curl that follows the finger; Slide is an option", async ({ page }, info) => {
+  test.skip(!/ipad|iphone/.test(info.project.name), "Curl is the touch-screen default");
   await fresh(page);
   await page.waitForTimeout(1500); // the copy of the window used by the curl is laid out a moment after opening
   await swipe(page, 0.9, 0.5, true);
@@ -307,8 +307,8 @@ test("margin mode: a turning page carries its ink, and the next page brings its 
   expect(Math.max(...twin)).toBeGreaterThan(0);
 });
 
-test("iPad: right after a theme change the next swipe still curls (the laid-out pages take the new colours)", async ({ page }, info) => {
-  test.skip(!/ipad/.test(info.project.name), "Curl is the iPad default");
+test("Touch screens: right after a theme change the next swipe still curls (the laid-out pages take the new colours)", async ({ page }, info) => {
+  test.skip(!/ipad|iphone/.test(info.project.name), "Curl is the touch-screen default");
   await fresh(page);
   await page.waitForTimeout(1500);
   await page.getByRole("button", { name: "Aa" }).click();

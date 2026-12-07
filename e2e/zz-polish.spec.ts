@@ -15,7 +15,7 @@ async function hold(page: Page, from: number, to: number) {
 }
 const up = (page: Page) => page.evaluate(() => { const doc = (document.querySelector("iframe[data-testid=page]") as HTMLIFrameElement).contentDocument!; doc.getElementById("flow")!.dispatchEvent(new PointerEvent("pointercancel", { pointerType: "touch", isPrimary: true, pointerId: 61, bubbles: true, clientX: 300, clientY: 300 })); });
 for (const theme of ["day", "night"]) test(`curl ${theme}`, async ({ page }, info) => {
-  test.skip(!/ipad/.test(info.project.name));
+  test.skip(!/ipad|iphone/.test(info.project.name));
   await mockAi(page);
   await page.goto("/");
   await page.evaluate(() => { indexedDB.deleteDatabase("vellum"); localStorage.clear(); });

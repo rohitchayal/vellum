@@ -133,8 +133,8 @@ const touchScreen = () => typeof window !== "undefined" && Boolean(window.matchM
 /** A touch-first screen: taps slide the page, and the page keeps its own compositor layer. */
 const touchFirst = () => isIPad() || touchScreen();
 const slidePaging = () => true;
-/** Touch screens where only a swipe turns (a tap shows the bar): iPad first (v42), phones next. */
-const swipeOnly = () => isIPad();
+/** Touch screens where only a swipe turns (a tap shows the bar): iPad (v42), then phones and other touch screens (v43). */
+const swipeOnly = () => touchFirst();
 /** Touch screens turn with a paper curl when that is the chosen style (and motion is welcome). */
 const curlOn = () => touchFirst() && turnStyle() === "curl" && !reducedMotion();
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);

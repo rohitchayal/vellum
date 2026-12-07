@@ -29,8 +29,7 @@ export function SettingsPanel({ settings, prefs, onChange, onClose }: { settings
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
   // How a swipe turns the page: kept on this device (a phone and an iPad can differ).
   const [turn, setTurn] = useState<TurnStyle>(turnStyle);
-  // The page-turn style ships on iPad first (v42); phones get it in their own release.
-  const touchScreen = isIPad();
+  const touchScreen = typeof window !== "undefined" && (isIPad() || Boolean(window.matchMedia?.("(pointer: coarse)").matches) || navigator.maxTouchPoints > 1);
   const size = prefs.fontSize;
 
   // Swipe down on the handle or the header to dismiss.

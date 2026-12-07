@@ -338,10 +338,16 @@ test("iPhone: no margin mode, even when it was stored on; text size changes free
   await chapter(page, /^Chapter I\.$/i);
   await noMarginMode(page, "iphone");
   expect(await page.evaluate(() => localStorage.getItem("vellum:margin-mode"))).toBe("1"); // left as it was, just ignored
-  // Fingers turn pages as always.
+  // A finger swipe turns the page (a tap only shows the bar).
   const before = await page.getByTestId("page-label").textContent();
-  const box = (await page.locator("iframe[data-testid=page]").boundingBox())!;
-  await page.touchscreen.tap(box.x + box.width - 10, box.y + box.height / 2);
+  await page.evaluate(() => {
+    const doc = (document.querySelector("iframe[data-testid=page]") as HTMLIFrameElement).contentDocument!;
+    const w = doc.documentElement.clientWidth;
+    const p = (x: number) => ({ pointerType: "touch", isPrimary: true, pointerId: 8, bubbles: true, cancelable: true, clientX: x, clientY: 300 });
+    doc.body.dispatchEvent(new PointerEvent("pointerdown", p(w * 0.85)));
+    for (let i = 1; i <= 8; i++) doc.body.dispatchEvent(new PointerEvent("pointermove", p(w * (0.85 - 0.08 * i))));
+    doc.body.dispatchEvent(new PointerEvent("pointerup", p(w * 0.2)));
+  });
   await expect(page.getByTestId("page-label")).not.toHaveText(before!);
 });
 

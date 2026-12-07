@@ -219,11 +219,11 @@ async function swipe(page: Page, from: number, to: number, release = true) {
   }, { from, to, release });
 }
 
-test("3 · Books: the page follows a swipe and settles; edge taps turn except on iPad; long press selects. Articles scroll", async ({ page }, info) => {
+test("3 · Books: the page follows a swipe and settles; edge taps turn only with a mouse; long press selects. Articles scroll", async ({ page }, info) => {
   await openPride(page);
   const label = page.getByTestId("page-label");
-  if (pad(info)) {
-    // This measures the slide; the iPad's default curl has its own test (v42.spec).
+  if (pad(info) || phone(info)) {
+    // This measures the slide; the touch screens' default curl has its own test (v42.spec).
     await page.evaluate(() => localStorage.setItem("vellum:page-turn", "slide"));
     await page.reload();
     await expect(label).toHaveText(/\d/);
@@ -251,10 +251,10 @@ test("3 · Books: the page follows a swipe and settles; edge taps turn except on
   await page.waitForTimeout(400);
   await expect(label).toHaveText(held!);
   await page.keyboard.press("Escape");
-  // On iPad a tap never turns (only a swipe does); elsewhere an edge tap or click still turns.
+  // On touch screens a tap never turns (only a swipe does); with a mouse an edge click still turns.
   const frame = (await page.locator("iframe[data-testid=page]").boundingBox())!;
   await tapAt(page, info, frame.x + frame.width * 0.92, frame.y + frame.height * 0.5);
-  if (pad(info)) { await page.waitForTimeout(400); await expect(label).toHaveText(held!); }
+  if (pad(info) || phone(info)) { await page.waitForTimeout(400); await expect(label).toHaveText(held!); }
   else await expect(label).not.toHaveText(held!);
 
   // Articles: one continuous column that scrolls vertically.
