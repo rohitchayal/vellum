@@ -169,6 +169,19 @@ describe("a shared link becomes a Library article", () => {
     expect(rows("book")).toHaveLength(1);
   });
 
+  it("ignores an empty or missing html field and captures as before", async () => {
+    const db = store();
+    const app = new Hono();
+    mountCapture(app, db);
+    const { token } = makeToken(db, "iPhone");
+    const send = (body: BodyInit, type: string) =>
+      app.request("/api/capture", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": type, "x-forwarded-for": "203.0.113.49" }, body });
+    const open = await (await send(new URLSearchParams({ url: `${base}/article.html`, html: "" }).toString(), "application/x-www-form-urlencoded")).json();
+    expect(open.kind).toBe("article");
+    const blocked = await (await send(JSON.stringify({ url: "http://127.0.0.1:1/empty-html", html: "" }), "application/json")).json();
+    expect(blocked.kind).toBe("link");
+  });
+
   it("accepts the address however the Shortcut sends it", async () => {
     const { send, rows } = setup();
     const url = `${base}/article.html`;

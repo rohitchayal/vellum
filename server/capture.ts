@@ -131,7 +131,7 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     note: first(body.note, fromQuery.note),
     as: first(body.as, fromQuery.as),
     title: first(body.title, fromQuery.title),
-    html: clipHtml(first(body.html, fromQuery.html)),
+    html: clipHtml(body.html) ?? clipHtml(fromQuery.html),
     image: body.image,
     file: body.file,
   });
@@ -144,7 +144,13 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     if (!form) return null;
     const pick = (...names: string[]) => first(...names.map((name) => (typeof form[name] === "string" ? (form[name] as string) : undefined)));
     const htmlPart = form.html ?? form.page;
-    const html = typeof htmlPart === "string" ? htmlPart : htmlPart instanceof File && htmlPart.size <= MAX_HTML ? await htmlPart.text() : undefined;
+    let html: string | undefined;
+    try {
+      if (typeof htmlPart === "string") html = htmlPart;
+      else if (htmlPart instanceof File && htmlPart.size <= MAX_HTML) html = await htmlPart.text();
+    } catch {
+      html = undefined;
+    }
     const base: Incoming = {
       url: pick("url", "URL", "link", "href"),
       text: pick("text", "input", "body", "content"),
@@ -235,8 +241,10 @@ export function findLink(raw: string, options: { anyText?: boolean } = {}): { ur
 }
 
 /** Drop page HTML that is empty or larger than the cap, so a huge body never reaches Readability. */
-export function clipHtml(raw: string | undefined): string | undefined {
-  const text = (raw || "").trim();
+export function clipHtml(raw: unknown): string | undefined {
+  // Empty, missing or non-string values are ignored; they must never fail a normal capture.
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
   if (!text || Buffer.byteLength(text, "utf8") > MAX_HTML) return undefined;
   return text;
 }
@@ -256,6 +264,12 @@ export function articleFromPhoneHtml(html: string | undefined, rawUrl: string): 
 }
 
 const withoutFragment = (raw: string) => { try { return normalizeUrl(raw); } catch { return raw; } };
+
+/** Presence, byte length and outcome only. Never the HTML, the URL, the title or a token. */
+function logCapturePath(html: unknown, path: "server-article" | "phone-html" | "inbox-link") {
+  const length = typeof html === "string" ? Buffer.byteLength(html, "utf8") : 0;
+  console.info(`capture: html=${typeof html === "string" && html.trim() ? "yes" : "no"} length=${length} path=${path}`);
+}
 const sha256hex = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /**
@@ -399,6 +413,7 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
               for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
               store.apply([{ kind: "highlight", id, f }], now);
             }
+            logCapturePath(incoming.html, article ? "server-article" : "phone-html");
             return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
           } catch (error) {
             // Never lose the capture: fall back to the link card below.
@@ -408,6 +423,7 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
         // A page that could not be fetched is titled by its address; a title the Shortcut sent is better.
         const bare = !peek.readable && !peek.excerpt && /^[a-z0-9.-]+(?:\/\S*)?$/i.test(peek.title);
         linkCard = { kind: "link", text: bare && incoming.title?.trim() ? incoming.title.trim().slice(0, 300) : peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt, readable: peek.readable, note };
+        logCapturePath(incoming.html, "inbox-link");
       } catch {
         const usable = articleFromPhoneHtml(incoming.html, guess.url);
         if (usable) {
@@ -419,12 +435,14 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
               for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
               store.apply([{ kind: "highlight", id, f }], now);
             }
+            logCapturePath(incoming.html, "phone-html");
             return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
           } catch (error) {
             console.warn("capture: saving the article failed, kept as a link card:", error instanceof Error ? error.message : "error");
           }
         }
         linkCard = { kind: "link", text: incoming.title?.trim() || guess.url, url: guess.url, readable: false, note };
+        logCapturePath(incoming.html, "inbox-link");
       }
       input = linkCard;
     } else if (guess.kind === "quote") {
