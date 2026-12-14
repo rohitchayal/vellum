@@ -8,7 +8,8 @@ import { hasLocalBytes } from "../storage/files";
 import { ensureBookBytes } from "../library/importArticle";
 import { completePdf } from "../library/importPdf";
 import { deviceId, deviceName } from "../sync/device";
-import { offerResume } from "../../shared/resume";
+import { offerResume, percentLabel } from "../../shared/resume";
+import { jumpMaySave } from "../../shared/jump";
 import { PDF_FILE } from "../../shared/pdfDoc";
 import { THEMES, THEME_ORDER, pickTheme, type ReadingPrefs } from "../reader/prefs";
 import { PdfOpenError, openPdf, readOutline, type OutlineEntry } from "./pdfjs";
@@ -68,6 +69,34 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
   const [scrub, setScrub] = useState<number | null>(null);
   const dismissedAt = useRef(0);
   const moved = useRef(false);
+  // Visiting a highlight: the place saved before the jump, kept until the reader reads on to it, goes back, or picks "Continue here".
+  const visit = useRef<{ locator?: Locator; progress: number } | null>(null);
+  const [visitBack, setVisitBack] = useState<number | null>(null);
+  function beginVisit() {
+    if (!visit.current) {
+      visit.current = { locator: placeRef.current.locator ?? bookRef.current.locator, progress: placeRef.current.progress };
+      setVisitBack(visit.current.progress);
+    }
+  }
+  function endVisit() {
+    visit.current = null;
+    setVisitBack(null);
+  }
+  function backFromVisit() {
+    const held = visit.current;
+    if (!held) return;
+    endVisit();
+    const loc = held.locator;
+    viewRef.current?.goTo(loc?.spineIndex ?? 0, (loc?.charOffset || 0) / FRACTION_SCALE);
+  }
+  function continueHere() {
+    const view = viewRef.current;
+    if (!visit.current || !view) return;
+    endVisit();
+    moved.current = true;
+    const here = view.current;
+    void persist(here, pdfProgress(here.page, here.fraction, view.pageCount));
+  }
   const placeRef = useRef<{ locator?: Locator; progress: number }>({ locator: book.locator, progress: book.progress || 0 });
   const outlineRef = useRef<OutlineEntry[]>([]);
   const night = THEMES[prefs.theme]?.night || false;
@@ -154,6 +183,7 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
     void getHighlight(jump).then((item) => {
       if (!item || item.bookId !== book.id) return;
       jumpPlace.current = { page: item.spineIndex, fraction: 0 };
+      beginVisit();
       viewRef.current?.goTo(item.spineIndex, 0);
       setFlashId(item.id);
       window.setTimeout(() => setFlashId(""), 1800);
@@ -175,7 +205,12 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
     const last = placeRef.current.locator;
     const offset = Math.round(next.fraction * FRACTION_SCALE);
     if (last && last.spineIndex === next.page && Math.abs((last.charOffset || 0) - offset) < 40) return;
-    if (!moved.current) return; // opening at the saved place (or another device's) is not reading on
+    if (!moved.current && !visit.current) return; // opening at the saved place (or another device's) is not reading on
+    if (visit.current) {
+      // After a highlight jump the saved place is left alone until he reads on to it (or past it), or picks "Continue here".
+      if (!jumpMaySave(moved.current ? "move" : "jump", visit.current.progress, progress)) return;
+      endVisit();
+    }
     const current = bookRef.current;
     const resume = current.read === false && Math.abs(progress - current.progress) > 0.001 ? { read: undefined } : {};
     const locator: Locator = { spineIndex: next.page, charOffset: offset, chapterTitle: sectionAt(next.page) || `Page ${next.page + 1}`, at: Date.now(), device: deviceName(), deviceId: deviceId() };
@@ -485,7 +520,7 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
             <ul className="pdf-kept">
               {kept.map((item) => (
                 <li key={item.id}>
-                  <button onClick={() => { goTo(item.spineIndex); setFlashId(item.id); window.setTimeout(() => setFlashId(""), 1800); }}>
+                  <button onClick={() => { beginVisit(); goTo(item.spineIndex); setFlashId(item.id); window.setTimeout(() => setFlashId(""), 1800); }}>
                     <small>Page {item.spineIndex + 1}</small>
                     <span>{item.text}</span>
                     {item.note ? <em>{item.note}</em> : null}
@@ -513,6 +548,14 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
               moved.current = false;
               viewRef.current?.goTo(there.locator.spineIndex, (there.locator.charOffset || 0) / FRACTION_SCALE);
             }}>Continue</button>
+          </div>
+        </div>
+      ) : null}
+      {visitBack !== null && !elsewhere ? (
+        <div className="resume jump-back" role="status" data-testid="jump-back">
+          <div className="resume-actions">
+            <button className="resume-go" data-testid="jump-back-go" onClick={backFromVisit}>← {visitBack >= 0.005 ? `Back to ${percentLabel(visitBack)}` : "Back to where you were"}</button>
+            <button className="resume-stay" data-testid="jump-continue" onClick={continueHere}>Continue here</button>
           </div>
         </div>
       ) : null}

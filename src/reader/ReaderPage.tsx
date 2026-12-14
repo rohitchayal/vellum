@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { chipsFor, type Chip, type Intent } from "../../shared/chips";
 import { bookFraction } from "../../shared/pages";
 import { offerResume, percentLabel } from "../../shared/resume";
+import { jumpMaySave, type JumpEvent } from "../../shared/jump";
 import { deviceId, deviceName } from "../sync/device";
 import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
 import { swallowGhostClick } from "../ghostClick";
@@ -289,6 +290,10 @@ export function ReaderPage({
   // saved on another device. Automatic placements (opening, reflow, programmatic scroll) do not count.
   const placeRef = useRef<{ locator?: Locator; progress: number }>({ locator: book.locator, progress: book.progress || 0 });
   const moved = useRef(false);
+    // Visiting a highlight: the place saved before the jump, kept until the reader reads on to it, goes back, or picks Continue here.
+  const visit = useRef<{ locator?: Locator; progress: number } | null>(null);
+  const placingJump = useRef(false);
+  const [visitBack, setVisitBack] = useState<number | null>(null);
   const opening = useRef(true);
   const placedAt = useRef(0);
   const userScrolled = useRef(false);
@@ -2165,12 +2170,18 @@ export function ReaderPage({
     window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
   }
 
-  async function remember(index: number, offset: number, title: string, chars: number, how: { auto?: boolean; fraction?: number } = {}) {
+  async function remember(index: number, offset: number, title: string, chars: number, how: { auto?: boolean; fraction?: number; event?: JumpEvent } = {}) {
     const before = book.spine.slice(0, index).reduce((sum, item) => sum + item.chars, 0);
     const total = book.spine.reduce((sum, item) => sum + item.chars, 0) || 1;
     const progress = how.fraction ?? bookFraction(before, chars, offset, total);
     const last = placeRef.current.locator;
     if (how.auto && !moved.current) return; // keep showing the synced place until the reader moves
+    if (visit.current) {
+      // After a highlight jump the saved place is left alone until he reads on to it (or past it), or picks "Continue here".
+      const event: JumpEvent = how.event ?? (placingJump.current ? "jump" : how.auto ? "jump" : "move");
+      if (!jumpMaySave(event, visit.current.progress, progress)) return;
+      endVisit();
+    }
     if (last && last.spineIndex === index && last.charOffset === offset && Math.abs(placeRef.current.progress - progress) < 0.0005) return;
     if (!how.auto) moved.current = true;
     // Reading on from a book you marked unread puts it back under Reading.
@@ -2182,6 +2193,39 @@ export function ReaderPage({
     const next = { ...book, progress, locator, ...resume };
     onBook(next);
     await patchBook(book.id, { progress, locator, ...resume });
+  }
+
+  function endVisit() {
+    visit.current = null;
+    setVisitBack(null);
+  }
+
+  /** Remember the real place before showing a highlight, so the jump cannot overwrite it. */
+  function beginVisit() {
+    if (!visit.current) {
+      visit.current = { locator: placeRef.current.locator ?? book.locator, progress: placeRef.current.progress };
+      setVisitBack(visit.current.progress);
+    }
+  }
+
+  /** The "Back to 80%" pill: return to the place saved before the jump. Nothing is written. */
+  async function backFromVisit() {
+    const held = visit.current;
+    if (!held) return;
+    endVisit();
+    placingJump.current = true;
+    try {
+      await showChapter(held.locator?.spineIndex ?? 0, held.locator?.charOffset ?? 0);
+    } finally {
+      placingJump.current = false;
+    }
+  }
+
+  /** "Continue here": make the place on screen the saved reading position. */
+  function continueHere() {
+    if (!visit.current) return;
+    void remember(spineIndexRef.current, offsetAt(pageRef.current, pagesRef.current), chapterTitle, layout.current.chars, { event: "continue" });
+    endVisit();
   }
 
   function agoLabel(at?: number): string {
@@ -2214,6 +2258,16 @@ export function ReaderPage({
 
   /** Open the chapter that holds a kept passage, turn to its page, and flash it. */
   async function jumpTo(item: Highlight, started = performance.now()) {
+    beginVisit();
+    placingJump.current = true;
+    try {
+      await placeHighlight(item, started);
+    } finally {
+      placingJump.current = false;
+    }
+  }
+
+  async function placeHighlight(item: Highlight, started = performance.now()) {
     const parts = await chapterParts(item.spineIndex);
     const found = locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
     await showChapter(item.spineIndex, 0, started, settings, found.start);
@@ -2229,7 +2283,6 @@ export function ReaderPage({
     showPage(frame, target, measured.column, measured.gap);
     setPages(measured.pages);
     setPage(target);
-    void remember(item.spineIndex, offsetAt(target, measured.pages), book.spine[item.spineIndex]?.title || "", layout.current.chars);
     flash(frame, range, item.id, target);
   }
 
@@ -2985,6 +3038,14 @@ export function ReaderPage({
         >
           <span>{toast.text}</span>
           {toast.undo ? <button type="button" data-testid="toast-undo" {...activate(() => { const undo = toast.undo; dismissToast(); undo?.(); })}>Undo</button> : null}
+        </div>
+      ) : null}
+      {visitBack !== null && !elsewhere && !inkTarget && !popPos?.sheet && !selection ? (
+        <div className="resume jump-back" role="status" data-testid="jump-back" style={{ bottom: `calc(${toast ? 96 : 46}px + env(safe-area-inset-bottom))` }}>
+          <div className="resume-actions">
+            <button type="button" className="resume-go" data-testid="jump-back-go" {...activate(() => void backFromVisit())}>← {visitBack >= 0.005 ? `Back to ${percentLabel(visitBack)}` : "Back to where you were"}</button>
+            <button type="button" className="resume-stay" data-testid="jump-continue" {...activate(continueHere)}>Continue here</button>
+          </div>
         </div>
       ) : null}
       {elsewhere && !inkTarget && !popPos?.sheet && !selection ? (
