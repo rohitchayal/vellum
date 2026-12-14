@@ -83,9 +83,12 @@ test("one field: Enter writes on, #tags and [[links]] anywhere, cards and search
   await expect(second.getByTestId("connection").first()).toContainText("Attention is a muscle");
   await page.screenshot({ path: `${SHOTS}/${who}_vault_cards.png` });
 
-  // A tag in the body filters the Vault.
+  // A tag in the body opens its page (v50); back returns to the Vault.
   await tap(page, first.getByTestId("comment-tag"));
-  await expect(page.getByTestId("vault-item")).toHaveCount(2);
+  await expect(page.getByTestId("tag-page")).toBeVisible();
+  await expect(page.getByTestId("page-card")).toHaveCount(2);
+  await page.goBack();
+  await expect(page.getByTestId("vault")).toBeVisible();
 
   // Edit note edits the body itself.
   await tap(page, second.getByTestId("card-more"));

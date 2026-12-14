@@ -14,6 +14,7 @@ import { WaitingBook } from "./library/WaitingBook";
 const AddPage = lazy(() => import("./library/AddPage").then((mod) => ({ default: mod.AddPage })));
 import { InboxComposer } from "./vault/Inbox";
 import { ShortcutPage } from "./vault/ShortcutPage";
+import { PagesList, TagPage } from "./vault/TagPage";
 import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { Highlight } from "./storage/db";
@@ -240,6 +241,14 @@ function Screens() {
       />,
     );
   }
+
+  const pageMatch = pathname.match(/^\/page\/([^/]+)/);
+  if (pageMatch) {
+    let name = pageMatch[1];
+    try { name = decodeURIComponent(name); } catch { /* keep as typed */ }
+    return frame("vault", <TagPage key={name.toLowerCase()} name={name} books={books} onBack={() => (window.history.length > 1 ? window.history.back() : go("/pages"))} />);
+  }
+  if (pathname === "/pages") return frame("vault", <PagesList onBack={() => go("/vault")} onOpen={(name) => go("/page/" + encodeURIComponent(name))} />);
 
   if (pathname === "/shortcut") {
     const fromSettings = params.get("from") === "settings";

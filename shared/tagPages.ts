@@ -1,0 +1,207 @@
+/**
+ * Tag pages (Logseq style): every #tag and [[link]] name is one page. A page is a synced "page" record holding
+ * its written blocks and the order of the note cards placed among them. Notes stay standalone Vault items; a card
+ * on a page is only a reference to one. Pure helpers, for tests.
+ */
+import { linksOf } from "./links";
+import { tagsOf, writing } from "./vault";
+
+/** One paragraph of writing, or a reference to a Vault note. */
+export type PageEntry = { t: "b"; id: string; text: string } | { t: "n"; id: string };
+
+export type PageRecord = {
+  id: string;
+  /** The name as first typed (shown as the title). */
+  name: string;
+  /** pageKey(name): what #tags and [[links]] are matched on. */
+  key: string;
+  /** Writing blocks and placed note cards, in page order. */
+  body: PageEntry[];
+  /** Notes unlinked by hand whose own text still carries the tag (their text is never edited for them). */
+  hidden?: string[];
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+};
+
+type Note = { id: string; bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[]; deleted?: boolean };
+
+/** "#Mental-Models", "[[mental models]]" and "mental_models" are the same page: lower case, spaces/underscores/dashes as one dash. */
+export function pageKey(name: string): string {
+  return name.normalize("NFC").trim().replace(/^#/, "").toLowerCase().replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** A record id from the key: the same on every device, so two devices that open the same page write one record. */
+export function pageId(key: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  const slug = key.replace(/[^a-z0-9-]/g, "").slice(0, 40);
+  return "page-" + slug + "-" + h1.toString(16) + h2.toString(16);
+}
+
+/** The pages a note carries in its own writing: #tags and [[links]]. */
+export function textRefs(item: Note): Set<string> {
+  const out = new Set<string>();
+  const texts = writing({ ...item, tags: undefined } as never);
+  for (const tag of tagsOf(...texts)) out.add(pageKey(tag));
+  for (const name of linksOf(...texts)) out.add(pageKey(name));
+  return out;
+}
+
+/** Its writing plus the tags field (set by the chain button). */
+export function noteRefs(item: Note): Set<string> {
+  const out = textRefs(item);
+  for (const tag of item.tags || []) if (typeof tag === "string" && pageKey(tag)) out.add(pageKey(tag));
+  return out;
+}
+
+export function newPage(name: string, now = Date.now()): PageRecord {
+  const key = pageKey(name);
+  return { id: pageId(key), name: name.trim().replace(/^#/, ""), key, body: [], createdAt: now, updatedAt: now };
+}
+
+export function blockId(): string {
+  return "b" + Math.random().toString(36).slice(2, 10);
+}
+
+/** Notes linked to a page: carrying the tag (text or tags field), minus ones unlinked by hand. */
+export function linkedIds(items: Note[], page: Pick<PageRecord, "key" | "hidden">): Set<string> {
+  const hidden = new Set(page.hidden || []);
+  const out = new Set<string>();
+  for (const item of items) if (!item.deleted && !hidden.has(item.id) && noteRefs(item).has(page.key)) out.add(item.id);
+  return out;
+}
+
+/** What the page shows, in order: its blocks, the placed cards still linked, then linked cards not placed yet (after the last block). */
+export function layout(page: Pick<PageRecord, "body">, linked: Set<string>): PageEntry[] {
+  const placed = new Set<string>();
+  const out: PageEntry[] = [];
+  for (const entry of page.body) {
+    if (entry.t === "n") {
+      if (!linked.has(entry.id) || placed.has(entry.id)) continue;
+      placed.add(entry.id);
+    }
+    out.push(entry);
+  }
+  for (const id of linked) if (!placed.has(id)) out.push({ t: "n", id });
+  return out;
+}
+
+/** Link a note with the chain: its card goes after the last block of the page (never the top). */
+export function linkInto<P extends Pick<PageRecord, "body" | "hidden">>(page: P, noteId: string): P {
+  const body = page.body.filter((entry) => !(entry.t === "n" && entry.id === noteId));
+  body.push({ t: "n", id: noteId });
+  const hidden = (page.hidden || []).filter((id) => id !== noteId);
+  return { ...page, body, hidden: hidden.length ? hidden : undefined };
+}
+
+/** The tags field after linking: the page's key added once (the note's text is never edited). */
+export function withTag(tags: string[] | undefined, key: string): string[] {
+  return [...(tags || []).filter((tag) => pageKey(tag) !== key), key];
+}
+
+export function withoutTag(tags: string[] | undefined, key: string): string[] | undefined {
+  const list = (tags || []).filter((tag) => pageKey(tag) !== key);
+  return list.length ? list : undefined;
+}
+
+/** Unlink a card: off the page; if its own text still names the page, remember it as hidden so it stays in Unlinked. */
+export function unlinkFrom<P extends Pick<PageRecord, "body" | "hidden">>(page: P, noteId: string, textCarriesTag: boolean): P {
+  const body = page.body.filter((entry) => !(entry.t === "n" && entry.id === noteId));
+  const hidden = (page.hidden || []).filter((id) => id !== noteId);
+  if (textCarriesTag) hidden.push(noteId);
+  return { ...page, body, hidden: hidden.length ? hidden : undefined };
+}
+
+const escapeRe = (value: string) => value.replace(/[.*+?^$()|{}[\]\\]/g, "\\$&");
+
+/** Words of a page name as a whole-word pattern ("mental-models" matches "mental models" and "Mental-Models"). */
+function namePattern(name: string): RegExp | null {
+  const words = pageKey(name).split("-").filter(Boolean).map(escapeRe);
+  if (!words.length) return null;
+  return new RegExp("(^|[^\\p{L}\\p{N}_])" + words.join("[\\s_-]+") + "(?=$|[^\\p{L}\\p{N}_])", "iu");
+}
+
+/** Everything a note says (passage, comment, handwriting, transcript) with #tags and [[links]] taken out. */
+function plainText(item: Note): string {
+  return [item.text, item.note, item.ink?.text, item.voice?.transcript].filter(Boolean).join("\n")
+    .replace(/\[\[[^[\]\n]{1,120}\]\]/g, " ").replace(/(^|\s)#[\p{L}\p{N}_-]{1,40}/gu, " ");
+}
+
+/** Notes that name the page as a plain word (not as a tag), and are not linked to it. */
+export function keywordMentions(items: Note[], name: string, linked: Set<string>): string[] {
+  const re = namePattern(name);
+  if (!re) return [];
+  return items.filter((item) => !item.deleted && !linked.has(item.id) && re.test(plainText(item))).map((item) => item.id);
+}
+
+export type PageSummary = { key: string; name: string; notes: number; written: boolean; updatedAt: number };
+
+/** Every page there is: named by a note, or written on. Most used first. */
+export function allPages(items: (Note & { updatedAt?: number; createdAt?: number })[], records: PageRecord[]): PageSummary[] {
+  const map = new Map<string, PageSummary>();
+  for (const item of items) {
+    if (item.deleted) continue;
+    const texts = writing(item as never);
+    const names = new Map<string, string>();
+    for (const raw of [...tagsOf(...texts), ...linksOf(...texts), ...(item.tags || [])]) {
+      const key = pageKey(raw);
+      if (key && !names.has(key)) names.set(key, raw);
+    }
+    for (const [key, raw] of names) {
+      const row = map.get(key) || { key, name: raw, notes: 0, written: false, updatedAt: 0 };
+      row.notes++;
+      row.updatedAt = Math.max(row.updatedAt, item.updatedAt || item.createdAt || 0);
+      map.set(key, row);
+    }
+  }
+  for (const page of records) {
+    if (page.deleted || !page.key) continue;
+    // Tags written on a page are pages too.
+    for (const entry of page.body || []) {
+      if (entry.t !== "b") continue;
+      for (const raw of [...tagsOf(entry.text), ...linksOf(entry.text)]) {
+        const key = pageKey(raw);
+        if (key && key !== page.key && !map.has(key)) map.set(key, { key, name: raw, notes: 0, written: false, updatedAt: page.updatedAt || 0 });
+      }
+    }
+    const written = (page.body || []).some((entry) => entry.t === "b" && entry.text.trim());
+    const row = map.get(page.key) || { key: page.key, name: page.name, notes: 0, written: false, updatedAt: 0 };
+    row.name = page.name || row.name;
+    row.written = written;
+    row.updatedAt = Math.max(row.updatedAt, page.updatedAt || 0);
+    if (row.written || row.notes) map.set(page.key, row);
+  }
+  return [...map.values()].sort((a, b) => b.notes - a.notes || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+}
+
+/** Enter: split a block at the caret into two. */
+export function splitBlock(body: PageEntry[], id: string, caret: number, newId = blockId()): PageEntry[] {
+  const out: PageEntry[] = [];
+  for (const entry of body) {
+    if (entry.t === "b" && entry.id === id) out.push({ ...entry, text: entry.text.slice(0, caret) }, { t: "b", id: newId, text: entry.text.slice(caret) });
+    else out.push(entry);
+  }
+  return out;
+}
+
+/** Backspace at the start of a block: merge it into the previous writing block (an empty first block just goes). */
+export function mergeBack(body: PageEntry[], id: string): { body: PageEntry[]; focus?: string; caret?: number } {
+  const at = body.findIndex((entry) => entry.t === "b" && entry.id === id);
+  if (at < 0) return { body };
+  const current = body[at] as Extract<PageEntry, { t: "b" }>;
+  let prev = -1;
+  for (let i = at - 1; i >= 0; i--) if (body[i].t === "b") { prev = i; break; }
+  if (prev < 0) {
+    if (current.text) return { body };
+    const next = body.filter((_, i) => i !== at);
+    return next.some((entry) => entry.t === "b") ? { body: next } : { body };
+  }
+  const before = body[prev] as Extract<PageEntry, { t: "b" }>;
+  const out = body.map((entry, i) => (i === prev ? { ...before, text: before.text + current.text } : entry)).filter((_, i) => i !== at);
+  return { body: out, focus: before.id, caret: before.text.length };
+}

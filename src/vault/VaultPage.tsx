@@ -21,6 +21,7 @@ import { useMeaning } from "./meaning";
 import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { Bin } from "./Bin";
+import { openTagPage } from "./TagPage";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book" | "inbox";
 const KINDS: { id: Kind; label: string }[] = [
@@ -278,7 +279,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     const card = (items || []).find((item) => cardTitle(item.text).toLowerCase() === lower)
       || (lower.length >= 8 ? (items || []).find((item) => cardTitle(item.text).toLowerCase().startsWith(lower)) : undefined);
     if (card) focusCard(card.id);
-    else setQuery(`"${name}"`);
+    else openTagPage(name);
   }
 
   useEffect(() => { setActive(0); setKeyboard(false); }, [query, sourceFilter, kinds, order]);
@@ -561,7 +562,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
 
   function renderComment(note: string, mark: (text: string) => ReactNode) {
     return commentParts(note).map((part, index) => {
-      if (part.kind === "tag") return <button key={index} type="button" className="inline-tag" data-testid="comment-tag" onClick={() => toggleTag(part.value)}>{mark(part.text)}</button>;
+      if (part.kind === "tag") return <button key={index} type="button" className="inline-tag" data-testid="comment-tag" onClick={() => openTagPage(part.value)}>{mark(part.text)}</button>;
       // A span, not a button: a long [[link]] wraps with the sentence instead of becoming a centred box.
       if (part.kind === "link") return <span key={index} role="button" tabIndex={0} className="inline-link" data-testid="comment-link" onClick={() => followLink(part.value)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); followLink(part.value); } }}>{mark(part.value)}</span>;
       return <span key={index}>{withWebLinks(part.text, mark)}</span>;
@@ -791,6 +792,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
               Filter{extraKinds || sourceFilter ? ` · ${extraKinds + (sourceFilter ? 1 : 0)}` : ""}
             </button>
+            <button type="button" className="filter-toggle" data-testid="vault-pages" onClick={() => { window.history.pushState({}, "", "/pages"); window.dispatchEvent(new PopStateEvent("popstate")); }}>Pages</button>
           </div>
           {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{[bookHits.length ? (bookHits.length === 1 ? "1 book" : `${bookHits.length} books`) : "", results.list.length ? (results.list.length === 1 ? "1 match" : `${results.list.length} matches`) : !bookHits.length ? "0 matches" : ""].filter(Boolean).join(" · ")}</span>{parsed.text && meaning.state === "offline" ? <span className="meaning-hint" data-testid="meaning-hint" role="status">Meaning search needs a connection</span> : null}</div> : null}
         </div>

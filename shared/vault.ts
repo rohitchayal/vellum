@@ -60,6 +60,8 @@ export type VaultItem = {
   url?: string;
   /** The reader's own comment (typed). #tags inside it are tags. */
   note?: string;
+  /** Page keys linked with a tag page's chain button (kept apart from the text, which is never edited for them). */
+  tags?: string[];
   answer?: VaultAnswer;
   /** Follow-up questions under the answer, oldest first. */
   thread?: VaultTurn[];
@@ -274,8 +276,9 @@ export function isOneField(item: { bookId?: string; kind?: string; image?: unkno
 }
 
 /** Everything the reader wrote on a card, where #tags and [[links]] are read from. */
-export function writing(item: { bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string } }): (string | undefined)[] {
-  return [isOneField(item) ? item.text : undefined, item.note, item.ink?.text, item.voice?.transcript];
+export function writing(item: { bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[] }): (string | undefined)[] {
+  const linked = Array.isArray(item.tags) && item.tags.length ? item.tags.filter((tag) => typeof tag === "string").map((tag) => "#" + tag).join(" ") : undefined;
+  return [isOneField(item) ? item.text : undefined, item.note, item.ink?.text, item.voice?.transcript, linked];
 }
 
 /**

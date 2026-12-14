@@ -106,12 +106,13 @@ test("comments suggest #tags, cards and concepts; the Vault shows what is connec
   await expect(editor).toHaveValue("The opening irony #attention [[Slow reading]] ");
   await saveVaultComment(page, first);
   await expect(first.getByTestId("connection")).toContainText("[[Slow reading]]");
-  // A tag in a comment filters the Vault.
+  // A tag in a comment opens its page (v50), with the two tagged cards linked on it.
   await tap(page, first.getByTestId("comment-tag"));
-  await expect(page.getByLabel("Search the Vault")).toHaveValue("#attention");
-  await expect(page.getByTestId("vault-item")).toHaveCount(2);
+  await expect(page.getByTestId("tag-page")).toBeVisible();
+  await expect(page.getByTestId("page-card")).toHaveCount(2);
+  await page.goBack();
+  await expect(page.getByTestId("vault")).toBeVisible();
   // The same in the dark.
-  await tap(page, page.getByTestId("comment-tag").first());
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${SHOTS}/${label(info)}_vault_connected_dark.png` });

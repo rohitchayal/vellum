@@ -10,8 +10,9 @@
 
 /** `figure-ink`: Pencil/finger ink drawn on one figure of a book (one record per figure). */
 /** `margin-ink`: one handwritten note written in margin mode, anchored to a line of the book. */
-export type Kind = "book" | "highlight" | "settings" | "figure-ink" | "margin-ink";
-export const KINDS: Kind[] = ["book", "highlight", "settings", "figure-ink", "margin-ink"];
+/** `page`: a tag page (#tag / [[page]]): its written blocks and the order of the note cards placed on it. */
+export type Kind = "book" | "highlight" | "settings" | "figure-ink" | "margin-ink" | "page";
+export const KINDS: Kind[] = ["book", "highlight", "settings", "figure-ink", "margin-ink", "page"];
 
 export type FieldWrite = [value: unknown, t: number];
 export type Fields = Record<string, FieldWrite>;

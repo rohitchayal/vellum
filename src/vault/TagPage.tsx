@@ -1,0 +1,292 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
+import { commentParts } from "../../shared/links";
+import { isOneField, INBOX_ID } from "../../shared/vault";
+import { allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { useMeaning } from "./meaning";
+import { linkWorldChanged } from "./LinkSuggest";
+import { SyncStatus } from "../sync/SyncStatus";
+
+/**
+ * Tag pages: #tag and [[page]] open the same page. Writing blocks on top, linked note cards placed among them,
+ * and an Unlinked section below (plain-word mentions, then notes the AI finds are about the page). Same on every device.
+ */
+
+/** Open a page from anywhere in the app (a tapped #tag or [[link]]). */
+export function openTagPage(name: string) {
+  const next = "/page/" + encodeURIComponent(name.replace(/^#/, ""));
+  window.history.pushState({}, "", next);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+const SAVE_MS = 600;
+/** AI matches shown at most (they are hints, not a feed). */
+const AI_MAX = 6;
+
+export function TagPage({ name, books, onBack }: { name: string; books: BookRecord[] | null; onBack: () => void }) {
+  const key = pageKey(name);
+  const [items, setItems] = useState<Highlight[] | null>(null);
+  const [page, setPage] = useState<PageRecord | null>(null);
+  const [focus, setFocus] = useState<{ id: string; caret: number } | null>(null);
+  const [editing, setEditing] = useState("");
+  const [draft, setDraft] = useState("");
+  /** Cards unlinked here this visit: they stay in Unlinked (to link back) even if nothing else matches them. */
+  const [released, setReleased] = useState<string[]>([]);
+  const dirty = useRef<PageRecord | null>(null);
+  const timer = useRef(0);
+
+  const load = async () => {
+    const [rows, stored] = await Promise.all([listAllHighlights(), getPage(pageId(key))]);
+    setItems(rows);
+    if (!dirty.current) setPage(stored && !stored.deleted ? stored : newPage(name));
+  };
+  useEffect(() => {
+    dirty.current = null;
+    setPage(null);
+    void load();
+    const onSynced = () => { if (!dirty.current) void load(); };
+    window.addEventListener("vellum:synced", onSynced);
+    return () => window.removeEventListener("vellum:synced", onSynced);
+  }, [key]);
+
+  // Writing is saved a beat after the last keystroke, and at once when leaving the page or the app.
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    const next = dirty.current;
+    dirty.current = null;
+    if (next) void putPage(next);
+  };
+  useEffect(() => {
+    const hide = () => flush();
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hide);
+    return () => { flush(); window.removeEventListener("pagehide", hide); document.removeEventListener("visibilitychange", hide); };
+  }, [key]);
+
+  const byId = useMemo(() => new Map((items || []).map((item) => [item.id, item])), [items]);
+  const titles = useMemo(() => new Map((books || []).map((book) => [book.id, book.title])), [books]);
+  const linked = useMemo(() => (page && items ? linkedIds(items, page) : new Set<string>()), [items, page?.hidden, key]);
+  const entries = useMemo(() => (page ? layout(page, linked) : []), [page, linked]);
+  // A page with no writing yet still opens on an empty first block (stored only once something is typed).
+  const firstId = useRef(blockId()).current;
+  const shown: PageEntry[] = useMemo(() => (entries.some((entry) => entry.t === "b") ? entries : [{ t: "b" as const, id: firstId, text: "" }, ...entries]), [entries]);
+  const mentions = useMemo(() => (items ? keywordMentions(items, page?.name || name, linked) : []), [items, linked, page?.name]);
+  const candidates = useMemo(() => {
+    const skip = new Set(mentions);
+    return new Map((items || []).filter((item) => !linked.has(item.id) && !skip.has(item.id)).map((item) => [item.id, item]));
+  }, [items, linked, mentions]);
+  const meaning = useMeaning(key.replace(/-/g, " "), candidates);
+  const aiMatches = meaning.matches.slice(0, AI_MAX);
+
+  /** Change the page: shown at once, stored after a short pause (the order on screen is what gets kept). */
+  function change(next: PageEntry[], hidden = page?.hidden, now = true) {
+    if (!page) return;
+    const updated: PageRecord = { ...page, body: next, hidden, updatedAt: Date.now() };
+    setPage(updated);
+    dirty.current = updated;
+    window.clearTimeout(timer.current);
+    if (now) flush();
+    else timer.current = window.setTimeout(flush, SAVE_MS);
+  }
+
+  async function patchNote(item: Highlight, patch: Partial<Highlight>) {
+    const next = { ...item, ...patch, updatedAt: Date.now() };
+    await putHighlight(next);
+    linkWorldChanged();
+    setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
+    return next;
+  }
+
+  async function link(item: Highlight) {
+    if (!page) return;
+    const after = linkInto({ ...page, body: entries }, item.id);
+    const note = await patchNote(item, { tags: withTag(item.tags, key) });
+    // The note now carries the page; place its card after the last block.
+    setItems((rows) => rows?.map((row) => (row.id === note.id ? note : row)) || rows);
+    change(after.body, after.hidden);
+  }
+
+  async function unlink(item: Highlight) {
+    if (!page) return;
+    const after = unlinkFrom({ ...page, body: entries }, item.id, textRefs(item).has(key));
+    await patchNote(item, { tags: withoutTag(item.tags, key) });
+    setReleased((ids) => [item.id, ...ids.filter((id) => id !== item.id)]);
+    change(after.body, after.hidden);
+  }
+
+  async function saveComment(item: Highlight) {
+    const value = draft.trim();
+    setEditing("");
+    if (isOneField(item)) { if (value && value !== item.text) await patchNote(item, { text: value }); }
+    else if (value !== (item.note || "")) await patchNote(item, { note: value || undefined });
+  }
+
+  function onBlockKey(event: React.KeyboardEvent<HTMLTextAreaElement>, entry: Extract<PageEntry, { t: "b" }>) {
+    const field = event.currentTarget;
+    if (event.key === "Enter" && !event.shiftKey && !(event.nativeEvent as KeyboardEvent).isComposing) {
+      event.preventDefault();
+      const id = blockId();
+      const caret = field.selectionStart ?? entry.text.length;
+      const base = shown.map((row) => (row.t === "b" && row.id === entry.id ? { ...row, text: field.value } : row));
+      const next = splitBlock(base, entry.id, caret, id);
+      change(next, page?.hidden);
+      setFocus({ id, caret: 0 });
+    } else if (event.key === "Backspace" && field.selectionStart === 0 && field.selectionEnd === 0) {
+      const merged = mergeBack(shown, entry.id);
+      if (merged.body === shown) return;
+      event.preventDefault();
+      change(merged.body, page?.hidden);
+      if (merged.focus) setFocus({ id: merged.focus, caret: merged.caret || 0 });
+    }
+  }
+
+  function addBlockAtEnd() {
+    const id = blockId();
+    change([...entries, { t: "b", id, text: "" }], page?.hidden);
+    setFocus({ id, caret: 0 });
+  }
+
+  const sourceOf = (item: Highlight) => (item.bookId === INBOX_ID ? item.capturedFrom ? "Inbox · " + item.capturedFrom : "Inbox" : titles.get(item.bookId) || item.sourceTitle || "Untitled");
+  const parts = (text: string): ReactNode => commentParts(text).map((part, i) => part.kind === "text" ? <span key={i}>{part.text}</span>
+    // A span, not a button: a tag wraps with the sentence instead of becoming a centred box.
+    : <span key={i} role="button" tabIndex={0} className={(part.kind === "tag" ? "inline-tag" : "inline-link") + " tp-ref"} data-testid="page-ref" onClick={(event) => { event.stopPropagation(); flush(); openTagPage(part.value); }} onKeyDown={(event) => { if (event.key === "Enter") { event.stopPropagation(); flush(); openTagPage(part.value); } }}>{part.kind === "tag" ? part.text : part.value}</span>);
+
+  function card(item: Highlight, mode: "linked" | "mention" | "ai" | "released") {
+    const oneField = isOneField(item);
+    const body = item.kind === "voice" ? item.voice?.transcript || item.text : item.text;
+    const comment = oneField ? "" : item.note || "";
+    return (
+      <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : "unlinked-card"} data-card={item.id}>
+        <div className="tp-card-head">
+          <span className="tp-source">{sourceOf(item)}</span>
+          {mode === "ai" ? <span className="tp-ai" data-testid="ai-marker" title="The AI thinks this note is about this page">AI</span> : null}
+          {mode === "mention" ? <span className="tp-mention">Mentions</span> : null}
+          <button type="button" className={mode === "linked" ? "tp-chain on" : "tp-chain"} data-testid={mode === "linked" ? "unlink" : "link"}
+            aria-label={mode === "linked" ? "Unlink from this page" : "Link to this page"} title={mode === "linked" ? "Unlink (the note stays in your Vault)" : "Link to this page"}
+            onClick={() => void (mode === "linked" ? unlink(item) : link(item))}>
+            {mode === "linked"
+              ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
+              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /><path d="M4 4l16 16" /></svg>}
+          </button>
+        </div>
+        {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{body}</p>}
+        {editing === item.id ? (
+          <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
+            <textarea autoFocus value={draft} aria-label={oneField ? "Note" : "Comment"} rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Escape") setEditing(""); if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void saveComment(item); } }}
+              onBlur={() => void saveComment(item)} />
+          </form>
+        ) : (
+          <div className={oneField ? "tp-comment tp-body" : comment ? "tp-comment" : "tp-comment empty"} role="button" tabIndex={0} data-testid="card-comment"
+            onClick={(event) => { if ((event.target as HTMLElement).closest(".tp-ref")) return; setEditing(item.id); setDraft(oneField ? item.text : comment); }}
+            onKeyDown={(event) => { if (event.key === "Enter") { setEditing(item.id); setDraft(oneField ? item.text : comment); } }}>
+            {oneField ? parts(item.text) : comment ? parts(comment) : "Add a comment"}
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  const title = page?.name || name;
+  const listed = new Set([...mentions, ...aiMatches.map((row) => row.id)]);
+  const unlinkedRows = [
+    ...released.filter((id) => !linked.has(id) && !listed.has(id)).map((id) => ({ id, mode: "released" as const })),
+    ...mentions.map((id) => ({ id, mode: "mention" as const })),
+    ...aiMatches.map((row) => ({ id: row.id, mode: "ai" as const })),
+  ];
+  return (
+    <div className="app tag-page" data-testid="tag-page">
+      <header className="bar">
+        <div>
+          <button className="back" onClick={() => { flush(); onBack(); }}>‹ Back</button>
+          <h1 className="brand tp-title"><span className="tp-hash" aria-hidden="true">#</span>{title}</h1>
+          <div className="count">{linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
+        </div>
+      </header>
+      <main className="tp-main">
+        {page && items ? (
+          <>
+            <section className="tp-body" aria-label="Page">
+              {shown.map((entry) => {
+                if (entry.t === "n") { const item = byId.get(entry.id); return item ? card(item, "linked") : null; }
+                return <Block key={entry.id} entry={entry} placeholder={"Write about " + title + "…"} focus={focus?.id === entry.id ? focus.caret : null} onFocused={() => setFocus(null)}
+                  render={parts}
+                  onText={(text) => change(shown.map((row) => (row.t === "b" && row.id === entry.id ? { ...row, text } : row)), page.hidden, false)}
+                  onKey={(event) => onBlockKey(event, entry)} />;
+              })}
+              <button type="button" className="tp-add" data-testid="add-block" onClick={addBlockAtEnd}>+ Write</button>
+            </section>
+            <section className="tp-unlinked" aria-label="Unlinked" data-testid="unlinked">
+              <h2>Unlinked <span className="tp-count">{unlinkedRows.length || ""}</span></h2>
+              {unlinkedRows.length ? unlinkedRows.map((row) => { const item = byId.get(row.id); return item ? card(item, row.mode) : null; })
+                : <p className="note">{meaning.state === "waiting" ? "Looking for related notes…" : "No other notes mention " + title + "."}</p>}
+              {meaning.state === "offline" ? <p className="note">AI matches need a connection.</p> : null}
+            </section>
+          </>
+        ) : <p className="note">Opening…</p>}
+      </main>
+    </div>
+  );
+}
+
+/** One paragraph: shown as text (tags tappable) until tapped, then a plain growing text field. */
+function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: { entry: Extract<PageEntry, { t: "b" }>; placeholder: string; focus: number | null; onFocused: () => void; onText: (text: string) => void; onKey: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void; render: (text: string) => ReactNode }) {
+  const [active, setActive] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (focus !== null) setActive(true); }, [focus]);
+  useEffect(() => {
+    const node = ref.current;
+    if (!active || !node) return;
+    grow(node);
+    if (focus !== null) { node.focus(); node.setSelectionRange(focus, focus); onFocused(); }
+  }, [active, focus]);
+  if (!active && entry.text.trim()) {
+    return <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p>;
+  }
+  return <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
+    onFocus={() => setActive(true)} onBlur={() => setActive(false)}
+    onChange={(event) => { onText(event.target.value); grow(event.currentTarget); }} onKeyDown={onKey} />;
+}
+
+function grow(node: HTMLTextAreaElement) {
+  node.style.height = "auto";
+  node.style.height = node.scrollHeight + "px";
+}
+
+/** The Vault's Pages list: every #tag and [[page]], most used first. */
+export function PagesList({ onBack, onOpen }: { onBack: () => void; onOpen: (name: string) => void }) {
+  const [rows, setRows] = useState<ReturnType<typeof allPages> | null>(null);
+  const [filter, setFilter] = useState("");
+  useEffect(() => {
+    const load = () => void Promise.all([listAllHighlights(), listPages()]).then(([items, pages]) => setRows(allPages(items, pages)));
+    load();
+    window.addEventListener("vellum:synced", load);
+    return () => window.removeEventListener("vellum:synced", load);
+  }, []);
+  const q = pageKey(filter);
+  const list = (rows || []).filter((row) => !q || row.key.includes(q));
+  return (
+    <div className="app tag-page pages-list" data-testid="pages-list">
+      <header className="bar">
+        <div>
+          <button className="back" onClick={onBack}>‹ Vault</button>
+          <h1 className="brand">Pages</h1>
+          <div className="count">{rows ? (rows.length === 1 ? "1 page" : rows.length + " pages") : ""} · every #tag and [[link]] is a page</div>
+        </div>
+      </header>
+      <main className="tp-main">
+        <input type="search" className="tp-filter" value={filter} placeholder="Find a page" aria-label="Find a page" onChange={(event) => setFilter(event.target.value)} />
+        {rows && !rows.length ? <p className="note">No pages yet. Type #something or [[something]] in a note or comment and it becomes a page.</p> : null}
+        <ul className="tp-pages">
+          {list.map((row) => (
+            <li key={row.key}><button type="button" data-testid="page-row" onClick={() => onOpen(row.name)}>
+              <span className="tp-page-name"><span className="tp-hash" aria-hidden="true">#</span>{row.name}</span>
+              <span className="tp-page-meta">{[row.notes ? (row.notes === 1 ? "1 note" : row.notes + " notes") : "", row.written ? "written" : ""].filter(Boolean).join(" · ")}</span>
+            </button></li>
+          ))}
+        </ul>
+      </main>
+    </div>
+  );
+}
