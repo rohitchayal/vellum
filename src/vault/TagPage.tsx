@@ -177,7 +177,16 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
     return (
       <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : mode === "dismissed" ? "hidden-card" : "unlinked-card"} data-card={item.id}>
         <div className="tp-card-head">
-          <span className="tp-source">{sourceOf(item)}</span>
+          <span className="tp-head-text">
+            <span className="tp-source">{sourceOf(item)}</span>
+            {mode === "ai" || mode === "mention" ? (
+              <span className="tp-why">
+                {mode === "ai"
+                  ? <span className="tp-ai" data-testid="ai-marker" title="Close in meaning to this page, found by AI">Similar meaning</span>
+                  : <span className="tp-mention" data-testid="mention-marker">Says #{title}</span>}
+              </span>
+            ) : null}
+          </span>
           {mode === "dismissed" ? (
             <button type="button" className="tp-show" data-testid="show-again" aria-label="Show again in Unlinked" onClick={() => showAgain(item)}>Show again</button>
           ) : mode === "linked" ? null : (
@@ -190,18 +199,11 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
             aria-label={mode === "linked" ? "Unlink from this page" : "Link to this page"} title={mode === "linked" ? "Unlink (the note stays in your Vault)" : "Link to this page"}
             onClick={() => void (mode === "linked" ? unlink(item) : link(item))}>
             {mode === "linked"
-              ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
-              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /><path d="M4 4l16 16" /></svg>}
+              ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /><path d="M4 4l16 16" /></svg>
+              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>}
           </button>}
         </div>
         {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{body}</p>}
-        {mode === "ai" || mode === "mention" ? (
-          <div className="tp-why">
-            {mode === "ai"
-              ? <span className="tp-ai" data-testid="ai-marker" title="Close in meaning to this page, found by AI">Similar meaning</span>
-              : <span className="tp-mention" data-testid="mention-marker">Says #{title}</span>}
-          </div>
-        ) : null}
         {editing === item.id ? (
           <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
             <textarea autoFocus value={draft} aria-label={oneField ? "Note" : "Comment"} rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
