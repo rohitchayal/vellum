@@ -1938,3 +1938,16 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .tp-pages button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .tp-page-name { font-size: 1.0625rem; font-weight: 550; overflow-wrap: anywhere; }
 .tp-page-meta { flex: none; font-size: .8125rem; color: var(--muted); }
+/* v50 follow-up: dismiss in Unlinked, "N hidden", badges under the note on their own row. */
+.tp-card-head { padding-right: 0; }
+.tp-source { flex: 1; min-width: 0; }
+.tp-chain { position: static; flex: none; margin: -8px -10px -8px 0; }
+.tp-dismiss { flex: none; width: 44px; height: 44px; margin: -8px -4px -8px 0; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; touch-action: manipulation; }
+.tp-dismiss svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tp-dismiss:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
+.tp-show { flex: none; min-height: 44px; margin: -8px -6px -8px 0; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--tag); font: inherit; font-size: .875rem; font-weight: 560; cursor: pointer; touch-action: manipulation; }
+.tp-why { margin-top: 10px; display: flex; }
+.tp-why .tp-ai, .tp-why .tp-mention { padding: 2px 9px; font-size: .75rem; }
+.tp-hidden { margin-top: 14px; }
+.tp-hidden-toggle { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .875rem; font-weight: 540; cursor: pointer; touch-action: manipulation; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.tp-card.dismissed { opacity: .78; }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../server/store";
 import { diffFields, materialize, mergeFields } from "../shared/sync";
-import { allPages, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, noteRefs, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, noteRefs, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../shared/tagPages";
 import { tagsOf, writing } from "../shared/vault";
 
 const note = (id: string, fields: Record<string, unknown>) => ({ id, bookId: "b1", text: "", ...fields });
@@ -111,5 +111,45 @@ describe("tag pages: sync of the page record", () => {
     const stale = mergeFields(pulled.f, { body: [[{ t: "b", id: "x", text: "old" }], 1500] });
     expect(stale.changed).toBe(false);
     s.close();
+  });
+});
+describe("tag pages: dismiss from Unlinked (Not for this page)", () => {
+  it("dismiss and show again persist on the page record, synced, and never touch the note", () => {
+    const s = new Store(mkdtempSync(join(tmpdir(), "vellum-dismiss-")));
+    const n = note("n-dal", { text: "Call Maa and write down her dal recipes." });
+    let page = newPage("recipes", 1000);
+    page = { ...dismiss(page, "n-dal"), updatedAt: 1100 };
+    s.apply([{ kind: "page", id: page.id, f: diffFields(undefined, page as never, 1100) }]);
+    let back = materialize<PageRecord>(page.id, s.pull(0).records.find((r) => r.kind === "page")!.f);
+    expect(back.dismissed).toEqual(["n-dal"]);
+    const items = [n];
+    expect(keywordMentions(items, "recipes", new Set()).filter((id) => !hiddenIds(items, back, new Set()).includes(id))).toEqual([]);
+    // Another device reads the same record.
+    expect(hiddenIds(items, back, new Set())).toEqual(["n-dal"]);
+    const again = { ...undismiss(back, "n-dal"), updatedAt: 1200 };
+    s.apply([{ kind: "page", id: page.id, f: diffFields(back as never, again as never, 1200) }]);
+    back = materialize<PageRecord>(page.id, s.pull(0).records.find((r) => r.kind === "page")!.f);
+    expect(back.dismissed).toBeUndefined();
+    expect(hiddenIds(items, back, new Set())).toEqual([]);
+    expect(n).toEqual(note("n-dal", { text: "Call Maa and write down her dal recipes." }));
+    s.close();
+  });
+  it("is per page: the same note can be hidden on one page and shown on another", () => {
+    const items = [note("n1", { text: "Recipes and mental models both need practice." })];
+    const recipes = dismiss(newPage("recipes"), "n1");
+    const models = newPage("mental-models");
+    expect(hiddenIds(items, recipes, new Set())).toEqual(["n1"]);
+    expect(hiddenIds(items, models, new Set())).toEqual([]);
+    expect(recipes.id).not.toBe(models.id);
+  });
+  it("an explicit link wins: a dismissed note that becomes linked shows as linked and drops out of dismissed", () => {
+    const page = dismiss(newPage("recipes"), "n1");
+    const linkedLater = [note("n1", { text: "recipes", tags: ["recipes"] })];
+    const linked = linkedIds(linkedLater, page);
+    expect(linked.has("n1")).toBe(true);
+    expect(hiddenIds(linkedLater, page, linked)).toEqual([]);
+    expect(pruneDismissed(page, linked)).toBeUndefined();
+    const stillHidden = [note("n1", { text: "my recipes" })];
+    expect(pruneDismissed(page, linkedIds(stillHidden, page))).toEqual(["n1"]);
   });
 });

@@ -19,6 +19,8 @@ export type PageRecord = {
   body: PageEntry[];
   /** Notes unlinked by hand whose own text still carries the tag (their text is never edited for them). */
   hidden?: string[];
+  /** Notes marked "Not for this page" from its Unlinked section: never shown there again on this page (per page only). */
+  dismissed?: string[];
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;
@@ -204,4 +206,28 @@ export function mergeBack(body: PageEntry[], id: string): { body: PageEntry[]; f
   const before = body[prev] as Extract<PageEntry, { t: "b" }>;
   const out = body.map((entry, i) => (i === prev ? { ...before, text: before.text + current.text } : entry)).filter((_, i) => i !== at);
   return { body: out, focus: before.id, caret: before.text.length };
+}
+
+/** "Not for this page": keep the note out of this page's Unlinked. The note itself is untouched. */
+export function dismiss<P extends Pick<PageRecord, "dismissed">>(page: P, noteId: string): P {
+  const list = (page.dismissed || []).filter((id) => id !== noteId);
+  return { ...page, dismissed: [...list, noteId] };
+}
+
+/** "Show again": the note may appear in this page's Unlinked again. */
+export function undismiss<P extends Pick<PageRecord, "dismissed">>(page: P, noteId: string): P {
+  const list = (page.dismissed || []).filter((id) => id !== noteId);
+  return { ...page, dismissed: list.length ? list : undefined };
+}
+
+/** The notes hidden from this page's Unlinked: dismissed, still there, and not linked now (an explicit link wins). */
+export function hiddenIds(items: { id: string; deleted?: boolean }[], page: Pick<PageRecord, "dismissed">, linked: Set<string>): string[] {
+  const live = new Set(items.filter((item) => !item.deleted).map((item) => item.id));
+  return [...new Set(page.dismissed || [])].filter((id) => live.has(id) && !linked.has(id));
+}
+
+/** Stored dismissed list after dropping notes that became linked (undefined when empty). */
+export function pruneDismissed(page: Pick<PageRecord, "dismissed">, linked: Set<string>): string[] | undefined {
+  const list = (page.dismissed || []).filter((id) => !linked.has(id));
+  return list.length ? list : undefined;
 }

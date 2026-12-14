@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
-import { allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
 import { useMeaning } from "./meaning";
 import { linkWorldChanged } from "./LinkSuggest";
 import { SyncStatus } from "../sync/SyncStatus";
@@ -32,6 +32,7 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
   const [draft, setDraft] = useState("");
   /** Cards unlinked here this visit: they stay in Unlinked (to link back) even if nothing else matches them. */
   const [released, setReleased] = useState<string[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
   const dirty = useRef<PageRecord | null>(null);
   const timer = useRef(0);
 
@@ -70,6 +71,13 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
   // A page with no writing yet still opens on an empty first block (stored only once something is typed).
   const firstId = useRef(blockId()).current;
   const shown: PageEntry[] = useMemo(() => (entries.some((entry) => entry.t === "b") ? entries : [{ t: "b" as const, id: firstId, text: "" }, ...entries]), [entries]);
+  // An explicit link wins: a dismissed note that got tagged or chain-linked drops out of dismissed.
+  useEffect(() => {
+    if (!page || !items || !page.dismissed?.length) return;
+    const pruned = pruneDismissed(page, linked);
+    if (JSON.stringify(pruned ?? null) !== JSON.stringify(page.dismissed ?? null)) change(page.body, page.hidden, true, pruned || []);
+  }, [page, items, linked]);
+
   const mentions = useMemo(() => (items ? keywordMentions(items, page?.name || name, linked) : []), [items, linked, page?.name]);
   const candidates = useMemo(() => {
     const skip = new Set(mentions);
@@ -79,9 +87,9 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
   const aiMatches = meaning.matches.slice(0, AI_MAX);
 
   /** Change the page: shown at once, stored after a short pause (the order on screen is what gets kept). */
-  function change(next: PageEntry[], hidden = page?.hidden, now = true) {
+  function change(next: PageEntry[], hidden = page?.hidden, now = true, dismissed = page?.dismissed) {
     if (!page) return;
-    const updated: PageRecord = { ...page, body: next, hidden, updatedAt: Date.now() };
+    const updated: PageRecord = { ...page, body: next, hidden, dismissed: dismissed?.length ? dismissed : undefined, updatedAt: Date.now() };
     setPage(updated);
     dirty.current = updated;
     window.clearTimeout(timer.current);
@@ -111,7 +119,18 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
     const after = unlinkFrom({ ...page, body: entries }, item.id, textRefs(item).has(key));
     await patchNote(item, { tags: withoutTag(item.tags, key) });
     setReleased((ids) => [item.id, ...ids.filter((id) => id !== item.id)]);
-    change(after.body, after.hidden);
+    change(after.body, after.hidden, true, after.dismissed);
+  }
+
+  /** "Not for this page": stored on this page record only (the record is written even if the page was never saved). */
+  function dismissCard(item: Highlight) {
+    if (!page) return;
+    change(entries, page.hidden, true, dismiss(page, item.id).dismissed);
+  }
+
+  function showAgain(item: Highlight) {
+    if (!page) return;
+    change(page.body, page.hidden, true, undismiss(page, item.id).dismissed || []);
   }
 
   async function saveComment(item: Highlight) {
@@ -151,25 +170,38 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
     // A span, not a button: a tag wraps with the sentence instead of becoming a centred box.
     : <span key={i} role="button" tabIndex={0} className={(part.kind === "tag" ? "inline-tag" : "inline-link") + " tp-ref"} data-testid="page-ref" onClick={(event) => { event.stopPropagation(); flush(); openTagPage(part.value); }} onKeyDown={(event) => { if (event.key === "Enter") { event.stopPropagation(); flush(); openTagPage(part.value); } }}>{part.kind === "tag" ? part.text : part.value}</span>);
 
-  function card(item: Highlight, mode: "linked" | "mention" | "ai" | "released") {
+  function card(item: Highlight, mode: "linked" | "mention" | "ai" | "released" | "dismissed") {
     const oneField = isOneField(item);
     const body = item.kind === "voice" ? item.voice?.transcript || item.text : item.text;
     const comment = oneField ? "" : item.note || "";
     return (
-      <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : "unlinked-card"} data-card={item.id}>
+      <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : mode === "dismissed" ? "hidden-card" : "unlinked-card"} data-card={item.id}>
         <div className="tp-card-head">
           <span className="tp-source">{sourceOf(item)}</span>
-          {mode === "ai" ? <span className="tp-ai" data-testid="ai-marker" title="The AI thinks this note is about this page">AI</span> : null}
-          {mode === "mention" ? <span className="tp-mention">Mentions</span> : null}
-          <button type="button" className={mode === "linked" ? "tp-chain on" : "tp-chain"} data-testid={mode === "linked" ? "unlink" : "link"}
+          {mode === "dismissed" ? (
+            <button type="button" className="tp-show" data-testid="show-again" aria-label="Show again in Unlinked" onClick={() => showAgain(item)}>Show again</button>
+          ) : mode === "linked" ? null : (
+            <button type="button" className="tp-dismiss" data-testid="dismiss" aria-label="Not for this page" title="Not for this page"
+              onClick={() => dismissCard(item)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.2A9.6 9.6 0 0 1 12 5c5 0 9 4.5 9.8 6.2a1.8 1.8 0 0 1 0 1.6 15 15 0 0 1-2.6 3.3" /><path d="M6.6 6.7A14.6 14.6 0 0 0 2.2 11.2a1.8 1.8 0 0 0 0 1.6C3 14.5 7 19 12 19a9.4 9.4 0 0 0 5.4-1.7" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+            </button>
+          )}
+          {mode === "dismissed" ? null : <button type="button" className={mode === "linked" ? "tp-chain on" : "tp-chain"} data-testid={mode === "linked" ? "unlink" : "link"}
             aria-label={mode === "linked" ? "Unlink from this page" : "Link to this page"} title={mode === "linked" ? "Unlink (the note stays in your Vault)" : "Link to this page"}
             onClick={() => void (mode === "linked" ? unlink(item) : link(item))}>
             {mode === "linked"
               ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
               : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /><path d="M4 4l16 16" /></svg>}
-          </button>
+          </button>}
         </div>
         {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{body}</p>}
+        {mode === "ai" || mode === "mention" ? (
+          <div className="tp-why">
+            {mode === "ai"
+              ? <span className="tp-ai" data-testid="ai-marker" title="Close in meaning to this page, found by AI">Similar meaning</span>
+              : <span className="tp-mention" data-testid="mention-marker">Says #{title}</span>}
+          </div>
+        ) : null}
         {editing === item.id ? (
           <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
             <textarea autoFocus value={draft} aria-label={oneField ? "Note" : "Comment"} rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
@@ -189,12 +221,14 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
   }
 
   const title = page?.name || name;
+  const hidden = page && items ? hiddenIds(items, page, linked) : [];
+  const gone = new Set(hidden);
   const listed = new Set([...mentions, ...aiMatches.map((row) => row.id)]);
   const unlinkedRows = [
     ...released.filter((id) => !linked.has(id) && !listed.has(id)).map((id) => ({ id, mode: "released" as const })),
     ...mentions.map((id) => ({ id, mode: "mention" as const })),
     ...aiMatches.map((row) => ({ id: row.id, mode: "ai" as const })),
-  ];
+  ].filter((row) => !gone.has(row.id));
   return (
     <div className="app tag-page" data-testid="tag-page">
       <header className="bar">
@@ -222,6 +256,12 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
               {unlinkedRows.length ? unlinkedRows.map((row) => { const item = byId.get(row.id); return item ? card(item, row.mode) : null; })
                 : <p className="note">{meaning.state === "waiting" ? "Looking for related notes…" : "No other notes mention " + title + "."}</p>}
               {meaning.state === "offline" ? <p className="note">AI matches need a connection.</p> : null}
+              {hidden.length ? (
+                <div className="tp-hidden">
+                  <button type="button" className="tp-hidden-toggle" data-testid="hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden((value) => !value)}>{hidden.length} hidden {showHidden ? "▴" : "▾"}</button>
+                  {showHidden ? hidden.map((id) => { const item = byId.get(id); return item ? card(item, "dismissed") : null; }) : null}
+                </div>
+              ) : null}
             </section>
           </>
         ) : <p className="note">Opening…</p>}
