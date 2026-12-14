@@ -7,6 +7,7 @@ import { APP_VERSION } from "../src/version";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
+import { PageJobs, mountPageJobs } from "./pageJobs";
 import { mountAdd } from "./add";
 import "./pdf"; // shared PDFs go to the Library (sets the capture hook)
 import { mountMail } from "./mail";
@@ -46,6 +47,10 @@ const CAP_MESSAGE = "The daily AI limit is reached. It resets at 01:00 Paris tim
 
 mountSync(app, store);
 mountCapture(app, store);
+// Page photos read in the background (a queue in the same database).
+const pageJobs = store ? new PageJobs(store) : null;
+mountPageJobs(app, pageJobs);
+pageJobs?.kick(2000);
 mountAdd(app, store);
 mountMail(app, store);
 

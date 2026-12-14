@@ -247,12 +247,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const allSources = useMemo(() => groupBySource(items || [], titles), [items, titles]);
   // Visual order of the items on screen, for arrow-key navigation.
   const ordered = flat ? shown : sources.flatMap((source) => source.items);
-  const allTags = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of items || []) for (const tag of tagsOf(...writing(item))) counts.set(tag, (counts.get(tag) || 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40);
-  }, [items]);
-
   // Cards connected by a [[link]] (either way), the same [[concept]], or a shared #tag.
   const linked = useMemo(() => connections(items || []), [items]);
 
@@ -595,14 +589,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     );
   }
 
-  const toggleTag = (tag: string) => setQuery((value) => (parseQuery(value).tags.includes(tag) ? value.replace(new RegExp(`(^|\\s)#${tag}(?=\\s|$)`, "i"), " ").replace(/\s+/g, " ").trim() : `${value.trim()} #${tag}`.trim()));
-  const tagChips = (
-    <div className="filter-pills" role="group" aria-label="Tags">
-      {allTags.map(([tag]) => (
-        <button key={tag} type="button" className={parsed.tags.includes(tag) ? "filter tag on" : "filter tag"} aria-pressed={parsed.tags.includes(tag)} data-testid="tag-chip" onClick={() => toggleTag(tag)}>#{tag}</button>
-      ))}
-    </div>
-  );
 
   // Books and articles matching the query, listed above the notes. An empty box is just the Vault.
   const bookHits = useMemo(() => {
@@ -656,7 +642,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </ul>
         </div>
       ) : null}
-      {allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
       {total ? <p className="detail-hint">Tap a card to see it here in full.</p> : null}
     </div>
   );
@@ -824,7 +809,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 </select>
               </div>
             ) : null}
-            {!sideShown && allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
           </div>
         ) : null}
         <div className="vault-list" ref={listRef}>
@@ -887,7 +871,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 </ul>
               </div>
             ) : null}
-            {allTags.length ? <div className="filter-group"><span className="filter-label">Tags</span>{tagChips}</div> : null}
           </aside>
         ) : null}
         {split ? (

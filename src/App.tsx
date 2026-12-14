@@ -8,12 +8,13 @@ import { AppFallback, Boundary } from "./Boundary";
 import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
-import { getBook, getSettings, listBooks, migrateOneField, putSettings, type BookRecord, type Settings } from "./storage/db";
+import { getBook, getSettings, listBooks, migrateOneField, migrateTagsField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
 import { WaitingBook } from "./library/WaitingBook";
 const AddPage = lazy(() => import("./library/AddPage").then((mod) => ({ default: mod.AddPage })));
 import { InboxComposer } from "./vault/Inbox";
-import { PagePhotosSheet } from "./vault/PagePhotosSheet";
+import { PageJobsNotice } from "./vault/PageJobsNotice";
+import { uploadPagePhotos } from "./vault/pageJobs";
 import { ShortcutPage } from "./vault/ShortcutPage";
 import { PagesList, TagPage } from "./vault/TagPage";
 import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
@@ -60,7 +61,7 @@ function Screens() {
     const migrate = () => {
       if (migrating) return;
       migrating = true;
-      const run = () => migrateOneField()
+      const run = () => migrateOneField().then((n) => migrateTagsField().then((m) => n + m))
         .then((n) => { if (n) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } })); })
         .catch(() => undefined)
         .finally(() => { migrating = false; });
@@ -115,14 +116,22 @@ function Screens() {
     return article.id;
   };
   const captured = (card: Highlight) => window.dispatchEvent(new CustomEvent("vellum:captured", { detail: card }));
-  const kept = (_card: Highlight, message: string) => {
+  const say = (message: string, ms = 2600) => {
     setToast(message);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
+    toastTimer.current = window.setTimeout(() => setToast(""), ms);
   };
+  const kept = (_card: Highlight, message: string) => say(message);
   // "Read text" on a new photo: the Vault opens with the passage picker for it.
-  // Photos of paper pages: the sheet reads the underlines and circles, then shows a review list.
-  const [pagePhotos, setPagePhotos] = useState<File[] | null>(null);
+  // Photos of paper pages: upload them, and the server reads them in the background (Rohit, 14 Dec).
+  const sendPages = async (files: File[]) => {
+    const n = files.length;
+    const pages = (k: number) => k + (k === 1 ? " page" : " pages");
+    say("Uploading " + pages(n) + "\u2026", 60000);
+    const sent = await uploadPagePhotos(files);
+    say(sent ? (sent === n ? "Uploading " + pages(n) + "\u2026 done, reading in the background" : "Uploaded " + sent + " of " + pages(n) + ", reading in the background") : "The pages could not be uploaded. Try again when you are online.", sent ? 4000 : 5000);
+    window.dispatchEvent(new CustomEvent("vellum:pages-sent"));
+  };
   const readPhoto = (card: Highlight) => go(`/vault?scan=${encodeURIComponent(card.id)}`);
 
   // Settings apply at once; the write to IndexedDB is coalesced (a slider sends many changes).
@@ -214,8 +223,8 @@ function Screens() {
       {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
       {phone && !capturing && !hideFab ? <TabBar active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
-      {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onPages={setPagePhotos} onSaveArticle={saveArticle} /> : null}
-      {pagePhotos ? <PagePhotosSheet files={pagePhotos} onClose={() => setPagePhotos(null)} onSaved={(cards, message) => { cards.forEach(captured); kept(cards[0], message); setPagePhotos(null); }} /> : null}
+      {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onPages={sendPages} onSaveArticle={saveArticle} /> : null}
+      <PageJobsNotice onSaved={(message) => say(message)} />
       {palette ? <CommandPalette open onClose={() => setPalette(false)} go={(path) => { setPalette(false); go(path); }} onCapture={() => { setPalette(false); setCapturing(true); }} /> : null}
       {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
     </div>
@@ -266,7 +275,7 @@ function Screens() {
       onVault={pad || phone || laptop ? undefined : () => go("/vault")}
       onOpenSettings={phone ? () => go("/settings") : undefined}
       // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
-      capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onPages={setPagePhotos} onSaveArticle={saveArticle} />}
+      capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onPages={sendPages} onSaveArticle={saveArticle} />}
       books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
     />,
   );

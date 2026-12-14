@@ -4,7 +4,7 @@
  * on a page is only a reference to one. Pure helpers, for tests.
  */
 import { linksOf } from "./links";
-import { tagsOf, writing } from "./vault";
+import { isOneField, tagsOf, writing } from "./vault";
 
 /** One paragraph of writing, or a reference to a Vault note. */
 export type PageEntry = { t: "b"; id: string; text: string } | { t: "n"; id: string };
@@ -230,4 +230,92 @@ export function hiddenIds(items: { id: string; deleted?: boolean }[], page: Pick
 export function pruneDismissed(page: Pick<PageRecord, "dismissed">, linked: Set<string>): string[] | undefined {
   const list = (page.dismissed || []).filter((id) => !linked.has(id));
   return list.length ? list : undefined;
+}
+
+// ---- the hashtag in the text is the only tag (Rohit, 14 Dec) ----
+
+type Written = { id?: string; deleted?: boolean; bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[] };
+
+/** Where a chain link writes the hashtag: the note text for Inbox notes written in one field, else the comment. */
+export function tagTarget(item: Written): "text" | "note" {
+  return isOneField(item) ? "text" : "note";
+}
+
+const tagRe = () => /(^|\s)#([\p{L}\p{N}_-]{1,40})/gu;
+const linkRe = () => /\[\[([^[\]\n]{1,120})\]\]/g;
+
+/** Does this text carry the page as #tag or [[link]]? */
+export function carriesPage(text: string | undefined, key: string): boolean {
+  if (!text) return false;
+  for (const m of text.matchAll(tagRe())) if (pageKey(m[2]) === key) return true;
+  for (const m of text.matchAll(linkRe())) if (pageKey(m[1]) === key) return true;
+  return false;
+}
+
+/** Chain "Link to this page": the hashtag goes at the end of the comment (or the note text), once. */
+export function appendPageTag<T extends Written>(item: T, key: string): T {
+  if (noteRefs(item as Note).has(key)) {
+    // Already linked in the text; only an old tags-field link needs writing out.
+    if (!(item.tags || []).length) return item;
+  }
+  const field = tagTarget(item);
+  const before = (item[field] || "").replace(/\s+$/, "");
+  // On its own last line, so unlinking can tell it from a circled word tagged inside a sentence.
+  const next = carriesPage(before, key) ? before : before ? before + "\n#" + key : "#" + key;
+  return { ...item, [field]: next, tags: undefined };
+}
+
+/**
+ * Remove the page's hashtag from a text. A tag standing alone (its own line, or after other tags at the end) goes
+ * whole; a tag inside a sentence ("build better #habits") loses only the #, so the word stays. [[links]] to the
+ * page become the plain words.
+ */
+export function removePageTagFromText(text: string | undefined, key: string): string | undefined {
+  if (!text) return text;
+  const lines = text.split("\n").map((line) => {
+    // Standalone: the line is only tags/links, or the tag sits at the very end after other tags.
+    const onlyTags = line.trim() && line.trim().split(/\s+/).every((word) => /^#[\p{L}\p{N}_-]+$/u.test(word) || /^\[\[[^\]]+\]\]$/.test(word));
+    let out = line.replace(tagRe(), (all, lead: string, tag: string, at: number, whole: string) => {
+      if (pageKey(tag) !== key) return all;
+      if (onlyTags) return "";
+      return lead + tag;
+    });
+    out = out.replace(linkRe(), (all, name: string) => (pageKey(name) === key ? name.trim() : all));
+    return out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+$/g, "");
+  });
+  // Drop lines left empty only if they held the removed tag.
+  const joined = lines.filter((line, i) => line.trim() || !text.split("\n")[i].trim() || !carriesPage(text.split("\n")[i], key)).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\s+$/, "");
+  return joined.replace(/^\n+/, "") || undefined;
+}
+
+/**
+ * Chain "Unlink from this page": take the hashtag out of the comment and the note text (Inbox notes), and clear an
+ * old tags-field entry. Returns the changed fields and whether the page is still carried (only possible from a book
+ * passage, handwriting or a transcript, which are never edited): then the old hidden behaviour applies.
+ */
+export function removePageTag<T extends Written>(item: T, key: string): { patch: Partial<T>; stillCarried: boolean } {
+  const patch: Record<string, unknown> = {};
+  // The comment always; the note text for Inbox cards (quotes from page photos carry circled tags in their text).
+  if (carriesPage(item.note, key)) patch.note = removePageTagFromText(item.note, key);
+  if (item.bookId === "inbox" && carriesPage(item.text, key)) patch.text = removePageTagFromText(item.text, key) ?? "";
+  if ((item.tags || []).length) patch.tags = undefined;
+  const after = { ...item, ...patch } as T;
+  return { patch: patch as Partial<T>, stillCarried: noteRefs(after as Note).has(key) };
+}
+
+/**
+ * Migration: a note whose old tags field links it gets those written as hashtags at the end of its comment (or its
+ * text, for one-field Inbox notes), and the field is cleared. Null when there is nothing to do (idempotent).
+ */
+export function migrateTagsField<T extends Written & { deleted?: boolean }>(item: T): T | null {
+  if (!Array.isArray(item.tags)) return null;
+  const field = tagTarget(item);
+  let text = item[field] || "";
+  for (const tag of item.tags) {
+    const key = typeof tag === "string" ? pageKey(tag) : "";
+    if (!key || carriesPage(text, key) || carriesPage(item.ink?.text, key) || carriesPage(item.voice?.transcript, key)) continue;
+    text = text.replace(/\s+$/, "");
+    text = text ? text.replace(/\s+$/, "") + "\n#" + key : "#" + key;
+  }
+  return { ...item, [field]: text || item[field], tags: undefined };
 }

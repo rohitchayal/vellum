@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
-import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTag, removePageTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
 import { useMeaning } from "./meaning";
 import { linkWorldChanged } from "./LinkSuggest";
 import { SyncStatus } from "../sync/SyncStatus";
@@ -108,7 +108,8 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
   async function link(item: Highlight) {
     if (!page) return;
     const after = linkInto({ ...page, body: entries }, item.id);
-    const note = await patchNote(item, { tags: withTag(item.tags, key) });
+    // The hashtag in the text is the only tag: write #<page> at the end of the comment (or the note text).
+    const note = await patchNote(item, appendPageTag(item, key));
     // The note now carries the page; place its card after the last block.
     setItems((rows) => rows?.map((row) => (row.id === note.id ? note : row)) || rows);
     change(after.body, after.hidden);
@@ -116,8 +117,10 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
 
   async function unlink(item: Highlight) {
     if (!page) return;
-    const after = unlinkFrom({ ...page, body: entries }, item.id, textRefs(item).has(key));
-    await patchNote(item, { tags: withoutTag(item.tags, key) });
+    // Take the hashtag out of his words; only if it survives elsewhere (a book passage) fall back to hiding the card.
+    const removed = removePageTag(item, key);
+    const after = unlinkFrom({ ...page, body: entries }, item.id, removed.stillCarried);
+    await patchNote(item, removed.patch);
     setReleased((ids) => [item.id, ...ids.filter((id) => id !== item.id)]);
     change(after.body, after.hidden, true, after.dismissed);
   }

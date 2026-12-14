@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../server/store";
 import { diffFields, materialize, mergeFields } from "../shared/sync";
-import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, noteRefs, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, type PageEntry, type PageRecord } from "../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, noteRefs, pageId, pageKey, splitBlock, textRefs, unlinkFrom, withTag, withoutTag, appendPageTag, removePageTag, migrateTagsField, type PageEntry, type PageRecord } from "../shared/tagPages";
 import { tagsOf, writing } from "../shared/vault";
 
 const note = (id: string, fields: Record<string, unknown>) => ({ id, bookId: "b1", text: "", ...fields });
@@ -151,5 +151,55 @@ describe("tag pages: dismiss from Unlinked (Not for this page)", () => {
     expect(pruneDismissed(page, linked)).toBeUndefined();
     const stillHidden = [note("n1", { text: "my recipes" })];
     expect(pruneDismissed(page, linkedIds(stillHidden, page))).toEqual(["n1"]);
+  });
+});
+
+describe("hashtag-only tags (v51)", () => {
+  it("the chain writes #page into the comment, on its own last line, and never into a passage", () => {
+    const n = note("n", { text: "a book passage", note: "my thought" });
+    const linked = { ...n, ...appendPageTag(n, "recipes") };
+    expect(linked.note).toBe("my thought\n#recipes");
+    expect(linked.text).toBe("a book passage");
+    expect(noteRefs(linked).has("recipes")).toBe(true);
+    expect(appendPageTag(linked, "recipes")).toEqual(linked);
+    const empty = note("e", {});
+    expect(appendPageTag(empty, "recipes").note).toBe("#recipes");
+  });
+
+  it("an Inbox note with no passage gets the hashtag in its text", () => {
+    const i = idea("i", "Buy rice");
+    expect(appendPageTag(i, "recipes").text).toBe("Buy rice\n#recipes");
+  });
+
+  it("unlinking removes an appended tag whole, and only the # from a circled inline tag", () => {
+    const appended = note("a", { note: "my thought\n#recipes" });
+    const r1 = removePageTag(appended, "recipes");
+    expect({ ...appended, ...r1.patch }.note).toBe("my thought");
+    expect(r1.stillCarried).toBe(false);
+    const inline = idea("q", "build better #habits");
+    const r2 = removePageTag(inline, "habits");
+    expect({ ...inline, ...r2.patch }.text).toBe("build better habits");
+    const photo = idea("p", "Read slowly.\n\n#focus");
+    expect({ ...photo, ...removePageTag(photo, "focus").patch }.text).toBe("Read slowly.");
+  });
+
+  it("deleting a #tag by hand takes the note out of Linked, and it is Unlinked again if it still matches", () => {
+    const linked = note("m", { note: "cook more #recipes" });
+    const page = newPage("recipes");
+    expect(linkedIds([linked], page).has("m")).toBe(true);
+    const edited = { ...linked, note: "cook more recipes" };
+    expect(linkedIds([edited], page).has("m")).toBe(false);
+    expect(keywordMentions([edited], "recipes", linkedIds([edited], page))).toEqual(["m"]);
+  });
+
+  it("migrates the old tags field once, into hashtags in the comment, losing nothing", () => {
+    const n = note("n", { note: "c", tags: ["recipes", "focus"] });
+    const once = migrateTagsField(n)!;
+    expect(once.note).toBe("c\n#recipes\n#focus");
+    expect(once.tags).toBeUndefined();
+    expect(migrateTagsField({ ...n, ...once })).toBeNull();
+    expect(migrateTagsField(note("x", {}))).toBeNull();
+    const already = note("y", { note: "see #recipes", tags: ["recipes"] });
+    expect(migrateTagsField(already)!.note).toBe("see #recipes");
   });
 });

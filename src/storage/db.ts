@@ -3,6 +3,7 @@ import { BIN_MS, INBOX_ID, itemLabel, mergeOneField, nextNoteHistory, type Vault
 import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
+import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
 
@@ -365,6 +366,29 @@ export async function migrateOneField(): Promise<number> {
   for (const row of rows) {
     const before = (await tx.objectStore("highlights").get(row.id)) as Highlight | undefined;
     const next = before && mergeOneField(before);
+    if (!before || !next) continue;
+    await tx.objectStore("highlights").put(next, next.id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", next.id, diffFields(before, next as never, stamp()));
+    changed++;
+  }
+  await tx.done;
+  if (changed) wrote();
+  return changed;
+}
+
+/**
+ * The hashtag in the text is the only tag: notes linked through the old tags field get those written as hashtags
+ * at the end of their comment (or text), and the field is cleared. Saved as a normal edit, so it syncs.
+ */
+export async function migrateTagsField(): Promise<number> {
+  const database = await db();
+  const rows = (await database.getAll("highlights")) as Highlight[];
+  if (!rows.some((row) => migrateTags(row))) return 0;
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  let changed = 0;
+  for (const row of rows) {
+    const before = (await tx.objectStore("highlights").get(row.id)) as Highlight | undefined;
+    const next = before && migrateTags(before);
     if (!before || !next) continue;
     await tx.objectStore("highlights").put(next, next.id);
     await queueFields(tx.objectStore("outbox") as never, "highlight", next.id, diffFields(before, next as never, stamp()));
