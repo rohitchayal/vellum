@@ -89,4 +89,16 @@ describe("page photos read in the background", () => {
     const again = new PageJobs(s, async () => ok(["x"]), 1);
     expect(again.get(job.id)?.state).toBe("queued");
   });
+  it("read but no underlines: the job fails with a reason, keeps the photo, and paste text is offered", async () => {
+    const s = fresh();
+    const jobs = new PageJobs(s, async () => ok([]), 1);
+    const job = jobs.add(jpg, "image/jpeg");
+    await jobs.run();
+    expect(jobs.get(job.id)).toMatchObject({ state: "failed", attempts: 1, error: "No underlines found on this page", unreadable: 1 });
+    expect(s.fileInfo(job.id, "page.jpg")).not.toBeNull();
+    expect(records(s)).toHaveLength(0);
+    expect(jobs.paste(job.id, "Typed #focus")).not.toBeNull();
+    expect(jobs.list()).toEqual([]);
+    expect(records(s)).toHaveLength(1);
+  });
 });

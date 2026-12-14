@@ -130,8 +130,10 @@ export class PageJobs {
     const title = String(body.title || "");
     const author = String(body.author || "");
     const now = Date.now();
-    highlights.forEach((h, i) => { const text = highlightBody(h).trim(); if (text) this.writeNote(text, title, author, now + i); });
-    if (!highlights.length) console.log("[pages] " + job.id + ": no underlines found");
+    let written = 0;
+    highlights.forEach((h, i) => { const text = highlightBody(h).trim(); if (text) { this.writeNote(text, title, author, now + i); written++; } });
+    // Read, but nothing underlined: keep the photo and ask, rather than dropping it silently (Rohit, 14 Dec).
+    if (!written) { this.fail(job, "No underlines found on this page", true); return; }
     this.drop(job);
   }
 
