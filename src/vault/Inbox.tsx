@@ -37,7 +37,7 @@ const newId = () => `n-${Date.now().toString(36)}${Math.random().toString(36).sl
  * `big` shows the three choices (Paste or write, Voice, Photo) as large labelled buttons: the Home capture card
  * and the capture sheet use it. `onKept` hears each kept card with its short confirmation.
  */
-export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel, variant = "inline", sheet }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void; onKept?: (card: Highlight, message: string) => void; onCancel?: () => void; variant?: "inline" | "big"; sheet?: InSheet }) {
+export function InboxComposer({ onAdded, onSaveArticle, onRead, onPages, onKept, onCancel, variant = "inline", sheet }: { onAdded: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string>; onRead?: (card: Highlight) => void; onPages?: (files: File[]) => void; onKept?: (card: Highlight, message: string) => void; onCancel?: () => void; variant?: "inline" | "big"; sheet?: InSheet }) {
   const [openedAt] = useState(timeNow);
   const [open, setOpen] = useState(false);
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
@@ -97,6 +97,13 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
     if (!file || !/^image\//.test(file.type || "image/heic") ) return;
     if (photo) URL.revokeObjectURL(photo.url);
     flushSync(() => { setPhoto({ file, url: URL.createObjectURL(file) }); setPhotoError(""); setOpen(true); });
+  }
+
+  /** Several photos at once go to the page-photos sheet; one photo keeps the preview. */
+  function choosePhotos(files: File[]) {
+    const images = files.filter((file) => /^image\//.test(file.type || "image/heic"));
+    if (images.length > 1 && onPages) { onPages(images); return; }
+    choosePhoto(images[0]);
   }
 
   async function addPhoto(read: boolean) {
@@ -198,12 +205,14 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
           onRead ? (
             <div className="sheet-secondary-row">
               <button type="button" className="sheet-secondary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Keep and read the text"}</button>
+              {onPages ? <button type="button" className="sheet-secondary" data-testid="inbox-photo-pages" disabled={Boolean(busy)} onClick={() => { const file = photo.file; URL.revokeObjectURL(photo.url); setPhoto(null); reset(""); onPages([file]); }}>Read underlines and circles</button> : null}
             </div>
           ) : null
         ) : (
           <div className="inbox-actions">
             <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(photo.url); setPhoto(null); setOpen(false); setNote(""); setPhotoError(""); }}>Cancel</button>
             <button type="button" className="inbox-secondary" data-testid="inbox-photo-keep" disabled={Boolean(busy)} onClick={() => void addPhoto(false)}>{busy === "photo" ? "Keeping…" : "Keep image"}</button>
+            {onPages ? <button type="button" className="inbox-secondary" data-testid="inbox-photo-pages" disabled={Boolean(busy)} onClick={() => { const file = photo.file; URL.revokeObjectURL(photo.url); setPhoto(null); reset(""); onPages([file]); }}>Underlines</button> : null}
             {onRead ? <button type="button" className="inbox-primary" data-testid="inbox-photo-read" disabled={Boolean(busy)} onClick={() => void addPhoto(true)}>{busy === "read" ? "Uploading…" : "Read text"}</button> : null}
           </div>
         )}
@@ -226,7 +235,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
           <button type="button" className="capture-alt-btn" data-testid="inbox-mic" aria-label="Voice: record a voice note" onClick={() => void rec.start()}>{micIcon}<span>Voice</span></button>
           <button type="button" className="capture-alt-btn" data-testid="inbox-photo" aria-label="Photo: add a photo or screenshot" onClick={() => picker.current?.click()}>{photoIcon}<span>Photo</span></button>
         </div>
-        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" multiple hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhotos(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
       </div>
     );
@@ -241,7 +250,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
         </button>
         <button type="button" className="capture-choice" data-testid="inbox-mic" aria-label="Voice: record a voice note" onClick={() => void rec.start()}>{micIcon}<span>Voice</span></button>
         <button type="button" className="capture-choice" data-testid="inbox-photo" aria-label="Photo: add a photo or screenshot" onClick={() => picker.current?.click()}>{photoIcon}<span>Photo</span></button>
-        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" multiple hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhotos(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
       </div>
     );
@@ -258,7 +267,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
         <button type="button" className="inbox-photo" data-testid="inbox-photo" aria-label="Add a photo or screenshot" title="Add a photo or screenshot" onClick={() => picker.current?.click()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>
         </button>
-        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" multiple hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhotos(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}
       </div>
     );
@@ -339,7 +348,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onKept, onCancel
       <div className="inbox-actions">
         <button type="button" className="quiet" onClick={() => { setText(""); setOpen(false); setPeek(null); setKind(null); setNote(""); onCancel?.(); }}>Cancel</button>
         {!text ? <button type="button" className="quiet" data-testid="inbox-photo-open" onClick={() => picker.current?.click()}>Image…</button> : null}
-        <input ref={picker} type="file" accept="image/*,.heic,.heif" hidden onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+        <input ref={picker} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={(event) => { choosePhotos(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {link ? (
           <>
             {peek?.data?.readable ? <button type="button" className="inbox-secondary" data-testid="inbox-article" disabled={Boolean(busy)} onClick={() => void addLink(true)}>{busy === "article" ? "Saving…" : "Save as article"}</button> : null}

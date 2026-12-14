@@ -1,4 +1,5 @@
 import type { Highlight } from "../storage/db";
+import type { PhotoHighlight } from "../../shared/pagePhotos";
 
 export type Scan = { text: string; title: string; author: string; kind: string };
 
@@ -81,6 +82,19 @@ export async function readImage(item: Highlight): Promise<Scan> {
   const data = (await response.json().catch(() => ({}))) as Partial<Scan> & { message?: string };
   if (!response.ok) throw new Error(data.message || "The text could not be read.");
   return { text: data.text || "", title: data.title || "", author: data.author || "", kind: data.kind || "other" };
+}
+
+/** Underlines and circled words on a kept photo of a paper page (one call): one highlight per underline. */
+export async function readMarks(item: Highlight): Promise<{ highlights: PhotoHighlight[]; title: string; author: string }> {
+  let response: Response;
+  try {
+    response = await fetch("/api/scan-marks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: item.id, name: item.image }) });
+  } catch {
+    throw new Error("Reading the page needs a connection.");
+  }
+  const data = (await response.json().catch(() => ({}))) as { highlights?: PhotoHighlight[]; title?: string; author?: string; message?: string };
+  if (!response.ok) throw new Error(data.message || "This page could not be read.");
+  return { highlights: Array.isArray(data.highlights) ? data.highlights : [], title: data.title || "", author: data.author || "" };
 }
 
 /** A JPEG copy of a HEIC original, made on a device that can show it, so laptops can show it too. */

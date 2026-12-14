@@ -152,7 +152,7 @@ export function CaptureButton({ onCapture }: { onCapture: () => void }) {
 }
 
 /** One capture sheet for every way in: Paste or write, Voice, Photo. Kept cards go to the Vault Inbox. */
-export function CaptureSheet({ onClose, onAdded, onKept, onRead, onSaveArticle }: { onClose: () => void; onAdded: (card: Highlight) => void; onKept: (card: Highlight, message: string) => void; onRead: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string> }) {
+export function CaptureSheet({ onClose, onAdded, onKept, onRead, onPages, onSaveArticle }: { onClose: () => void; onPages: (files: File[]) => void; onAdded: (card: Highlight) => void; onKept: (card: Highlight, message: string) => void; onRead: (card: Highlight) => void; onSaveArticle: (url: string) => Promise<string> }) {
   const close = useRef<(() => void) | null>(null);
   const card = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -165,7 +165,7 @@ export function CaptureSheet({ onClose, onAdded, onKept, onRead, onSaveArticle }
   };
   return (
     <Sheet onClose={onClose} label="New capture" testId="capture-sheet" className="capture-panel" closeRef={close}>
-      <InboxComposer variant="big" sheet={sheet} onAdded={onAdded} onKept={(card, message) => { onKept(card, message); onClose(); }} onRead={(card) => { onClose(); onRead(card); }} onSaveArticle={onSaveArticle} />
+      <InboxComposer variant="big" sheet={sheet} onAdded={onAdded} onKept={(card, message) => { onKept(card, message); onClose(); }} onRead={(card) => { onClose(); onRead(card); }} onPages={(files) => { onClose(); onPages(files); }} onSaveArticle={onSaveArticle} />
     </Sheet>
   );
 }

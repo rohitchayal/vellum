@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
 import { EmbedWorker, VectorStore, mountMeaning } from "./meaning";
-import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, summaryResponse, transcribeAudio, VOICE_MAX_BYTES, warm } from "./gemini";
+import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, scanMarks, summaryResponse, transcribeAudio, VOICE_MAX_BYTES, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
 const RATE_LIMIT = Number(process.env.VELLUM_RATE_LIMIT) || 30;
@@ -68,7 +68,7 @@ app.get("/api/health", (c) =>
   c.json({
     ok: true,
     model: MODEL,
-    models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "followup", "freeform", "summary", "ocr"].map((intent) => [intent, routeFor(intent).model])),
+    models: Object.fromEntries(["meaning", "explain", "example", "author-intent", "learn", "followup", "freeform", "summary", "ocr", "marks"].map((intent) => [intent, routeFor(intent).model])),
     companion: keySource() !== "none",
     sync: Boolean(store),
   }),
@@ -124,6 +124,23 @@ app.post("/api/scan", async (c) => {
   if (!info) return c.json({ message: "That image is not on the server yet. Try again after it syncs." }, 404);
   const ext = name.split(".").pop()!.toLowerCase();
   const result = await scanImage(new Uint8Array(readFileSync(info.path)), MIME_OF[ext] || "");
+  return c.json(result.body, result.status as 200);
+});
+
+// A photo of a paper page with underlines and circled words: one call, one highlight per underline.
+app.post("/api/scan-marks", async (c) => {
+  const ip = c.req.header("x-forwarded-for") || "local";
+  if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
+  if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
+  if (!store) return c.json({ message: "Reading images needs the cloud store." }, 503);
+  const body = (await c.req.json().catch(() => null)) as { id?: string; name?: string } | null;
+  const id = String(body?.id || "");
+  const name = String(body?.name || "");
+  if (!ID_NAME.test(id) || !FILE_NAME.test(name)) return c.json({ message: "Which image?" }, 400);
+  const info = store.fileInfo(id, name);
+  if (!info) return c.json({ message: "That image is not on the server yet. Try again after it syncs." }, 404);
+  const ext = name.split(".").pop()!.toLowerCase();
+  const result = await scanMarks(new Uint8Array(readFileSync(info.path)), MIME_OF[ext] || "");
   return c.json(result.body, result.status as 200);
 });
 

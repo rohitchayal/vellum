@@ -1,3 +1,4 @@
+import { highlightsFrom, parsePageMarks } from "../shared/pagePhotos";
 import { Agent, fetch as undiciFetch } from "undici";
 import { INTENTS, type Intent } from "../shared/chips";
 import {
@@ -50,7 +51,7 @@ export function parseRoutes(spec: string | undefined, fallback: Route = { model:
  * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
  * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
  */
-export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL,transcribe=gemini-3.5-flash-lite:MINIMAL";
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL,marks=gemini-3.6-flash:LOW,transcribe=gemini-3.5-flash-lite:MINIMAL";
 const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
 export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
 
@@ -87,12 +88,12 @@ function generationConfig(temperature: number, maxOutputTokens: number, thinking
 const noThinking = new Set<string>();
 
 /** POST to Gemini; if the model rejects the thinking setting, retry once without it. */
-async function callGemini(route: Route, path: string, key: string, body: Record<string, unknown>, temperature: number, maxOutputTokens: number): Promise<Response> {
+async function callGemini(route: Route, path: string, key: string, body: Record<string, unknown>, temperature: number, maxOutputTokens: number, extraConfig: Record<string, unknown> = {}): Promise<Response> {
   const send = async (thinking: string) => (await undiciFetch(`${ORIGIN}/v1beta/models/${encodeURIComponent(route.model)}:${path}`, {
     method: "POST",
     dispatcher,
     headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ ...body, generationConfig: generationConfig(temperature, maxOutputTokens, thinking) }),
+    body: JSON.stringify({ ...body, generationConfig: { ...generationConfig(temperature, maxOutputTokens, thinking), ...extraConfig } }),
   })) as unknown as Response;
   warmedAt = Date.now();
   const first = await send(noThinking.has(route.model) ? "off" : route.thinking);
@@ -444,6 +445,61 @@ export async function scanImage(bytes: Uint8Array, mime: string): Promise<{ stat
     return { status: 200, body: { ...parseScan(textOf(data)), ...usage, model: route.model } };
   } catch {
     return { status: 502, body: { message: "The text could not be read just now. Try again in a moment." } };
+  }
+}
+
+
+/**
+ * Photos of paper book pages with pencil or pen marks: each continuous underline is one highlight; a word circled
+ * inside an underline is its tag; a circle in the margin with arrows tags the underlines the arrows leave from.
+ */
+export const MARKS_PROMPT = [
+  "VELLUM_MARKS. This is a photo of a PAPER book page that a reader has marked by hand with a pen or pencil. Find the reader's marks and report them as JSON. The printed text is not the point: only underlined passages, circled words and margin handwriting matter.",
+  "UNDERLINES. Every separate continuous underline is its own entry in underlines, even two underlines in the same paragraph or ones with the same word circled. Never merge underlines. A double underline is just an underline. An underline that runs on to the next line is still one entry. Give the entries in reading order (top to bottom, then left to right) with ids u1, u2, u3...",
+  "For each underline, text is the printed words under the line, transcribed exactly as printed, in one line, with the end-of-line hyphenation undone. Include the full underlined passage from its first to its last underlined word, no more and no less. Never add, fix or paraphrase words, and never include printed text that is not underlined. Skip a line you cannot read; if nothing is underlined, underlines is [].",
+  "CIRCLED WORDS INSIDE AN UNDERLINE. When the reader circled a word or short phrase that sits inside an underlined passage (the circle is drawn on the underlined sentence itself), put it in that underline's circled_words, written exactly as it is printed in the sentence (a phrase of two or three words is allowed). It stays in text as well. A circled word is a tag.",
+  "MARGIN CIRCLES. When the reader wrote a word in the margin or in the white space and circled it, and drew an arrow or a line from one or more underlines to that circle, add one entry to margin_circles with word (the handwriting inside the circle, lower case unless it is a name) and underline_ids (the ids of EVERY underline an arrow leaves from; several arrows to the same circle mean several ids). Do not use margin_circles for a circle that has no arrow, and never guess an arrow that is not drawn.",
+  "LOOSE CIRCLES. A circled word that is neither inside an underlined passage nor joined to one by an arrow goes in loose_circles with word and nearest_underline_id (the id of the closest underline, or \"\" if there is no underline nearby). If the circled word is printed text that is not underlined, still use loose_circles.",
+  "COMMENTS. Handwriting in the margin or between lines that is NOT a circled tag (a remark, a question, an exclamation, a star with words) and clearly belongs to one underline goes in that underline's comment, transcribed exactly. Handwriting with no underline to belong to is ignored. Do not describe drawings.",
+  "If the page shows which book it is from (a running header, a title page), give title and author; never guess from the content alone. Use \"\" when unknown. Ignore page numbers, running headers, shadows, the edge of the page, fingers and the table.",
+  "Reply with JSON only, no commentary: {\"underlines\": [{\"id\": string, \"text\": string, \"circled_words\": string[], \"comment\": string}], \"margin_circles\": [{\"word\": string, \"underline_ids\": string[]}], \"loose_circles\": [{\"word\": string, \"nearest_underline_id\": string}], \"title\": string, \"author\": string}.",
+].join(" ");
+
+const S = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra });
+const MARKS_SCHEMA = S("OBJECT", {
+  properties: {
+    underlines: S("ARRAY", { items: S("OBJECT", { properties: { id: S("STRING"), text: S("STRING"), circled_words: S("ARRAY", { items: S("STRING") }), comment: S("STRING") }, required: ["id", "text", "circled_words", "comment"] }) }),
+    margin_circles: S("ARRAY", { items: S("OBJECT", { properties: { word: S("STRING"), underline_ids: S("ARRAY", { items: S("STRING") }) }, required: ["word", "underline_ids"] }) }),
+    loose_circles: S("ARRAY", { items: S("OBJECT", { properties: { word: S("STRING"), nearest_underline_id: S("STRING") }, required: ["word", "nearest_underline_id"] }) }),
+    title: S("STRING"),
+    author: S("STRING"),
+  },
+  required: ["underlines", "margin_circles", "loose_circles", "title", "author"],
+});
+
+/** One photo of a marked page: one call, structured JSON, merged into one highlight per underline (shared/pagePhotos). */
+export async function scanMarks(bytes: Uint8Array, mime: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!SCAN_TYPES.has(mime)) return { status: 415, body: { message: "That kind of image cannot be read (JPEG, PNG, WebP or HEIC)." } };
+  if (bytes.length > SCAN_MAX_BYTES) return { status: 413, body: { message: "That image is too large to read (7 MB at most)." } };
+  const key = scanKey();
+  if (!key) return { status: 503, body: { message: "AI not configured." } };
+  const route = routeFor("marks");
+  const t0 = Date.now();
+  try {
+    const response = await callGemini(route, "generateContent", key, {
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: Buffer.from(bytes).toString("base64") } }, { text: MARKS_PROMPT }] }],
+    }, 0, 8000, { responseMimeType: "application/json", responseSchema: MARKS_SCHEMA });
+    if (!response.ok) {
+      console.warn("[ai] marks HTTP " + response.status + ": " + errorMessage(await response.clone().text().catch(() => "")));
+      return { status: 502, body: { message: "This page could not be read just now." } };
+    }
+    const data = (await response.json()) as GeminiChunk;
+    const usage: Usage = { ...usageOf(data.usageMetadata), totalMs: Date.now() - t0 };
+    log("marks", route.model, 0, usage);
+    const page = parsePageMarks(textOf(data));
+    return { status: 200, body: { highlights: highlightsFrom(page), title: page.title, author: page.author, ...usage, model: route.model } };
+  } catch {
+    return { status: 502, body: { message: "This page could not be read just now." } };
   }
 }
 

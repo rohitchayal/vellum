@@ -13,6 +13,7 @@ import { importArticle } from "./library/importArticle";
 import { WaitingBook } from "./library/WaitingBook";
 const AddPage = lazy(() => import("./library/AddPage").then((mod) => ({ default: mod.AddPage })));
 import { InboxComposer } from "./vault/Inbox";
+import { PagePhotosSheet } from "./vault/PagePhotosSheet";
 import { ShortcutPage } from "./vault/ShortcutPage";
 import { PagesList, TagPage } from "./vault/TagPage";
 import { CaptureSheet, CommandPalette, LAPTOP_ITEMS, SideNav, TabBar, useHideFab, useLaptopShortcuts, usePadNav, usePhoneLayout, type NavPlace } from "./shell/Nav";
@@ -120,6 +121,8 @@ function Screens() {
     toastTimer.current = window.setTimeout(() => setToast(""), 2600);
   };
   // "Read text" on a new photo: the Vault opens with the passage picker for it.
+  // Photos of paper pages: the sheet reads the underlines and circles, then shows a review list.
+  const [pagePhotos, setPagePhotos] = useState<File[] | null>(null);
   const readPhoto = (card: Highlight) => go(`/vault?scan=${encodeURIComponent(card.id)}`);
 
   // Settings apply at once; the write to IndexedDB is coalesced (a slider sends many changes).
@@ -211,7 +214,8 @@ function Screens() {
       {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
       {phone && !capturing && !hideFab ? <TabBar active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
-      {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onSaveArticle={saveArticle} /> : null}
+      {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onPages={setPagePhotos} onSaveArticle={saveArticle} /> : null}
+      {pagePhotos ? <PagePhotosSheet files={pagePhotos} onClose={() => setPagePhotos(null)} onSaved={(cards, message) => { cards.forEach(captured); kept(cards[0], message); setPagePhotos(null); }} /> : null}
       {palette ? <CommandPalette open onClose={() => setPalette(false)} go={(path) => { setPalette(false); go(path); }} onCapture={() => { setPalette(false); setCapturing(true); }} /> : null}
       {toast ? <p className="capture-toast" role="status" data-testid="capture-toast">{toast}</p> : null}
     </div>
@@ -262,7 +266,7 @@ function Screens() {
       onVault={pad || phone || laptop ? undefined : () => go("/vault")}
       onOpenSettings={phone ? () => go("/settings") : undefined}
       // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
-      capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onSaveArticle={saveArticle} />}
+      capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onPages={setPagePhotos} onSaveArticle={saveArticle} />}
       books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
     />,
   );

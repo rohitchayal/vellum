@@ -12,6 +12,22 @@ const SCAN = {
   kind: "book",
 };
 let lastScan = null;
+// Photos of marked paper pages: underlines with a circled word in the sentence, a margin circle with arrows, a margin remark.
+const MARKS = [
+  { underlines: [
+    { id: "u1", text: "Habits are built one small decision at a time, and no decision is ever too small.", circled_words: ["habits"], comment: "" },
+    { id: "u2", text: "Attention is the rarest and purest form of generosity.", circled_words: [], comment: "" },
+    { id: "u3", text: "Slow reading is a form of listening, and listening is a form of love.", circled_words: [], comment: "re-read this!" },
+  ], margin_circles: [{ word: "Focus", underline_ids: ["u2", "u3"] }], loose_circles: [], title: "On Reading Slowly", author: "Ada Marlow" },
+  { underlines: [
+    { id: "u1", text: "A system is more than the sum of its parts; it is the pattern of how they connect.", circled_words: ["system"], comment: "" },
+    { id: "u2", text: "Habits compound the way interest does.", circled_words: ["Habits"], comment: "" },
+  ], margin_circles: [], loose_circles: [], title: "", author: "" },
+  { underlines: [{ id: "u1", text: "The margins fill with questions, the pages with small arguments.", circled_words: [], comment: "" }], margin_circles: [{ word: "margins", underline_ids: ["u1"] }], loose_circles: [], title: "", author: "" },
+];
+let marksCount = 0;
+let marksFailAt = 0;
+const marksDelay = Number(process.env.FAKE_MARKS_DELAY_MS || 0);
 let scanCount = 0;
 // Voice notes (feature 6): a fixed transcript, with a tag and a link as the prompt asks for them.
 const TRANSCRIPT = "Margins are where the book argues back. #attention\n\nCompare this with [[The Quiet Art of Attention]] later.";
@@ -68,6 +84,7 @@ createServer((req, res) => {
   req.on("data", (chunk) => { body += chunk; });
   req.on("end", () => {
     if (req.url === "/__voice-text") { transcript = body || TRANSCRIPT; res.writeHead(204); res.end(); return; }
+    if (req.url === "/__marks-fail-at") { marksFailAt = Number(body) || 0; marksCount = 0; res.writeHead(204); res.end(); return; }
     if (req.url === "/__embed-reset") { embedDocs = 0; embedQueries = 0; res.writeHead(204); res.end(); return; }
     if (req.url.includes(":batchEmbedContents")) {
       const requests = JSON.parse(body).requests || [];
@@ -103,6 +120,17 @@ createServer((req, res) => {
       lastVoice = { count: voiceCount, mimeType: part.inlineData.mimeType, bytes: Buffer.from(part.inlineData.data, "base64").length, key: req.headers["x-goog-api-key"] === "fake-test-key" };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: transcript }] } }], usageMetadata: { promptTokenCount: 96 + 3 * 32, candidatesTokenCount: 24 } }));
+      return;
+    }
+    if (body.includes("VELLUM_MARKS")) {
+      // Photos of marked paper pages: a fixed reading per call (3 cycles), a slow answer, and an optional failure (POST /__marks-fail-at with the call number).
+      marksCount += 1;
+      const n = marksCount;
+      setTimeout(() => {
+        if (n === marksFailAt) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: "fake failure" } })); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(MARKS[(n - 1) % MARKS.length]) }] } }], usageMetadata: { promptTokenCount: 1500, candidatesTokenCount: 120 } }));
+      }, marksDelay);
       return;
     }
     if (body.includes("VELLUM_SCAN")) {

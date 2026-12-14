@@ -44,6 +44,8 @@ export type VaultItem = {
   preview?: string;
   /** What the image says (read once, on tap); kept so the passage can be picked again without another call. */
   scan?: { text: string; title: string; author: string; kind: string };
+  /** A highlight read off a paper-page photo: the Inbox image card that holds the original photo. */
+  photoId?: string;
   /** The book or work a quote is from (e.g. read off a page photo's running header). */
   work?: string;
   /** Sent from outside the app (the capture key's label, e.g. "iPhone"). */
