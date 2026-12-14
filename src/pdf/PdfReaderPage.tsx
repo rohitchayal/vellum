@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./pdf.css";
 import { Dimmer } from "../display";
+import { ReadingTime, type ReadingPlace } from "../reader/ReadingTime";
+import { getMeta, setMeta } from "../storage/db";
 import { SyncStatus } from "../sync/SyncStatus";
 import { Sheet, SheetHeader, closeIcon } from "../shell/sheet";
 import { deleteHighlight, getBook, getHighlight, listHighlights, patchBook, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
@@ -99,6 +101,8 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
   }
   const placeRef = useRef<{ locator?: Locator; progress: number }>({ locator: book.locator, progress: book.progress || 0 });
   const outlineRef = useRef<OutlineEntry[]>([]);
+  /** Words on each page, counted once in the background after the first paint and kept on this device. */
+  const [pageWords, setPageWords] = useState<number[] | null>(null);
   const night = THEMES[prefs.theme]?.night || false;
 
   // ---- open ----
@@ -151,6 +155,8 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
         void completePdf(bookRef.current, doc).then((next) => { if (next && !gone) onBook(next); }).catch(() => undefined);
         void readOutline(doc).then((entries) => { if (!gone) { outlineRef.current = entries; setOutline(entries); } }).catch(() => setOutline([]));
       }, 600);
+      // Reading time: word counts per page, after opening, a few pages at a time so nothing waits on them.
+      window.setTimeout(() => { if (!gone) void countWords(doc, () => gone); }, 1500);
     })();
     return () => {
       gone = true;
@@ -234,6 +240,41 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
     return () => { flush(); document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", flush); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function countWords(doc: PDFDocumentProxy, gone: () => boolean) {
+    const key = "pdf-words:" + book.id;
+    const kept = await getMeta<number[]>(key).catch(() => undefined);
+    if (kept && kept.length === doc.numPages) { if (!gone()) setPageWords(kept); return; }
+    const counts: number[] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (gone()) return;
+      try {
+        const content = await (await doc.getPage(i)).getTextContent();
+        const text = content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
+        counts.push((text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length);
+      } catch { counts.push(0); }
+      if (i % 8 === 0) await new Promise((done) => window.setTimeout(done, 0));
+    }
+    if (gone()) return;
+    setPageWords(counts);
+    void setMeta(key, counts).catch(() => undefined);
+  }
+
+  function readingPlace(): ReadingPlace | null {
+    if (!pageWords || !pageWords.length) return null;
+    const total = pageWords.reduce((a, b) => a + b, 0);
+    if (!total) return null;
+    const page = Math.min(place.page, pageWords.length - 1);
+    const here = pageWords.slice(0, page).reduce((a, b) => a + b, 0) + (place.fraction || 0) * pageWords[page];
+    const entries = outline || [];
+    let chapterLeft: number | null = null;
+    if (entries.length) {
+      const next = entries.find((entry) => entry.page > page);
+      const end = next ? pageWords.slice(0, Math.min(next.page, pageWords.length)).reduce((a, b) => a + b, 0) : total;
+      chapterLeft = Math.max(0, end - here);
+    }
+    return { words: here, bookLeft: Math.max(0, total - here), chapterLeft, tick: page };
+  }
 
   function sectionAt(page: number): string {
     let title = "";
@@ -413,6 +454,7 @@ export function PdfReaderPage({ book, jump, onBack, settings, prefs, onSettings,
           <button className="pdf-zoom-chip" data-testid="pdf-zoom-chip" onClick={() => viewRef.current?.setZoom(1)} aria-label="Fit the page">{Math.round(zoom * 100)}% · Fit</button>
         ) : null}
       </div>
+      <ReadingTime ready={status.state === "ready"} place={readingPlace()} />
       <footer className={`reader-foot pdf-foot${chrome ? " shown" : ""}`}>
         {chrome && pageCount > 1 ? (
           <input className="pdf-scrub" type="range" min={1} max={pageCount} step={1} value={shownPage + 1} aria-label="Page" data-testid="pdf-scrub"

@@ -42,6 +42,8 @@ import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
 import { Dimmer, setDisplay, useDisplay } from "../display";
+import { ReadingTime, type ReadingPlace } from "./ReadingTime";
+import { wordsOf } from "../../shared/readingTime";
 import {
   layoutFrame,
   offsetsOf,
@@ -2903,6 +2905,27 @@ export function ReaderPage({
     },
   };
 
+  /**
+   * Reading time: words read and left, from the spine's character counts (already stored, so nothing is parsed on open).
+   * A chapter runs from one Contents entry's file to the next entry's file; without Contents, a file is a chapter.
+   */
+  function readingPlace(): ReadingPlace | null {
+    if (!ready) return null;
+    const spine = book.spine;
+    const total = spine.reduce((sum, item) => sum + item.chars, 0);
+    if (!total) return null;
+    const index = Math.min(spineIndex, spine.length - 1);
+    const before = spine.slice(0, index).reduce((sum, item) => sum + item.chars, 0);
+    const here = article ? Math.round(scrolled * total) : before + offsetAt(page, pages);
+    const starts = [...new Set((book.toc.length ? book.toc.map((item) => item.spineIndex) : spine.map((_, i) => i)))].filter((i) => i >= 0 && i < spine.length).sort((a, b) => a - b);
+    let chapterEnd = total;
+    if (!article) {
+      const next = starts.find((start) => start > index);
+      if (next !== undefined) chapterEnd = spine.slice(0, next).reduce((sum, item) => sum + item.chars, 0);
+    }
+    return { words: wordsOf(here), bookLeft: wordsOf(total - here), chapterLeft: wordsOf(Math.max(here, chapterEnd) - here), tick: article ? Math.round(scrolled * 400) : page + index * 1000 };
+  }
+
   void marginTick;
   const marginNotes = highlightsOpen ? marginNotesList() : [];
   const marginCount = ready ? marginInk.current.countIn(spineIndex) : 0;
@@ -2992,6 +3015,7 @@ export function ReaderPage({
           onText={() => setMarginSetupOpen((open) => !open)}
         />
       ) : null}
+      <ReadingTime ready={ready} place={readingPlace()} />
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
         <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
         <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>

@@ -1953,3 +1953,8 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .tp-hidden { margin-top: 14px; }
 .tp-hidden-toggle { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .875rem; font-weight: 540; cursor: pointer; touch-action: manipulation; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
 .tp-card.dismissed { opacity: .78; }
+
+/* Kindle-style reading time: a small strip at the very bottom centre, over the footer's centre; nothing moves. */
+.reading-time { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom); transform: translateX(-50%); z-index: 4; width: min(56%, 260px); height: 40px; padding: 0 8px 4px; border: 0; background: none; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.reading-time span { font-size: 0.75rem; line-height: 1.2; letter-spacing: 0.01em; color: var(--muted); opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.reader { position: relative; }
