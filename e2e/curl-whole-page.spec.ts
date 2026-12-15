@@ -49,3 +49,22 @@ test("the curl turns the heading and footer with the page", async ({ page }, inf
     expect(await page.evaluate(() => document.querySelector(".reader")!.classList.contains("page-curling"))).toBe(false);
   }
 });
+
+test("footer shows the reading-time text with no progress line", async ({ page }, info) => {
+  test.skip(!/iphone/.test(info.project.name), "iPhone shot");
+  await mockAi(page);
+  await page.goto("/");
+  await page.setInputFiles("input[type=file]", ["e2e/fixtures/curl-book.epub"]);
+  await openBook(page, "Curl Book");
+  await page.waitForTimeout(3800);
+  await page.locator(".reading-time").click();
+  await page.waitForTimeout(600);
+  await expect(page.getByTestId("reading-time")).toContainText(/left/);
+  await expect(page.locator(".reader-foot .meter")).toHaveCount(0);
+  await expect(page.getByTestId("page-label")).toBeVisible();
+  await page.screenshot({ path: "../page-curl-shots/footer-no-bar.png" });
+  await page.locator(".reading-time").click();
+  await expect(page.getByTestId("reading-time")).toHaveAttribute("data-mode", "book");
+  await page.locator(".reading-time").click();
+  await expect(page.getByTestId("reading-time")).toHaveAttribute("data-mode", "hidden");
+});

@@ -3044,7 +3044,6 @@ export function ReaderPage({
       ) : null}
       <ReadingTime ready={ready} place={readingPlace()} />
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
-        <div className="meter" data-testid="progress"><i style={{ width: `${Math.max(2, Math.round((article ? scrolled : (page + 1) / pages) * 100))}%` }} /></div>
         <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>
       </footer>
       {noteSheet ? <div className="note-backdrop" data-testid="note-backdrop" aria-hidden="true" /> : null}
