@@ -1041,10 +1041,19 @@ export function ReaderPage({
     const frame = frameRef.current;
     const clip = peekClipRef.current;
     if (!frame || !clip) return;
-    clip.style.left = `${frame.offsetLeft}px`;
-    clip.style.top = `${frame.offsetTop}px`;
-    clip.style.width = `${frame.offsetWidth}px`;
-    clip.style.height = `${frame.offsetHeight}px`;
+    // The box is the whole page on screen (running head to footer, margin to margin), so a curl turns all of it;
+    // the page frames sit inside it where the real frame is.
+    const wrap = frame.parentElement as HTMLElement;
+    const host = (wrap.closest(".reader") as HTMLElement | null) || wrap;
+    const wr = wrap.getBoundingClientRect();
+    const hr = host.getBoundingClientRect();
+    const fr = frame.getBoundingClientRect();
+    clip.style.left = "0px";
+    clip.style.top = `${Math.round(hr.top - wr.top)}px`;
+    clip.style.width = `${wrap.clientWidth}px`;
+    clip.style.height = `${Math.round(hr.height)}px`;
+    clip.style.setProperty("--peek-x", `${Math.round(fr.left - wr.left)}px`);
+    clip.style.setProperty("--peek-y", `${Math.round(fr.top - hr.top)}px`);
     // The peek frames keep the page's exact size whatever box holds them (the curl's window is wider).
     clip.style.setProperty("--peek-w", `${frame.offsetWidth}px`);
     clip.style.setProperty("--peek-h", `${frame.offsetHeight}px`);
@@ -1618,7 +1627,25 @@ export function ReaderPage({
       const win = peekWinRef.current;
       if (!win) return false;
       live.current.showPeek(other);
-      const curl = startCurl({ win, page: other, dir, fx, paper, night: Boolean(theme?.night), width: frame.clientWidth, height: frame.clientHeight });
+      // The running head and the reading-time footer turn with the page: copies ride on the turning sheet.
+      const box = peekClipRef.current!;
+      const host = box.closest(".reader") as HTMLElement | null;
+      let extra = win.querySelector<HTMLElement>(":scope > .curl-chrome");
+      if (!extra) { extra = document.createElement("div"); extra.className = "curl-chrome"; win.appendChild(extra); }
+      extra.textContent = "";
+      const br = box.getBoundingClientRect();
+      for (const el of host ? Array.from(host.querySelectorAll<HTMLElement>(":scope > .running-head, :scope > .reading-time, :scope > .reader-foot")) : []) {
+        const r = el.getBoundingClientRect();
+        const copy = el.cloneNode(true) as HTMLElement;
+        copy.removeAttribute("data-testid");
+        // The page number on the sheet underneath is that page's own.
+        for (const n of Array.from(copy.querySelectorAll<HTMLElement>("[data-testid]"))) n.removeAttribute("data-testid");
+        const num = copy.querySelector<HTMLElement>(".page-label");
+        if (num && !article) num.textContent = within ? `Page ${next + 1}` : "";
+        copy.style.cssText = `left:${r.left - br.left}px;top:${r.top - br.top}px;width:${r.width}px;height:${r.height}px;right:auto;bottom:auto;transform:none;z-index:auto`;
+        extra.appendChild(copy);
+      }
+      const curl = startCurl({ win, page: other, extra, host, dir, fx, paper, night: Boolean(theme?.night), width: box.clientWidth, height: box.clientHeight });
       curling = { curl, dir, within, next, other };
       return true;
     };

@@ -18,6 +18,10 @@ export type CurlSetup = {
   /** The clipping window (inside a box over the page with overflow hidden) and the page frame inside it. */
   win: HTMLElement;
   page: HTMLElement;
+  /** Copies of the running head and footer, moved with `page` (the whole page turns, not just its text). */
+  extra?: HTMLElement;
+  /** The reader: its own head and footer go under the page box while the curl runs. */
+  host?: HTMLElement | null;
   /** 1: the current page turns away (forward). -1: the previous page comes back over the current one. */
   dir: 1 | -1;
   /** A box over the page (same size and place) holding the back and the shadows. */
@@ -72,6 +76,8 @@ export function startCurl(s: CurlSetup): Curl {
     : `linear-gradient(to right, rgba(0,0,0,.13) 0%, rgba(255,255,255,.22) 45%, rgba(0,0,0,.07) 86%, rgba(0,0,0,.24) 100%), ${s.paper}`;
   fx.classList.add("on");
   win.classList.add("curling");
+  win.style.background = s.paper;
+  s.host?.classList.add("page-curling");
   const rest = dir > 0 ? W : -W;
   const turned = dir > 0 ? -W : W;
   let E = rest;
@@ -90,7 +96,9 @@ export function startCurl(s: CurlSetup): Curl {
     // The fold line through (F, H/2). The window's left edge (forward) or right edge (back) lies on it.
     const along = dir > 0 ? 0 : -wide;
     win.style.transform = `translate(${f(F)}px,${f(H / 2)}px) rotate(${f(deg)}deg) translate(${along}px,${f(-tall / 2)}px)`;
-    page.style.transform = `translate(${-along}px,${f(tall / 2)}px) rotate(${f(-deg)}deg) translate(${f(-F)}px,${f(-H / 2)}px)`;
+    const pt = `translate(${-along}px,${f(tall / 2)}px) rotate(${f(-deg)}deg) translate(${f(-F)}px,${f(-H / 2)}px)`;
+    page.style.transform = pt;
+    if (s.extra) s.extra.style.transform = pt;
     const show = lifted > 0.5 && F > 0.5;
     const backW = Math.max(0, Math.min(lifted, F - Math.max(E, -W)));
     // Every shading layer is placed with its own rotation about the fold's middle.
@@ -111,6 +119,9 @@ export function startCurl(s: CurlSetup): Curl {
     win.classList.remove("curling");
     win.style.transform = "";
     page.style.transform = "";
+    win.style.background = "";
+    s.host?.classList.remove("page-curling");
+    if (s.extra) { s.extra.style.transform = ""; s.extra.textContent = ""; }
     for (const el of [back, shade, cast]) { el.style.opacity = "0"; el.style.transform = ""; }
   };
 

@@ -1852,7 +1852,8 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .curl-shade { background: linear-gradient(to right, rgba(0,0,0,.26), rgba(0,0,0,0)); }
 .curl-cast { background: linear-gradient(to left, rgba(0,0,0,.16), rgba(0,0,0,0)); }
 /* The whole page turns: the reader's own head and footer go under the page box, and copies ride on the turning sheet. */
-.reader.page-curling > .running-head, .reader.page-curling > .reading-time { z-index: -1; }
+.reader.page-curling > .running-head, .reader.page-curling > .reading-time, .reader.page-curling > .reader-foot { position: relative; z-index: -1; }
+.reader.page-curling > .running-head, .reader.page-curling > .reading-time { position: absolute; }
 .curl-chrome { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none; }
 .peek-win:not(.curling) > .curl-chrome { display: none; }
 .curl-chrome > * { position: absolute; margin: 0; }
