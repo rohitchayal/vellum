@@ -562,8 +562,8 @@ p, h1, h2 { margin: 0; }
 .reader-body { margin-top: var(--bar-h); }
 .running-head { position: absolute; z-index: 1; left: 0; right: 0; top: env(safe-area-inset-top); height: var(--bar-h); display: flex; align-items: center; justify-content: center; padding: 0 64px; font-family: Newsreader, Georgia, serif; font-style: italic; font-size: 0.875rem; color: var(--muted); opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 /* The footer progress line is gone (Rohit, 2026-12-15): only the reading-time text and the page number stay. */
-.reader > .reader-foot .page-label { margin-left: auto; }
-.reader > .reader-foot:not(.shown) .page-label { opacity: .55; }
+.reader-foot .page-label { margin-left: auto; }
+.reader-foot:not(.shown) .page-label { opacity: .55; }
 .drawer { top: calc(env(safe-area-inset-top) + var(--bar-h) + 6px); }
 .settings { top: calc(env(safe-area-inset-top) + var(--bar-h) + 4px); }
 @media (max-width: 800px) {
@@ -1961,7 +1961,8 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .tp-card.dismissed { opacity: .78; }
 
 /* Kindle-style reading time: a small strip at the very bottom centre, over the footer's centre; nothing moves. */
-.reading-time { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom); transform: translateX(-50%); z-index: 4; width: min(56%, 260px); height: 40px; padding: 0 8px 4px; border: 0; background: none; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* Same 42px row as the footer, text centred: the reading time and the page number share one middle line. */
+.reading-time { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom); transform: translateX(-50%); z-index: 4; width: min(56%, 260px); height: 42px; padding: 0 8px; border: 0; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .reading-time span { font-size: 0.75rem; line-height: 1.2; letter-spacing: 0.01em; color: var(--muted); opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reader { position: relative; }
 
