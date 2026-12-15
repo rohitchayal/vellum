@@ -3,6 +3,11 @@ import { youtubeId, youtubeStart } from "../../shared/video";
 import "./video.css";
 
 const ORIGIN = "https://www.youtube-nocookie.com";
+/** Position and size of the floating player, kept for this session (not saved). */
+const memory: { pos: { x: number; y: number } | null; width: number | null } = { pos: null, width: null };
+const BAR = 34;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
 const send = (frame: HTMLIFrameElement | null, message: object) => frame?.contentWindow?.postMessage(JSON.stringify(message), ORIGIN);
 
 /**
@@ -20,7 +25,10 @@ export function VideoBlock({ url }: { url: string }) {
   const [engaged, setEngaged] = useState(false);
   const [visible, setVisible] = useState(true);
   const [dismissed, setDismissed] = useState(false);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPosState] = useState<{ x: number; y: number } | null>(memory.pos);
+  const [width, setWidthState] = useState<number | null>(memory.width);
+  const setPos = (p: { x: number; y: number }) => { memory.pos = p; setPosState(p); };
+  const setWidth = (w: number) => { memory.width = w; setWidthState(w); };
   const floating = engaged && !visible && !dismissed;
 
   // While a player floats, the iPhone "page steps back behind a sheet" effect is off: a transform on the page would trap
@@ -64,28 +72,64 @@ export function VideoBlock({ url }: { url: string }) {
     return () => { window.removeEventListener("message", onMessage); window.removeEventListener("vellum:video-playing", onOther); };
   }, []);
 
-  function drag(event: React.PointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("button")) return;
-    const box = (event.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-    const dx = event.clientX - box.left;
-    const dy = event.clientY - box.top;
-    const move = (e: PointerEvent) => setPos({ x: Math.max(4, Math.min(window.innerWidth - box.width - 4, e.clientX - dx)), y: Math.max(4, Math.min(window.innerHeight - box.height - 4, e.clientY - dy)) });
+  const sizeOf = (box: DOMRect) => ({ w: box.width, h: box.height });
+  function track(move: (e: PointerEvent) => void) {
     const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
   }
 
+  function drag(event: React.PointerEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest("button")) return;
+    event.preventDefault();
+    const el = event.currentTarget.closest(".yt-frame") as HTMLElement;
+    const { w, h } = sizeOf(el.getBoundingClientRect());
+    const dx = event.clientX - el.getBoundingClientRect().left;
+    const dy = event.clientY - el.getBoundingClientRect().top;
+    track((e) => setPos({ x: clamp(e.clientX - dx, 4, window.innerWidth - w - 4), y: clamp(e.clientY - dy, 4, window.innerHeight - h - 4) }));
+  }
+
+  function resize(event: React.PointerEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget.closest(".yt-frame") as HTMLElement;
+    const box = el.getBoundingClientRect();
+    const x0 = event.clientX;
+    const w0 = box.width;
+    const growLeft = box.left + box.width / 2 > window.innerWidth / 2;
+    track((e) => {
+      const max = Math.min(window.innerWidth - 8, (window.innerHeight - BAR - 8) * 16 / 9);
+      const w = clamp(w0 + (growLeft ? x0 - e.clientX : e.clientX - x0), Math.min(180, max), max);
+      setWidth(w);
+      const h = w * 9 / 16 + BAR;
+      const left = growLeft ? box.right - w : box.left;
+      setPos({ x: clamp(left, 4, window.innerWidth - w - 4), y: clamp(box.top, 4, window.innerHeight - h - 4) });
+    });
+  }
+
+  // Keep it on screen when the window or the keyboard changes size.
+  useEffect(() => {
+    const onResize = () => {
+      if (!memory.pos) return;
+      const w = memory.width || 250;
+      const h = w * 9 / 16 + BAR;
+      setPos({ x: clamp(memory.pos.x, 4, Math.max(4, window.innerWidth - w - 4)), y: clamp(memory.pos.y, 4, Math.max(4, window.innerHeight - h - 4)) });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   if (!id) return null;
   const start = youtubeStart(url);
   const src = ORIGIN + "/embed/" + id + "?playsinline=1&autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=" + encodeURIComponent(window.location.origin) + (start ? "&start=" + start : "");
   return (
     <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
-      <div className={floating ? "yt-frame float" : "yt-frame"} style={floating && pos ? { left: pos.x, top: pos.y, right: "auto" } : undefined} data-testid={floating ? "video-float" : undefined}>
+      <div className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
         {floating ? (
           <div className="yt-bar" onPointerDown={drag}>
             <svg viewBox="0 0 24 24" aria-hidden="true" className="yt-grip"><circle cx="9" cy="8" r="1.6" /><circle cx="15" cy="8" r="1.6" /><circle cx="9" cy="14" r="1.6" /><circle cx="15" cy="14" r="1.6" /></svg>
-            <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => setDismissed(true)}>
+            <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => { setPosState(memory.pos); setDismissed(true); }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
           </div>
@@ -99,8 +143,20 @@ export function VideoBlock({ url }: { url: string }) {
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M10 8l6 4-6 4z" /></svg>
             </button>
           )}
+          {floating ? <div className="yt-draglayer" aria-hidden="true" /> : null}
         </div>
+        {floating ? <div className="yt-resize" data-testid="video-float-resize" role="presentation" aria-label="Resize the small player" onPointerDown={resize}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10 10 20M20 16l-4 4" /></svg></div> : null}
       </div>
     </div>
+  );
+}
+
+/** A small red YouTube play icon, put in front of a YouTube link's title (the title keeps its font). */
+export function YouTubeIcon() {
+  return (
+    <svg className="yt-icon" viewBox="0 0 28 20" aria-label="YouTube" role="img" data-testid="youtube-icon">
+      <rect x="0.5" y="0.5" width="27" height="19" rx="5" fill="#ff0033" />
+      <path d="M11.5 5.8v8.4L18.6 10z" fill="#fff" />
+    </svg>
   );
 }

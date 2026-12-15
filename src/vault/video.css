@@ -19,3 +19,9 @@
 .inbox-card.video .inbox-card-title { display: block; margin: 4px 0 2px; }
 html.yt-floating.sheet-stacked .shell-main, html.yt-floating.sheet-stacked .reader-body { transform: none !important; transition: none !important; border-radius: 0; }
 @media (max-width: 699px) { .yt-frame.float { top: calc(76px + env(safe-area-inset-top)); width: min(210px, 54vw); } }
+/* Floating player: drag from anywhere on it, resize from the bottom corner. */
+.yt-frame.float .yt-media { cursor: grab; }
+.yt-draglayer { position: absolute; inset: 0; z-index: 2; touch-action: none; }
+.yt-resize { position: absolute; z-index: 3; right: 0; bottom: 0; width: 34px; height: 34px; display: grid; place-items: end; padding: 0 3px 3px 0; cursor: nwse-resize; touch-action: none; color: #fff; }
+.yt-resize svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; filter: drop-shadow(0 0 2px #000); }
+.yt-icon { display: inline-block; width: 1.15em; height: 0.82em; margin-right: 0.35em; vertical-align: -0.08em; }

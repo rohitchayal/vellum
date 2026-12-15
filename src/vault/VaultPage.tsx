@@ -15,7 +15,7 @@ import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
 import { linkLabel } from "../../shared/inbox";
 import { youtubeId } from "../../shared/video";
-import { VideoBlock } from "./VideoBlock";
+import { VideoBlock, YouTubeIcon } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -451,7 +451,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       return (
         <div className="inbox-card link video" data-testid="inbox-card" data-kind="link" data-video="">
           <VideoBlock url={item.url} />
-          <span className="inbox-card-title" data-testid="inbox-card-link">{mark(linkLabel(item.text, item.url))}</span>
+          <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>
           {editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
           {editing === item.id && !phoneSheet ? null : (
             <button type="button" className="yt-write" data-testid="video-write" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
@@ -467,7 +467,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       return (
         <div className="inbox-card link" data-testid="inbox-card" data-kind="link">
           {item.url ? (
-            <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{mark(linkLabel(item.text, item.url))}</a>
+            <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{youtubeId(item.url) ? <YouTubeIcon /> : null}{mark(linkLabel(item.text, item.url))}</a>
           ) : (
             // A newsletter by email has no web address: its title opens the saved article.
             <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" disabled={!saved} onClick={() => onOpenBook?.(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
@@ -679,7 +679,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "file" ? "File" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
-        {item.text ? <blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? linkLabel(item.text, item.url) : isOneField(item) ? renderComment(item.text, (text) => text) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
+        {item.text ? <blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : item.text}{item.attribution || item.work ? <cite>— {[item.attribution, item.work].filter(Boolean).join(", ")}</cite> : null}</blockquote> : null}
         {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
@@ -971,7 +971,7 @@ function withWebLinks(text: string, mark: (text: string) => ReactNode): ReactNod
     const tail = piece.slice(url.length);
     return (
       <span key={index}>
-        <a className="comment-url" href={url} target="_blank" rel="noopener noreferrer" title={url} data-testid="comment-url">{linkLabel(url, url)}</a>
+        <a className="comment-url" href={url} target="_blank" rel="noopener noreferrer" title={url} data-testid="comment-url">{youtubeId(url) ? <YouTubeIcon /> : null}{linkLabel(url, url)}</a>
         {tail}
       </span>
     );

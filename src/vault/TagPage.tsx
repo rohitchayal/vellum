@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { youtubeUrlIn } from "../../shared/video";
-import { VideoBlock } from "./VideoBlock";
+import { youtubeId, youtubeUrlIn } from "../../shared/video";
+import { VideoBlock, YouTubeIcon } from "./VideoBlock";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
@@ -208,7 +208,9 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
               : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>}
           </button>}
         </div>
-        {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{body}</p>}
+        {/* A YouTube link plays here as a video block, with the note under it, as in the Inbox. */}
+        {item.kind === "link" && item.url && youtubeId(item.url) ? <VideoBlock url={item.url!} /> : null}
+        {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{item.kind === "link" && item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{body}</p>}
         {editing === item.id ? (
           <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
             <textarea autoFocus value={draft} aria-label={oneField ? "Note" : "Comment"} rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
