@@ -127,11 +127,16 @@ export function VideoBlock({ url }: { url: string }) {
     <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
       <div className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
         {floating ? (
-          <div className="yt-bar" onPointerDown={drag}>
-            <svg viewBox="0 0 24 24" aria-hidden="true" className="yt-grip"><circle cx="9" cy="8" r="1.6" /><circle cx="15" cy="8" r="1.6" /><circle cx="9" cy="14" r="1.6" /><circle cx="15" cy="14" r="1.6" /></svg>
+          <div className="yt-bar">
+            <span />
             <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => { setPosState(memory.pos); setDismissed(true); }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
+          </div>
+        ) : null}
+        {floating ? (
+          <div className="yt-strip" data-testid="video-float-grip" aria-label="Drag the small player" onPointerDown={drag} onPointerMove={(e) => e.preventDefault()}>
+            <svg viewBox="0 0 12 20" aria-hidden="true"><circle cx="3.5" cy="4" r="1.5" /><circle cx="8.5" cy="4" r="1.5" /><circle cx="3.5" cy="10" r="1.5" /><circle cx="8.5" cy="10" r="1.5" /><circle cx="3.5" cy="16" r="1.5" /><circle cx="8.5" cy="16" r="1.5" /></svg>
           </div>
         ) : null}
         <div className="yt-media">
@@ -143,7 +148,6 @@ export function VideoBlock({ url }: { url: string }) {
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M10 8l6 4-6 4z" /></svg>
             </button>
           )}
-          {floating ? <div className="yt-draglayer" aria-hidden="true" /> : null}
         </div>
         {floating ? <div className="yt-resize" data-testid="video-float-resize" role="presentation" aria-label="Resize the small player" onPointerDown={resize}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10 10 20M20 16l-4 4" /></svg></div> : null}
       </div>
