@@ -5,7 +5,7 @@ import "./video.css";
 const ORIGIN = "https://www.youtube-nocookie.com";
 /** Position and size of the floating player, kept for this session (not saved). */
 const memory: { pos: { x: number; y: number } | null; width: number | null } = { pos: null, width: null };
-const BAR = 34;
+const BAR = 0;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 const send = (frame: HTMLIFrameElement | null, message: object) => frame?.contentWindow?.postMessage(JSON.stringify(message), ORIGIN);
@@ -127,16 +127,13 @@ export function VideoBlock({ url }: { url: string }) {
     <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
       <div className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
         {floating ? (
-          <div className="yt-bar">
-            <span />
-            <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => { setPosState(memory.pos); setDismissed(true); }}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-            </button>
-          </div>
+          <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => setDismissed(true)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
         ) : null}
         {floating ? (
-          <div className="yt-strip" data-testid="video-float-grip" aria-label="Drag the small player" onPointerDown={drag} onPointerMove={(e) => e.preventDefault()}>
-            <svg viewBox="0 0 12 20" aria-hidden="true"><circle cx="3.5" cy="4" r="1.5" /><circle cx="8.5" cy="4" r="1.5" /><circle cx="3.5" cy="10" r="1.5" /><circle cx="8.5" cy="10" r="1.5" /><circle cx="3.5" cy="16" r="1.5" /><circle cx="8.5" cy="16" r="1.5" /></svg>
+          <div className="yt-grip-btn" data-testid="video-float-grip" aria-label="Drag the small player" onPointerDown={drag} onPointerMove={(e) => e.preventDefault()}>
+            <svg viewBox="0 0 12 20" aria-hidden="true"><circle cx="3.5" cy="4" r="1.6" /><circle cx="8.5" cy="4" r="1.6" /><circle cx="3.5" cy="10" r="1.6" /><circle cx="8.5" cy="10" r="1.6" /><circle cx="3.5" cy="16" r="1.6" /><circle cx="8.5" cy="16" r="1.6" /></svg>
           </div>
         ) : null}
         <div className="yt-media">
