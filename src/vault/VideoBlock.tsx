@@ -1,0 +1,106 @@
+import { useEffect, useRef, useState } from "react";
+import { youtubeId, youtubeStart } from "../../shared/video";
+import "./video.css";
+
+const ORIGIN = "https://www.youtube-nocookie.com";
+const send = (frame: HTMLIFrameElement | null, message: object) => frame?.contentWindow?.postMessage(JSON.stringify(message), ORIGIN);
+
+/**
+ * A YouTube video as a block (Rohit, 15 Dec): plays inside Vellum, never opens the YouTube app. One iframe, made on
+ * the first tap and never re-made: when the block scrolls out of view while it is playing, the same frame is moved
+ * with CSS into a small player in the corner (Logseq style, draggable). The X docks it back to its block, out of view,
+ * and the sound keeps playing. Scrolling back shows it in its block again.
+ */
+export function VideoBlock({ url }: { url: string }) {
+  const id = youtubeId(url);
+  const slot = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const me = useRef(Math.random().toString(36).slice(2));
+  const [started, setStarted] = useState(false);
+  const [engaged, setEngaged] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const [dismissed, setDismissed] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const floating = engaged && !visible && !dismissed;
+
+  // While a player floats, the iPhone "page steps back behind a sheet" effect is off: a transform on the page would trap
+  // the floating frame inside it, under the sheet.
+  useEffect(() => {
+    if (!floating) return;
+    document.documentElement.classList.add("yt-floating");
+    return () => document.documentElement.classList.remove("yt-floating");
+  }, [floating]);
+
+  useEffect(() => {
+    const node = slot.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(entry.isIntersecting);
+      if (entry.isIntersecting) setDismissed(false);
+    }, { threshold: 0.05 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      let data: { event?: string; info?: unknown } | null = null;
+      try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch { return; }
+      const info = data?.info as { playerState?: number } | number | undefined;
+      const state = data?.event === "onStateChange" ? info : data?.event === "infoDelivery" ? (info as { playerState?: number } | undefined)?.playerState : undefined;
+      if (typeof state !== "number") return;
+      if (state === 1) { setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
+      else if (state === 0) setEngaged(false);
+    };
+    // Only one video plays at a time.
+    const onOther = (event: Event) => {
+      if ((event as CustomEvent).detail === me.current) return;
+      send(frame.current, { event: "command", func: "pauseVideo", args: [] });
+      setEngaged(false);
+    };
+    window.addEventListener("message", onMessage);
+    window.addEventListener("vellum:video-playing", onOther);
+    return () => { window.removeEventListener("message", onMessage); window.removeEventListener("vellum:video-playing", onOther); };
+  }, []);
+
+  function drag(event: React.PointerEvent<HTMLDivElement>) {
+    if ((event.target as HTMLElement).closest("button")) return;
+    const box = (event.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+    const dx = event.clientX - box.left;
+    const dy = event.clientY - box.top;
+    const move = (e: PointerEvent) => setPos({ x: Math.max(4, Math.min(window.innerWidth - box.width - 4, e.clientX - dx)), y: Math.max(4, Math.min(window.innerHeight - box.height - 4, e.clientY - dy)) });
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  if (!id) return null;
+  const start = youtubeStart(url);
+  const src = ORIGIN + "/embed/" + id + "?playsinline=1&autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=" + encodeURIComponent(window.location.origin) + (start ? "&start=" + start : "");
+  return (
+    <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
+      <div className={floating ? "yt-frame float" : "yt-frame"} style={floating && pos ? { left: pos.x, top: pos.y, right: "auto" } : undefined} data-testid={floating ? "video-float" : undefined}>
+        {floating ? (
+          <div className="yt-bar" onPointerDown={drag}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" className="yt-grip"><circle cx="9" cy="8" r="1.6" /><circle cx="15" cy="8" r="1.6" /><circle cx="9" cy="14" r="1.6" /><circle cx="15" cy="14" r="1.6" /></svg>
+            <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => setDismissed(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        ) : null}
+        <div className="yt-media">
+          {started ? (
+            <iframe ref={frame} src={src} title="Video" allow="autoplay; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => send(frame.current, { event: "listening", id: 1, channel: "widget" })} />
+          ) : (
+            <button type="button" className="yt-facade" data-testid="video-play" aria-label="Play video" style={{ backgroundImage: "url(https://i.ytimg.com/vi/" + id + "/hqdefault.jpg)" }} onClick={() => setStarted(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M10 8l6 4-6 4z" /></svg>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -14,6 +14,8 @@ import { transcribe } from "../voice/notes";
 import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
 import { linkLabel } from "../../shared/inbox";
+import { youtubeId } from "../../shared/video";
+import { VideoBlock } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -408,7 +410,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             {suggestNote.list}
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
-        ) : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+        ) : item.note && !(item.kind === "link" && item.url && youtubeId(item.url)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
@@ -444,6 +446,22 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   function renderInboxBody(item: Highlight, mark: (text: string) => ReactNode) {
+    if (item.kind === "link" && item.url && youtubeId(item.url)) {
+      // A YouTube link plays inside Vellum as a video block, with the note written right under it.
+      return (
+        <div className="inbox-card link video" data-testid="inbox-card" data-kind="link" data-video="">
+          <VideoBlock url={item.url} />
+          <span className="inbox-card-title" data-testid="inbox-card-link">{mark(linkLabel(item.text, item.url))}</span>
+          {editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+          {editing === item.id && !phoneSheet ? null : (
+            <button type="button" className="yt-write" data-testid="video-write" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z" /><path d="M14 7l3 3" /></svg>
+              {item.note ? "Edit note" : "Write a note"}
+            </button>
+          )}
+        </div>
+      );
+    }
     if (item.kind === "link") {
       const saved = item.articleId && books.some((book) => book.id === item.articleId);
       return (
@@ -692,7 +710,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </div>
         ) : null}
         <div className="detail-actions">
-          {inbox ? (item.url || item.articleId ? <button type="button" className="detail-primary" onClick={() => onJump(item)}>{item.articleId ? "Read article" : "Open link"}</button> : null)
+          {inbox ? ((item.url && !youtubeId(item.url)) || item.articleId ? <button type="button" className="detail-primary" onClick={() => onJump(item)}>{item.articleId ? "Read article" : "Open link"}</button> : null)
             : <button type="button" className="detail-primary" data-testid="detail-open" disabled={removedIds.has(item.bookId)} onClick={() => onJump(item)}>Open in book</button>}
           <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(isOneField(item) ? item.text : item.note || ""); listRef.current?.querySelector(`[data-card="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>{isOneField(item) ? "Edit the note" : item.note ? "Edit the comment" : "Write a comment"}</button>
         </div>

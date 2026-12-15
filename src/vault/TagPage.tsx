@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { youtubeUrlIn } from "../../shared/video";
+import { VideoBlock } from "./VideoBlock";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
@@ -286,12 +288,12 @@ function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: 
     grow(node);
     if (focus !== null) { node.focus(); node.setSelectionRange(focus, focus); onFocused(); }
   }, [active, focus]);
-  if (!active && entry.text.trim()) {
-    return <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p>;
-  }
-  return <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
+  const video = youtubeUrlIn(entry.text);
+  // A YouTube link in the writing becomes a video block under it (the text stays editable above).
+  const field = !active && entry.text.trim() ? <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p> : <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
     onFocus={() => setActive(true)} onBlur={() => setActive(false)}
     onChange={(event) => { onText(event.target.value); grow(event.currentTarget); }} onKeyDown={onKey} />;
+  return <>{field}{video ? <VideoBlock key={video} url={video} /> : null}</>;
 }
 
 function grow(node: HTMLTextAreaElement) {
