@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { highlightBody, highlightsFrom, normTag, parsePageMarks, tagsOfHighlight, withTag, withoutTag } from "../shared/pagePhotos";
+import { wholePageNote, highlightBody, highlightsFrom, normTag, parsePageMarks, tagsOfHighlight, withTag, withoutTag } from "../shared/pagePhotos";
 import { tagsOf } from "../shared/vault";
 import { MARKS_PROMPT } from "../server/gemini";
 
@@ -67,7 +67,7 @@ describe("photos of paper pages", () => {
   });
 
   it("reads fenced or broken model output without throwing", () => {
-    expect(parsePageMarks("not json")).toEqual({ underlines: [], margin: [], loose: [], title: "", author: "" });
+    expect(parsePageMarks("not json")).toEqual({ underlines: [], margin: [], loose: [], title: "", author: "", pageTitle: "", pageText: "", pageCircled: [] });
     const fenced = parsePageMarks("```json\n{\"underlines\":[{\"id\":\"u1\",\"text\":\" Hi  there \"},{\"text\":\"\"}],\"title\":\"Unknown\",\"author\":\"Ada\"}\n```");
     expect(fenced.underlines).toEqual([{ id: "u1", text: "Hi there", circled: [], comment: "" }]);
     expect(fenced.title).toBe("");
@@ -78,5 +78,18 @@ describe("photos of paper pages", () => {
     expect(MARKS_PROMPT).toContain("Never merge underlines");
     expect(MARKS_PROMPT).toContain("circled_words");
     expect(MARKS_PROMPT).toContain("underline_ids");
+  });
+});
+
+describe("a handwritten notebook page (no underlines)", () => {
+  it("is one whole-page note: top title apart, line breaks kept, circles and handwritten #words as inline tags, margin tags at the end", () => {
+    const page = parsePageMarks(JSON.stringify({
+      underlines: [], margin_circles: [{ word: "ideas", underline_ids: [] }], loose_circles: [], title: "", author: "",
+      page_title: "Morning pages", page_text: "Write every day.\nBuild better habits slowly.\n\nPlan the reel #content", page_circled_words: ["habits"],
+    }));
+    expect(wholePageNote(page)).toEqual({ title: "Morning pages", text: "Write every day.\nBuild better #habits slowly.\n\nPlan the reel #content\n\n#ideas" });
+  });
+  it("is not used when the page has underlines", () => {
+    expect(wholePageNote(parsePageMarks(JSON.stringify({ underlines: [{ id: "u1", text: "Read slowly.", circled_words: [], comment: "" }], page_text: "x" })))).toBeNull();
   });
 });

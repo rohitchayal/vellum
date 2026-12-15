@@ -12,7 +12,7 @@
 export type SeenUnderline = { id: string; text: string; circled: string[]; comment: string };
 export type SeenMarginCircle = { word: string; underlineIds: string[] };
 export type SeenLooseCircle = { word: string; nearestId: string };
-export type SeenPage = { underlines: SeenUnderline[]; margin: SeenMarginCircle[]; loose: SeenLooseCircle[]; title: string; author: string };
+export type SeenPage = { underlines: SeenUnderline[]; margin: SeenMarginCircle[]; loose: SeenLooseCircle[]; title: string; author: string; pageTitle?: string; pageText?: string; pageCircled?: string[] };
 
 /** One highlight as the review list holds it. circled words are tagged in place; margin tags go at the end. */
 export type PhotoHighlight = { text: string; circled: string[]; margin: string[]; comment: string };
@@ -67,7 +67,13 @@ export function parsePageMarks(raw: string): SeenPage {
     const word = str(row.word, 80);
     return normTag(word) ? [{ word, nearestId: str(row.nearest_underline_id, 20) }] : [];
   });
-  return { underlines, margin, loose, title: unknown(str(data.title, 200)), author: unknown(str(data.author, 120)) };
+  // A handwritten notebook page (no underlines): keep its line breaks.
+  const multi = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r/g, "").split("\n").map((line) => line.replace(/[ \t]+/g, " ").trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, max) : "");
+  return {
+    underlines, margin, loose, title: unknown(str(data.title, 200)), author: unknown(str(data.author, 120)),
+    pageTitle: unknown(str(data.page_title, 200)), pageText: multi(data.page_text, 20000),
+    pageCircled: list(data.page_circled_words).map((word) => str(word, 80)).filter((word) => normTag(word)),
+  };
 }
 
 function addUnique(tags: string[], word: string) {
@@ -152,4 +158,34 @@ export function withTag(h: PhotoHighlight, tag: string): PhotoHighlight {
   const key = normTag(tag);
   if (!key || tagsOfHighlight(h).includes(key)) return h;
   return { ...h, margin: [...h.margin, key] };
+}
+
+/**
+ * A photographed page with NO underlines is a handwritten notebook page (Rohit, 15 Dec): the whole page is one note.
+ * The title written at the top goes in the note's title spot; the rest is the body, line breaks kept. A circled word
+ * becomes an inline #tag in place, a handwritten #word stays as it is, and margin circles go at the end.
+ * null when the page has underlines or nothing readable.
+ */
+export function wholePageNote(page: SeenPage): { title: string; text: string } | null {
+  if (page.underlines.length) return null;
+  let body = (page.pageText || "").trim();
+  let title = (page.pageTitle || "").trim();
+  if (!body && title) { body = title; title = ""; }
+  if (!body) return null;
+  const done = new Set<string>();
+  const tail: string[] = [];
+  // A handwritten "#word" is already the tag.
+  for (const m of body.matchAll(/(?<=^|\s)#([\p{L}\p{N}_-]+)/gu)) done.add(normTag(m[1]));
+  for (const word of page.pageCircled || []) {
+    const tag = normTag(word);
+    if (!tag || done.has(tag)) continue;
+    done.add(tag);
+    const next = inline(body, word.replace(/^#+/, ""), tag);
+    if (next === null) tail.push(tag); else body = next;
+  }
+  for (const circle of [...page.margin, ...page.loose.map((l) => ({ word: l.word }))]) {
+    const tag = normTag(circle.word);
+    if (tag && !done.has(tag)) { done.add(tag); tail.push(tag); }
+  }
+  return { title, text: [body, tail.map((tag) => "#" + tag).join(" ")].filter(Boolean).join("\n\n") };
 }

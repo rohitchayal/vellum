@@ -1,4 +1,4 @@
-import { highlightsFrom, parsePageMarks } from "../shared/pagePhotos";
+import { highlightsFrom, parsePageMarks, wholePageNote } from "../shared/pagePhotos";
 import { Agent, fetch as undiciFetch } from "undici";
 import { INTENTS, type Intent } from "../shared/chips";
 import {
@@ -461,8 +461,9 @@ export const MARKS_PROMPT = [
   "MARGIN CIRCLES. When the reader wrote a word in the margin or in the white space and circled it, and drew an arrow or a line from one or more underlines to that circle, add one entry to margin_circles with word (the handwriting inside the circle, lower case unless it is a name) and underline_ids (the ids of EVERY underline an arrow leaves from; several arrows to the same circle mean several ids). Do not use margin_circles for a circle that has no arrow, and never guess an arrow that is not drawn.",
   "LOOSE CIRCLES. A circled word that is neither inside an underlined passage nor joined to one by an arrow goes in loose_circles with word and nearest_underline_id (the id of the closest underline, or \"\" if there is no underline nearby). If the circled word is printed text that is not underlined, still use loose_circles.",
   "COMMENTS. Handwriting in the margin or between lines that is NOT a circled tag (a remark, a question, an exclamation, a star with words) and clearly belongs to one underline goes in that underline's comment, transcribed exactly. Handwriting with no underline to belong to is ignored. Do not describe drawings.",
+  "WHOLE PAGE. If the page has NO underlines at all and is handwritten (a notebook page, notes written by hand), transcribe it instead: page_title is the title or heading the writer put at the top of the page, or empty if there is none, and page_text is everything else written on the page, transcribed exactly as written, keeping the line breaks and a blank line between paragraphs or list groups. Keep a handwritten #word exactly as #word. In page_circled_words list every word or short phrase the writer circled on the page. Margin circles with arrows still go in margin_circles. If the page has any underline, or is a printed book page, page_title and page_text are empty and page_circled_words is [].",
   "If the page shows which book it is from (a running header, a title page), give title and author; never guess from the content alone. Use \"\" when unknown. Ignore page numbers, running headers, shadows, the edge of the page, fingers and the table.",
-  "Reply with JSON only, no commentary: {\"underlines\": [{\"id\": string, \"text\": string, \"circled_words\": string[], \"comment\": string}], \"margin_circles\": [{\"word\": string, \"underline_ids\": string[]}], \"loose_circles\": [{\"word\": string, \"nearest_underline_id\": string}], \"title\": string, \"author\": string}.",
+  "Reply with JSON only, no commentary: {\"underlines\": [{\"id\": string, \"text\": string, \"circled_words\": string[], \"comment\": string}], \"margin_circles\": [{\"word\": string, \"underline_ids\": string[]}], \"loose_circles\": [{\"word\": string, \"nearest_underline_id\": string}], \"title\": string, \"author\": string, \"page_title\": string, \"page_text\": string, \"page_circled_words\": string[]}.",
 ].join(" ");
 
 const S = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra });
@@ -473,6 +474,9 @@ const MARKS_SCHEMA = S("OBJECT", {
     loose_circles: S("ARRAY", { items: S("OBJECT", { properties: { word: S("STRING"), nearest_underline_id: S("STRING") }, required: ["word", "nearest_underline_id"] }) }),
     title: S("STRING"),
     author: S("STRING"),
+    page_title: S("STRING"),
+    page_text: S("STRING"),
+    page_circled_words: S("ARRAY", { items: S("STRING") }),
   },
   required: ["underlines", "margin_circles", "loose_circles", "title", "author"],
 });
@@ -497,7 +501,7 @@ export async function scanMarks(bytes: Uint8Array, mime: string): Promise<{ stat
     const usage: Usage = { ...usageOf(data.usageMetadata), totalMs: Date.now() - t0 };
     log("marks", route.model, 0, usage);
     const page = parsePageMarks(textOf(data));
-    return { status: 200, body: { highlights: highlightsFrom(page), title: page.title, author: page.author, ...usage, model: route.model } };
+    return { status: 200, body: { highlights: highlightsFrom(page), title: page.title, author: page.author, wholePage: wholePageNote(page), ...usage, model: route.model } };
   } catch {
     return { status: 502, body: { message: "This page could not be read just now." } };
   }

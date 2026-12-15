@@ -132,8 +132,11 @@ export class PageJobs {
     const now = Date.now();
     let written = 0;
     highlights.forEach((h, i) => { const text = highlightBody(h).trim(); if (text) { this.writeNote(text, title, author, now + i); written++; } });
-    // Read, but nothing underlined: keep the photo and ask, rather than dropping it silently (Rohit, 14 Dec).
-    if (!written) { this.fail(job, "No underlines found on this page", true); return; }
+    // No underlines: a handwritten notebook page, saved whole as one Inbox note (Rohit, 15 Dec).
+    const whole = body.wholePage as { title?: string; text?: string } | null | undefined;
+    if (!written && whole && String(whole.text || "").trim()) { this.writeNote(String(whole.text).trim(), String(whole.title || "").trim() || title, author, now); written++; }
+    // Nothing readable at all: keep the photo and ask.
+    if (!written) { this.fail(job, "Nothing could be read on this page", true); return; }
     this.drop(job);
   }
 
