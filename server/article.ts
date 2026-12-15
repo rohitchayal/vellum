@@ -1,3 +1,4 @@
+import { isYouTube, youtubeTitle } from "./youtube";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
@@ -38,8 +39,25 @@ export async function peekLink(raw: string, options: { allowPrivate?: boolean } 
   return (await readLink(raw, options)).peek;
 }
 
+/** A YouTube link: the video title from oEmbed, kept as a link card (never an article). */
+async function youtubeLink(raw: string, options: { allowPrivate?: boolean }): Promise<{ peek: LinkPeek; article: Article | null } | null> {
+  let url: URL;
+  try { url = parseUrl(raw); } catch { return null; }
+  if (!isYouTube(url.toString())) return null;
+  const title = await youtubeTitle(url.toString());
+  if (title) return { peek: { url: url.toString(), title, siteName: "YouTube", excerpt: "", readable: false }, article: null };
+  const read = await readPage(raw, options);
+  return { ...read, peek: { ...read.peek, readable: false }, article: null };
+}
+
 /** Like peekLink, but also hands back the readable article it already extracted (one fetch, not two). */
 export async function readLink(raw: string, options: { allowPrivate?: boolean } = {}): Promise<{ peek: LinkPeek; article: Article | null }> {
+  const yt = await youtubeLink(raw, options);
+  if (yt) return yt;
+  return readPage(raw, options);
+}
+
+async function readPage(raw: string, options: { allowPrivate?: boolean } = {}): Promise<{ peek: LinkPeek; article: Article | null }> {
   const url = parseUrl(raw);
   const host = url.hostname.replace(/^www\./, "");
   let page: { html: string; url: string };

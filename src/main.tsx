@@ -9,6 +9,9 @@ import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
 import { watchForUpdates } from "./update";
 import { openLibraryOnLaunch } from "./launch";
+import { watchSignedOut } from "./signedOut";
+
+watchSignedOut();
 
 openLibraryOnLaunch();
 bootChrome();

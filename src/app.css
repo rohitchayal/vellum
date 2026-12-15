@@ -133,7 +133,7 @@ p, h1, h2 { margin: 0; }
 .peek-clip.on { visibility: visible; translate: none; }
 .peek-win { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
 .peek-win.curling { overflow: hidden; will-change: transform; }
-.peek-clip iframe { position: absolute; left: 0; top: 0; width: var(--peek-w, 100%); height: var(--peek-h, 100%); border: 0; background: transparent; visibility: hidden; will-change: transform; transform-origin: 0 0; }
+.peek-clip iframe { position: absolute; left: var(--peek-x, 0); top: var(--peek-y, 0); width: var(--peek-w, 100%); height: var(--peek-h, 100%); border: 0; background: transparent; visibility: hidden; will-change: transform; transform-origin: 0 0; }
 .peek-clip.on iframe.on { visibility: visible; }
 .add-page { background: var(--bg); }
 .add-status { flex: 1; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); font-size: 0.9375rem; text-align: center; }
@@ -1851,6 +1851,11 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .curl-fx > div { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform; transform-origin: 0 0; }
 .curl-shade { background: linear-gradient(to right, rgba(0,0,0,.26), rgba(0,0,0,0)); }
 .curl-cast { background: linear-gradient(to left, rgba(0,0,0,.16), rgba(0,0,0,0)); }
+/* The whole page turns: the reader's own head and footer go under the page box, and copies ride on the turning sheet. */
+.reader.page-curling > .running-head, .reader.page-curling > .reading-time { z-index: -1; }
+.curl-chrome { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none; }
+.peek-win:not(.curling) > .curl-chrome { display: none; }
+.curl-chrome > * { position: absolute; margin: 0; }
 .segs.one { grid-template-columns: 1fr; }
 
 /* Margin mode's text for this book: a sheet low on the screen, so the page above shows each choice live. */
@@ -1958,3 +1963,8 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .reading-time { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom); transform: translateX(-50%); z-index: 4; width: min(56%, 260px); height: 40px; padding: 0 8px 4px; border: 0; background: none; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .reading-time span { font-size: 0.75rem; line-height: 1.2; letter-spacing: 0.01em; color: var(--muted); opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reader { position: relative; }
+
+/* Signed out: a quiet notice with the way back to the login page. */
+.signin-notice { position: fixed; z-index: 80; left: 50%; transform: translateX(-50%); top: calc(12px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 0.9375rem; box-shadow: 0 6px 20px var(--shadow); white-space: nowrap; }
+.signin-notice a { color: inherit; font-weight: 600; text-decoration: underline; }
+.signin-notice button { border: 0; background: transparent; color: inherit; font-size: 1.2rem; min-width: 28px; cursor: pointer; }
