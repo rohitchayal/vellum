@@ -26,7 +26,29 @@ export async function mockAi(page: Page, options: { ocr?: string } = {}) {
   return calls;
 }
 
+/**
+ * The Library shows one stage at a time (Reading · Watching · Unread · Finished; no All, Rohit 16 Dec):
+ * switch to the stage that holds this title, if it is not on screen already.
+ */
+export async function shelfWith(page: Page, title: string) {
+  const shown = () => page.locator("[data-testid=cover-card], [data-testid=list-row], [data-testid=video-card]").filter({ hasText: title });
+  if (await shown().count()) return;
+  for (const id of ["reading", "watching", "unread", "finished"]) {
+    const tab = page.getByTestId("tab-" + id);
+    if (!(await tab.count())) return;
+    await tab.click();
+    if (await shown().count()) return;
+  }
+}
+
+/** How many things the Library holds across its stages (the sum of the stage counts). */
+export async function shelfTotal(page: Page): Promise<number> {
+  const counts = await page.getByTestId("shelf-tabs").locator(".stage-count").allTextContents().catch(() => [] as string[]);
+  return counts.reduce((sum, text) => sum + (parseInt(text, 10) || 0), 0);
+}
+
 export async function openBook(page: Page, title: string) {
+  if (await page.getByTestId("shelf-tabs").count()) await shelfWith(page, title);
   await page.getByRole("button", { name: title }).first().click();
   await expect(page.getByTestId("reader")).toBeVisible();
   await expect(page.getByTestId("page-label")).toHaveText(/Page \d+/, { timeout: 15_000 });

@@ -230,13 +230,16 @@ function Screens() {
     </div>
   );
 
-  if (pathname === "/vault") {
-    const kind = params.get("kind") === "inbox" ? "inbox" : undefined;
+  if (pathname === "/vault" || pathname === "/inbox") {
+    // The Inbox is its own page now (Library · Inbox · Vault): the to-do pile of shared links. Old /vault?kind=inbox links land there.
+    const todo = pathname === "/inbox" || params.get("kind") === "inbox";
+    const kind = undefined;
     // ?search=1 is an old Search-tab link: open the Vault and focus the box.
     const searching = Boolean(params.get("search"));
-    return frame(kind ? "inbox" : "vault",
+    return frame(todo ? "inbox" : "vault",
       <VaultPage
-        key={kind || "all"}
+        key={todo ? "inbox" : "vault"}
+        todo={todo}
         books={books}
         split={Boolean(pad || laptop)}
         initialKind={kind}
@@ -244,7 +247,7 @@ function Screens() {
         skipMetaK={laptop}
         triple={laptop}
         scanId={params.get("scan") || undefined}
-        onScanDone={() => replace("/vault")}
+        onScanDone={() => replace(todo ? "/inbox" : "/vault")}
         onBack={pad || phone || laptop ? undefined : () => go("/")}
         onSettings={pad || phone || laptop ? () => go("/settings") : undefined}
         onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}

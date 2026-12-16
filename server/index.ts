@@ -9,6 +9,7 @@ import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
 import { PageJobs, mountPageJobs } from "./pageJobs";
 import { backfillYouTubeTitles } from "./youtube";
+import { migrateInboxTodos } from "./todo";
 import { mountAdd } from "./add";
 import "./pdf"; // shared PDFs go to the Library (sets the capture hook)
 import { mountMail } from "./mail";
@@ -53,6 +54,15 @@ const pageJobs = store ? new PageJobs(store) : null;
 mountPageJobs(app, pageJobs);
 pageJobs?.kick(2000);
 // Inbox YouTube links saved as "- YouTube" get the real video title (once; only those titles change).
+// The Inbox as a to-do pile: every Library article under 95% gets its Inbox card (additive, idempotent).
+if (store) {
+  try {
+    const made = migrateInboxTodos(store);
+    if (made) console.info(`inbox: made ${made} to-do cards for saved articles`);
+  } catch (error) {
+    console.warn("inbox: to-do migration failed:", error instanceof Error ? error.message : "error");
+  }
+}
 if (store) setTimeout(() => void backfillYouTubeTitles(store).catch(() => undefined), 5000);
 mountAdd(app, store);
 mountMail(app, store);

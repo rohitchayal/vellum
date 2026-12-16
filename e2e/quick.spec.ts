@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "playwright/test";
 import { mkdirSync } from "node:fs";
-import { bringIntoView, goToChapter, mockAi, openBook, select, tapControl as realTap, tapPoint as realPoint } from "./helpers";
+import { bringIntoView, shelfTotal, shelfWith, goToChapter, mockAi, openBook, select, tapControl as realTap, tapPoint as realPoint } from "./helpers";
 import type { Locator } from "playwright/test";
 
 /** A real touch on touch profiles, a real mouse click on desktop ones. */
@@ -26,6 +26,7 @@ async function addBooks(page: Page, names = ["pride", "frank", "emma"]) {
 }
 const card = (page: Page, text: string) => page.getByTestId("cover-card").filter({ hasText: text }).first();
 async function menuOf(page: Page, text: string) {
+  await shelfWith(page, text);
   await tapControl(page, card(page, text).getByTestId("book-more"));
   await expect(page.getByTestId("book-menu")).toBeVisible();
 }
@@ -69,11 +70,10 @@ test("library: wide laptop screen", async ({ page }, info) => {
 test("library: Reading, Unread and Finished, with a manual mark", async ({ page }) => {
   await addBooks(page);
   await expect(page.getByTestId("tab-unread")).toContainText("3");
-  await expect(page.getByTestId("section-unread")).toBeVisible();
+  await expect(page.getByTestId("tab-unread")).toHaveAttribute("aria-selected", "true");
   await menuOf(page, "Frankenstein");
   await expect(page.getByTestId("menu-unread")).toHaveCount(0);
   await tapControl(page, page.getByTestId("menu-read"));
-  await expect(page.getByTestId("section-finished")).toBeVisible();
   await expect(page.getByTestId("tab-finished")).toContainText("1");
   await expect(page.getByTestId("tab-unread")).toContainText("2");
   await tapControl(page, page.getByTestId("tab-finished"));
@@ -122,21 +122,21 @@ test("library: remove a book (with confirmation) and keep its passages in the Va
   await keep(page, "money and marriage #irony");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Library/ }).first().click();
-  await expect(page.getByTestId("cover-card")).toHaveCount(2);
+  await expect.poll(() => shelfTotal(page)).toBe(2);
 
   await menuOf(page, "Pride");
   await tapControl(page, page.getByTestId("menu-delete"));
   await expect(page.getByTestId("dialog")).toContainText("Remove");
   await tapControl(page, page.getByTestId("remove-cancel"));
-  await expect(page.getByTestId("cover-card")).toHaveCount(2);
+  await expect.poll(() => shelfTotal(page)).toBe(2);
 
   await menuOf(page, "Pride");
   await tapControl(page, page.getByTestId("menu-delete"));
   await tapControl(page, page.getByTestId("remove-confirm"));
-  await expect(page.getByTestId("cover-card")).toHaveCount(1);
+  await expect.poll(() => shelfTotal(page)).toBe(1);
   await expect(page.getByTestId("library-toast")).toContainText("Vault");
   await page.reload();
-  await expect(page.getByTestId("cover-card")).toHaveCount(1);
+  await expect.poll(() => shelfTotal(page)).toBe(1);
   await expect(page.getByRole("button", { name: "Pride and Prejudice" })).toHaveCount(0);
   // Only the other book's files remain on this device (OPFS, or the blob store where OPFS is missing).
   const stored = await page.evaluate(async () => {
@@ -358,6 +358,7 @@ test("library: the list view has the same menu, and a tap outside closes it", as
   await expect(page.getByTestId("book-menu")).toHaveCount(0);
   await tapControl(page, row.getByTestId("book-more"));
   await tapControl(page, page.getByTestId("menu-read"));
+  await tapControl(page, page.getByTestId("tab-finished"));
   await expect(page.getByTestId("list-row").filter({ hasText: "Frankenstein" })).toHaveAttribute("data-status", "finished");
   await expect(page.getByTestId("list-row").filter({ hasText: "Frankenstein" })).toContainText("Done");
   // Opening a book still works from the list.

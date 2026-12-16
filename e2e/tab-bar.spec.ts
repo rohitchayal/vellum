@@ -25,9 +25,9 @@ test("iPhone: tab bar with Library and Vault; + opens capture; hidden while read
   await fresh(page);
   const bar = page.getByTestId("tab-bar");
   await expect(bar).toBeVisible();
-  // Two tabs, Library current; 44 pt targets, 10–11 pt labels; the bar sits at the bottom, inside the screen.
+  // Three tabs (Library · Inbox · Vault), Library current; 44 pt targets, 10–11 pt labels; the bar sits at the bottom, inside the screen.
   const tabs = bar.locator(".tab");
-  await expect(tabs).toHaveText(["Library", "Vault"]);
+  await expect(tabs).toHaveText(["Library", "Inbox", "Vault"]);
   await expect(page.getByTestId("nav-search")).toHaveCount(0);
   await expect(page.getByTestId("nav-library")).toHaveAttribute("aria-current", "page");
   for (const tab of await tabs.all()) {

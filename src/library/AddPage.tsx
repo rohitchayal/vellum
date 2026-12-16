@@ -28,7 +28,7 @@ async function runAdd(search: string): Promise<string> {
     }
     const data = await response.json().catch(() => ({})) as { message?: string; destination?: string; id?: string; kind?: string };
     if (!response.ok) throw new Error(data.message || "That could not be added.");
-    const dest = data.destination || (data.kind === "article" || data.kind === "book" ? `/read/${encodeURIComponent(data.id || "")}` : "/vault?kind=inbox");
+    const dest = data.destination || (data.kind === "article" || data.kind === "book" ? `/read/${encodeURIComponent(data.id || "")}` : "/inbox");
     try {
       await syncNow();
     } catch {

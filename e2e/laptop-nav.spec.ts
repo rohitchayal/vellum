@@ -27,7 +27,8 @@ test("laptop sidebar, three-pane Vault, N / and ⌘K", async ({ page }, info) =>
   await expect(page.getByTestId("nav-vault")).toBeVisible();
   await expect(page.getByTestId("nav-search")).toHaveCount(0);
   await expect(page.getByTestId("nav-settings")).toBeVisible();
-  await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
+  // Library · Inbox · Vault on every device (Rohit, 16 Dec).
+  await expect(page.getByTestId("nav-inbox")).toHaveCount(1);
   await expect(page.getByTestId("tab-bar")).toHaveCount(0);
   await expect(page.locator(".capture-fab")).toHaveCount(0);
 

@@ -59,6 +59,12 @@ export type VaultItem = {
   readable?: boolean;
   /** A pasted link also saved as an article in the library. */
   articleId?: string;
+  /** Inbox (a shared link): how far it has been read or watched, 0..1. At 0.05 it moves to the Library; 1 is Finished. */
+  progress?: number;
+  /** A shared link marked finished (true) or unfinished (false) from the Library menu, like a book's read mark. */
+  read?: boolean;
+  /** Inbox: pinned to the top (when, ms). Absent or 0: not pinned. */
+  pinnedAt?: number;
   url?: string;
   /** The reader's own comment (typed). #tags inside it are tags. */
   note?: string;

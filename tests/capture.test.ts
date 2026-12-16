@@ -88,7 +88,7 @@ describe("a shared link becomes a Library article", () => {
     const response = await send(form.toString(), "application/x-www-form-urlencoded");
     expect(response.status).toBe(201);
     const body = await response.json();
-    expect(body.message).toBe("Article saved to your Library: The Quiet Art of Attention");
+    expect(body.message).toBe("Saved to your Inbox: The Quiet Art of Attention");
     expect(body.kind).toBe("article");
     const [book] = rows("book");
     expect(book.id).toBe(body.id);
@@ -104,10 +104,12 @@ describe("a shared link becomes a Library article", () => {
     expect(html.startsWith("<h1>The Quiet Art of Attention</h1>")).toBe(true);
     expect(html).toContain("rarest and purest form of generosity");
     expect(html).not.toMatch(/<script|tracker/);
-    // No Inbox card for it, and a second share keeps the one book.
-    expect(rows("highlight")).toHaveLength(0);
+    // It waits in the Inbox (one card, linked to the article) until it is started; a second share keeps the one book and card.
+    expect(rows("highlight")).toHaveLength(1);
+    expect(rows("highlight")[0]).toMatchObject({ bookId: "inbox", kind: "link", articleId: book.id });
     const again = await send(`${base}/article.html`, "text/plain");
-    expect((await again.json()).message).toBe("Already in your Library: The Quiet Art of Attention");
+    expect((await again.json()).message).toBe("Already in your Inbox: The Quiet Art of Attention");
+    expect(rows("highlight")).toHaveLength(1);
     expect(rows("book")).toHaveLength(1);
   });
 
@@ -120,7 +122,7 @@ describe("a shared link becomes a Library article", () => {
     expect(rows("book")[0].deleted).toBe(true);
     await new Promise((done) => setTimeout(done, 20));
     const again = await (await send(`${base}/article.html`, "text/plain")).json();
-    expect(again.message).toBe("Article saved to your Library: The Quiet Art of Attention");
+    expect(again.message).toBe("Already in your Inbox: The Quiet Art of Attention");
     expect(rows("book")[0].deleted).toBe(false);
     expect(rows("book")).toHaveLength(1);
   });
@@ -151,9 +153,9 @@ describe("a shared link becomes a Library article", () => {
     const blocked = "http://127.0.0.1:1/blocked-article";
     const saved = await (await send(new URLSearchParams({ url: blocked, html: page }).toString(), "application/x-www-form-urlencoded")).json();
     expect(saved.kind).toBe("article");
-    expect(saved.message).toBe("Article saved to your Library: The Quiet Art of Attention");
+    expect(saved.message).toBe("Saved to your Inbox: The Quiet Art of Attention");
     expect(rows("book")).toHaveLength(1);
-    expect(rows("highlight")).toHaveLength(0);
+    expect(rows("highlight")).toHaveLength(1);
     const html = readFileSync(db.fileInfo(saved.id, "article.html")!.path, "utf8");
     expect(html).toContain("rarest and purest form of generosity");
     expect(html).toContain("http://127.0.0.1:1/images/margin.png");
@@ -165,7 +167,7 @@ describe("a shared link becomes a Library article", () => {
     </body></html>`;
     const link = await (await send(JSON.stringify({ url: "http://127.0.0.1:1/challenge", html: challenge }), "application/json")).json();
     expect(link.kind).toBe("link");
-    expect(rows("highlight")).toHaveLength(1);
+    expect(rows("highlight")).toHaveLength(2);
     expect(rows("book")).toHaveLength(1);
   });
 
@@ -209,11 +211,11 @@ describe("a shared link becomes a Library article", () => {
     for (const [name, body, type, query] of tries) {
       const response = await send(body, type, query);
       const reply = await response.json();
-      expect(`${name}: ${reply.kind} ${reply.message}`).toBe(`${name}: article ${saved ? "Already in your Library" : "Article saved to your Library"}: The Quiet Art of Attention`);
+      expect(`${name}: ${reply.kind} ${reply.message}`).toBe(`${name}: article ${saved ? "Already in your Inbox" : "Saved to your Inbox"}: The Quiet Art of Attention`);
       saved = true;
     }
     expect(rows("book")).toHaveLength(1);
-    expect(rows("highlight")).toHaveLength(0);
+    expect(rows("highlight")).toHaveLength(1);
   });
 
   it("still takes a picture however it is sent, and text from a plain file", async () => {

@@ -77,7 +77,7 @@ test("a 300-character link never makes the Vault scroll sideways", async ({ page
   await page.screenshot({ path: `${SHOTS}/${label(info.project.name)}_vault_long_link.png` });
 
   // The same in the Inbox filter view.
-  await page.goto("/vault?kind=inbox");
+  await page.goto("/inbox");
   await expect(page.getByTestId("inbox-card").first()).toBeVisible();
   await page.waitForTimeout(200);
   expect(await sideways(page)).toEqual([]);

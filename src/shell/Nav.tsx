@@ -46,15 +46,16 @@ const ICONS: Record<Exclude<NavPlace, "other">, ReactNode> = {
 
 const ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
+  { id: "inbox", label: "Inbox", path: "/inbox" },
   { id: "vault", label: "Vault", path: "/vault" },
-  { id: "inbox", label: "Inbox", path: "/vault?kind=inbox" },
   { id: "settings", label: "Settings", path: "/settings" },
 ];
 
 /** The iPad sidebar (landscape) or rail (portrait): + Capture on top, then the places. */
-/** Laptop sidebar: Library, Vault, Settings. Inbox stays an iPad item. Search lives in the Vault. */
+/** Laptop sidebar: Library, Inbox, Vault, Settings (the same three places on every device). Search lives in the Vault. */
 export const LAPTOP_ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
+  { id: "inbox", label: "Inbox", path: "/inbox" },
   { id: "vault", label: "Vault", path: "/vault" },
   { id: "settings", label: "Settings", path: "/settings" },
 ];
@@ -114,8 +115,9 @@ export function useHideFab(): boolean {
   return hide;
 }
 
-const TABS: { id: "library" | "vault"; label: string; path: string }[] = [
+const TABS: { id: "library" | "inbox" | "vault"; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
+  { id: "inbox", label: "Inbox", path: "/inbox" },
   { id: "vault", label: "Vault", path: "/vault" },
 ];
 
@@ -124,7 +126,7 @@ const TABS: { id: "library" | "vault"; label: string; path: string }[] = [
  * button beside it rather than a Material FAB. It is not drawn while reading, typing or in a sheet.
  */
 export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path: string) => void; onCapture: () => void }) {
-  const current = active === "inbox" ? "vault" : active === "settings" || active === "other" ? "library" : active;
+  const current = active === "settings" || active === "other" ? "library" : active;
   return (
     <div className="tab-dock" data-testid="tab-bar">
       <nav className="tab-bar" aria-label="Vellum">

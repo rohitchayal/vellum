@@ -139,7 +139,7 @@ describe("books shared from the Shortcut", () => {
     expect(bad.message).toContain("could not be read as a book");
     const pdf = new TextEncoder().encode("%PDF-1.7\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\n");
     const kept = await (await send(form("file", pdf, "Paper.pdf", "application/pdf"), null)).json();
-    expect(kept).toMatchObject({ kind: "file", file: "file.pdf", message: "File kept: Paper.pdf · in your Vault inbox" });
+    expect(kept).toMatchObject({ kind: "file", file: "file.pdf", message: "File kept: Paper.pdf · in your Vault" });
     const card = rows("highlight").find((row) => row.text === "Paper.pdf")!;
     expect(card).toMatchObject({ kind: "file", file: "file.pdf", fileMime: "application/pdf", bookId: "inbox", capturedFrom: "iPhone" });
     expect(db.fileInfo(card.id, "file.pdf")?.size).toBe(pdf.length);

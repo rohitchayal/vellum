@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from "playwright/test";
-import { mockAi, openBook, select, bringIntoView, goToChapter } from "./helpers";
+import { mockAi, shelfTotal, shelfWith, openBook, select, bringIntoView, goToChapter } from "./helpers";
 
 // Removing, renaming and marking a book reach the other device and the server (port 4734, see playwright.config.ts).
 const SERVER = "http://127.0.0.1:4734";
@@ -44,13 +44,14 @@ test("remove, rename and mark-read sync to the other device and the server; pass
   // The second device sees both books.
   const b = await device(browser);
   await b.page.goto("/");
-  await expect(b.page.getByTestId("cover-card")).toHaveCount(2, { timeout: 20_000 });
+  await expect.poll(() => shelfTotal(b.page), { timeout: 20_000 }).toBe(2);
 
   // The server refuses to free files of a book that is still in the library.
   const live = (await files(a.page))[0].book_id; // still in the library
   expect((await a.page.request.delete(`${SERVER}/api/files/${live}`)).status()).toBe(409);
 
   // Rename and mark on A.
+  await shelfWith(a.page, "Frankenstein");
   const frank = a.page.getByTestId("cover-card").filter({ hasText: "Frankenstein" });
   await frank.hover();
   await frank.getByTestId("book-more").click();
@@ -61,10 +62,11 @@ test("remove, rename and mark-read sync to the other device and the server; pass
   await a.page.getByTestId("cover-card").filter({ hasText: "Frankenstein (1818)" }).getByTestId("book-more").click();
   await a.page.getByTestId("menu-read").click();
   await synced(a.page);
+  await b.page.getByTestId("tab-finished").click();
   await expect(b.page.getByTestId("cover-card").filter({ hasText: "Frankenstein (1818)" })).toBeVisible({ timeout: 25_000 });
-  await expect(b.page.getByTestId("section-finished")).toContainText("Frankenstein (1818)");
 
   // Remove Pride and Prejudice on A: confirmation first.
+  await shelfWith(a.page, "Pride");
   const pride = a.page.getByTestId("cover-card").filter({ hasText: "Pride" });
   const before = new Set((await files(a.page)).map((file) => file.book_id));
   expect(before.size).toBe(2);
@@ -73,13 +75,13 @@ test("remove, rename and mark-read sync to the other device and the server; pass
   await a.page.getByTestId("menu-delete").click();
   await expect(a.page.getByTestId("dialog")).toBeVisible();
   await a.page.getByTestId("remove-confirm").click();
-  await expect(a.page.getByTestId("cover-card")).toHaveCount(1);
+  await expect.poll(() => shelfTotal(a.page)).toBe(1);
   await synced(a.page);
   // Its files are gone from the server (the other book's remain).
   await expect.poll(async () => new Set((await files(a.page)).map((file) => file.book_id)).size, { timeout: 20_000 }).toBe(1);
 
   // B drops it, frees the local files, and the Vault still holds the passage.
-  await expect(b.page.getByTestId("cover-card")).toHaveCount(1, { timeout: 25_000 });
+  await expect.poll(() => shelfTotal(b.page), { timeout: 25_000 }).toBe(1);
   await b.page.getByRole("button", { name: "Vault" }).click();
   await expect(b.page.getByTestId("vault-item")).toHaveCount(1);
   await expect(b.page.getByTestId("removed-badge")).toBeVisible({ timeout: 15_000 });

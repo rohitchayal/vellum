@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { inboxCard, readCapture } from "../../shared/inbox";
-import { putHighlight, type Highlight } from "../storage/db";
+import { listHighlights, putHighlight, type Highlight } from "../storage/db";
+import { sameUrl } from "../../shared/todo";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { keepImage } from "./images";
 import { RecordingBar, micIcon } from "../voice/Voice";
@@ -161,6 +162,19 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onPages, onKept,
         setPeek((now) => (now ? { ...now, message: error instanceof Error ? error.message : "That page could not be saved as an article." } : now));
         return;
       }
+    }
+    // One Inbox card per address: sharing the same link again keeps the first card (gaining the article or a note).
+    const url = data?.url || link;
+    const linkNote = guess?.kind === "link" ? guess.note : undefined;
+    const have = (await listHighlights("inbox")).find((row) => !row.deleted && row.kind === "link" && ((articleId && row.articleId === articleId) || sameUrl(row.url, url) || sameUrl(row.url, link)));
+    if (have) {
+      const next = { ...have, ...(articleId && !have.articleId ? { articleId } : {}), ...(linkNote && !have.note ? { note: linkNote } : {}) };
+      if (next !== have && (next.articleId !== have.articleId || next.note !== have.note)) await putHighlight(next);
+      linkWorldChanged();
+      onAdded(next);
+      reset("Already in your Inbox");
+      onKept?.(next, "Already in your Inbox");
+      return;
     }
     const card = inboxCard({ kind: "link", text: data?.title || link, url: data?.url || link, siteName: data?.siteName, excerpt: data?.excerpt, note: guess?.kind === "link" ? guess.note : undefined, readable: data ? data.readable : undefined }, newId());
     if (articleId) card.articleId = articleId;

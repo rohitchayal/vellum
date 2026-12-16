@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { hashColor } from "../src/spine/color";
+import { ensureArticleCard, existingLinkCard } from "./todo";
 import { ARTICLE_FILE, articleIdFromDigest, buildArticleHtml, normalizeUrl } from "../shared/articleDoc";
 import { classify, inboxCard, type InboxInput } from "../shared/inbox";
 import type { Fields } from "../shared/sync";
@@ -403,18 +404,13 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
         if (usable) {
           try {
             const saved = saveArticleBook(store, usable, now);
-            // No Inbox card: the article is in the Library (the thing that was asked for). A note typed with it stays as a card.
-            if (note) {
-              const meta = article
-                ? { text: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt }
-                : { text: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt };
-              const card = { ...inboxCard({ kind: "link", ...meta, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
-              const f: Fields = {};
-              for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
-              store.apply([{ kind: "highlight", id, f }], now);
-            }
+            // The article is in the Library, and its to-do card is in the Inbox (one per address) until it is 95% read.
+            const meta = article
+              ? { title: peek.title, url: peek.url, siteName: peek.siteName, excerpt: peek.excerpt }
+              : { title: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt };
+            const card = ensureArticleCard(store, saved.id, meta, { note, from, now, revive: true });
             logCapturePath(incoming.html, article ? "server-article" : "phone-html");
-            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
+            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: articleMessage(saved, card) } };
           } catch (error) {
             // Never lose the capture: fall back to the link card below.
             console.warn("capture: saving the article failed, kept as a link card:", error instanceof Error ? error.message : "error");
@@ -429,14 +425,9 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
         if (usable) {
           try {
             const saved = saveArticleBook(store, usable, now);
-            if (note) {
-              const card = { ...inboxCard({ kind: "link", text: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt, readable: true, note }, id, now), articleId: saved.id, ...(from ? { capturedFrom: from } : {}) };
-              const f: Fields = {};
-              for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
-              store.apply([{ kind: "highlight", id, f }], now);
-            }
+            const card = ensureArticleCard(store, saved.id, { title: usable.title, url: usable.url, siteName: usable.siteName, excerpt: usable.excerpt }, { note, from, now, revive: true });
             logCapturePath(incoming.html, "phone-html");
-            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: `${saved.existed ? "Already in your Library" : "Article saved to your Library"}: ${saved.title}` } };
+            return { status: 201, body: { ok: true, id: saved.id, kind: "article", article: saved.id, existed: saved.existed, message: articleMessage(saved, card) } };
           } catch (error) {
             console.warn("capture: saving the article failed, kept as a link card:", error instanceof Error ? error.message : "error");
           }
@@ -455,14 +446,28 @@ export async function keepIncoming(store: Store, incoming: Incoming, from?: stri
   return keepCard(store, id, now, input, extra, from, hint);
 }
 
+/** What a saved article's share says: it waits in the Inbox until it is started; a started one is in the Library. */
+function articleMessage(saved: { title: string; existed: boolean }, card: { created: boolean } | null): string {
+  if (!card) return `Already in your Library: ${saved.title}`;
+  return `${card.created ? "Saved to your Inbox" : "Already in your Inbox"}: ${saved.title}`;
+}
+
 /** Write one Inbox card like a synced edit and say what it was. */
 function keepCard(store: Store, id: string, now: number, input: InboxInput, extra: Record<string, unknown>, from: string | undefined, hint: string): { status: number; body: Record<string, unknown> } {
+  // One Inbox card per address: the same link (or YouTube video) shared twice keeps the first card (and a note typed now).
+  if (input.kind === "link" && input.url) {
+    const have = existingLinkCard(store, input.url);
+    if (have) {
+      if (input.note && !have.note) store.apply([{ kind: "highlight", id: have.id, f: { note: [input.note, now] } }], now);
+      return { status: 200, body: { ok: true, id: have.id, kind: "link", existed: true, message: `Already in your Inbox: ${input.text}` } };
+    }
+  }
   const card = { ...inboxCard(input, id, now), ...extra, ...(from ? { capturedFrom: from } : {}) };
   const f: Fields = {};
   for (const [name, value] of Object.entries(card)) if (name !== "id" && value !== undefined) f[name] = [value, now];
   store.apply([{ kind: "highlight", id, f }], now);
   const what = input.kind === "link" ? `Link kept: ${input.text}` : input.kind === "image" ? "Image kept" : input.kind === "file" ? `File kept: ${input.text}` : input.kind === "quote" ? "Quote kept" : "Idea kept";
-  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), ...(extra.file ? { file: extra.file } : {}), ...(hint.includes("no link came through") ? { titleOnly: true } : {}), message: `${what}${hint} · in your Vault inbox` } };
+  return { status: 201, body: { ok: true, id, kind: input.kind, ...(extra.image ? { image: extra.image } : {}), ...(extra.file ? { file: extra.file } : {}), ...(hint.includes("no link came through") ? { titleOnly: true } : {}), message: `${what}${hint} · ${input.kind === "link" ? "in your Inbox" : "in your Vault"}` } };
 }
 
 /** Is this share a book? An Apple Books address, or the two-line title-and-authors shape confirmed by a lookup. Never invents one. */

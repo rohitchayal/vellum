@@ -44,7 +44,7 @@ describe("parseAddInput", () => {
     expect(parseAddInput({})).toMatchObject({ ok: false });
     expect(destinationOf("article", "a-1")).toBe("/read/a-1");
     expect(destinationOf("book", "w-1")).toBe("/read/w-1");
-    expect(destinationOf("link", "n-1")).toBe("/vault?kind=inbox");
+    expect(destinationOf("link", "n-1")).toBe("/inbox");
   });
 });
 
@@ -137,7 +137,7 @@ describe("/api/add", () => {
     const url = `${base}/thin`;
     const first = await (await post({ url })).json();
     expect(first).toMatchObject({ ok: true, kind: "link" });
-    expect(first.destination).toBe("/vault?kind=inbox");
+    expect(first.destination).toBe("/inbox");
     expect(books()).toHaveLength(0);
     expect(cards()).toHaveLength(1);
     const second = await (await post({ url })).json();

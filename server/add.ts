@@ -5,6 +5,7 @@ import type { Fields } from "../shared/sync";
 import { addWaitingBook, confirmBook, lookupByIsbn, normalizeIsbn } from "./books";
 import { findLink, keepIncoming } from "./capture";
 import type { Store } from "./store";
+import { ensureArticleCard } from "./todo";
 
 /**
  * "Read in Vellum": a signed-in handoff from another of Rohit's apps (Instabot / Reely).
@@ -91,7 +92,7 @@ export function parseAddInput(body: unknown): { ok: true; input: AddInput } | { 
 
 export function destinationOf(kind: string, id: string): string {
   if (kind === "article" || kind === "book") return `/read/${encodeURIComponent(id)}`;
-  return "/vault?kind=inbox";
+  return "/inbox";
 }
 
 function field(record: { f: Fields }, name: string): unknown {
@@ -134,7 +135,11 @@ export async function addFromHandoff(store: Store, input: AddInput): Promise<{ s
     const found = findLink(input.url, { anyText: true });
     const url = found?.url || input.url;
     const have = existingArticle(store, url);
-    if (have) return { status: 200, body: { ok: true, id: have.id, kind: "article", existed: true, destination: destinationOf("article", have.id), message: `Already in your Library: ${have.title}` } };
+    if (have) {
+      // An article saved before the Inbox became a to-do pile gets its card now (none for a finished one, never a twin).
+      ensureArticleCard(store, have.id, { title: have.title, url }, { from: input.from, revive: true });
+      return { status: 200, body: { ok: true, id: have.id, kind: "article", existed: true, destination: destinationOf("article", have.id), message: `Already in your Library: ${have.title}` } };
+    }
     // A previously saved non-readable link is shown again, but we still try keepIncoming first: the page may now be a readable article.
     const existingLink = existingInboxLink(store, url);
     const kept = await keepIncoming(store, { url, title: input.title }, input.from);

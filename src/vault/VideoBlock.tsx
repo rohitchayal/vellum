@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { youtubeId, youtubeStart } from "../../shared/video";
+import { videoFraction } from "../../shared/todo";
 import "./video.css";
 
 const ORIGIN = "https://www.youtube-nocookie.com";
@@ -16,11 +17,14 @@ const send = (frame: HTMLIFrameElement | null, message: object) => frame?.conten
  * with CSS into a small player in the corner (Logseq style, draggable). The X docks it back to its block, out of view,
  * and the sound keeps playing. Scrolling back shows it in its block again.
  */
-export function VideoBlock({ url }: { url: string }) {
+export function VideoBlock({ url, onProgress }: { url: string; /** How far it has been watched, 0..1 (from the player's own time and length). */ onProgress?: (fraction: number) => void }) {
+  const progressRef = useRef(onProgress);
+  progressRef.current = onProgress;
   const id = youtubeId(url);
   const slot = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const me = useRef(Math.random().toString(36).slice(2));
+  const durationRef = useRef(0);
   const [started, setStarted] = useState(false);
   const [engaged, setEngaged] = useState(false);
   const [visible, setVisible] = useState(true);
@@ -55,11 +59,15 @@ export function VideoBlock({ url }: { url: string }) {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       let data: { event?: string; info?: unknown } | null = null;
       try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch { return; }
-      const info = data?.info as { playerState?: number } | number | undefined;
+      const info = data?.info as { playerState?: number; currentTime?: number; duration?: number } | number | undefined;
+      if (data?.event === "infoDelivery" && info && typeof info === "object" && typeof info.currentTime === "number") {
+        const duration = typeof info.duration === "number" && info.duration > 0 ? info.duration : durationRef.current;
+        if (duration > 0) { durationRef.current = duration; progressRef.current?.(videoFraction(info.currentTime, duration)); }
+      }
       const state = data?.event === "onStateChange" ? info : data?.event === "infoDelivery" ? (info as { playerState?: number } | undefined)?.playerState : undefined;
       if (typeof state !== "number") return;
       if (state === 1) { setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
-      else if (state === 0) setEngaged(false);
+      else if (state === 0) { setEngaged(false); progressRef.current?.(1); }
     };
     // Only one video plays at a time.
     const onOther = (event: Event) => {

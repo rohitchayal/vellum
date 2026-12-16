@@ -82,13 +82,13 @@ test("navigation: a sidebar or rail on iPad; tab bar on iPhone; sidebar on lapto
     await expect(page.getByText("‹ Library")).toHaveCount(0);
     await expect(page.getByTestId("vault-detail")).toHaveCount(0);
   } else {
-    // Laptop: a left sidebar (Library, Vault, Settings); no floating +; no Inbox item; no back link.
+    // Laptop: a left sidebar (Library, Inbox, Vault, Settings); no floating +; no back link.
     await expect(nav).toBeVisible();
     await expect(nav).toHaveClass(/sidebar/);
     await expect(page.getByTestId("library").getByRole("button", { name: "Vault", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("capture-open")).toHaveCount(1);
     await expect(page.locator(".capture-fab")).toHaveCount(0);
-    await expect(page.getByTestId("nav-inbox")).toHaveCount(0);
+    await expect(page.getByTestId("nav-inbox")).toHaveCount(1);
     await tap(page, page.getByTestId("nav-vault"));
     await expect(page.getByTestId("vault")).toBeVisible();
     await expect(page.getByText("‹ Library")).toHaveCount(0);
@@ -174,7 +174,8 @@ test("capture: one sheet from anywhere, and a capture card on Home (not on a pho
   if (pad(info.project.name)) {
     await tap(page, page.getByTestId("nav-inbox"));
     await expect(page.getByTestId("vault").getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
-    await expect(page.getByTestId("vault-item")).toHaveCount(2);
+    // Ideas are captures: they live in the Vault. The Inbox holds only shared links not yet started.
+    await expect(page.getByTestId("inbox-empty")).toBeVisible();
   }
 });
 

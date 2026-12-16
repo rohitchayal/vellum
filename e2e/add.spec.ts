@@ -25,7 +25,7 @@ async function synced(page: Page) {
   await expect(page.getByTestId("sync-status").first()).toHaveAttribute("data-pending", "0", { timeout: 20_000 });
 }
 
-test("an article and a book opened via /add land in the Library, and a bad address explains itself", async ({ browser }, info) => {
+test("an article opened via /add waits in the Inbox, a book lands in the Library, and a bad address explains itself", async ({ browser }, info) => {
   test.skip(info.project.name !== "webkit-iphone", "the iPhone is the handoff device");
   test.setTimeout(150_000);
   mkdirSync(SHOTS, { recursive: true });
@@ -57,19 +57,23 @@ test("an article and a book opened via /add land in the Library, and a bad addre
     await phone.page.screenshot({ path: `${SHOTS}/iphone-add-article.png` });
 
     // The same address again just opens the existing article.
+    // An untouched article waits in the Inbox (one card, however often it is added), not on a Library shelf (Rohit, 16 Dec).
     await phone.page.getByRole("button", { name: "Library", exact: true }).click();
-    await expect(phone.page.getByRole("button", { name: TITLE })).toHaveCount(1);
+    await phone.page.getByTestId("nav-inbox").click();
+    await expect(phone.page.getByTestId("vault-item").filter({ hasText: TITLE })).toHaveCount(1);
     await phone.page.goto(`/add?url=${encodeURIComponent(ARTICLE)}`);
     await expect(phone.page.getByTestId("reader")).toHaveAttribute("data-kind", "article", { timeout: 30_000 });
+    // An untouched article waits in the Inbox (one card, however often it is added), not on a Library shelf (Rohit, 16 Dec).
     await phone.page.getByRole("button", { name: "Library", exact: true }).click();
-    await expect(phone.page.getByRole("button", { name: TITLE })).toHaveCount(1);
+    await phone.page.getByTestId("nav-inbox").click();
+    await expect(phone.page.getByTestId("vault-item").filter({ hasText: TITLE })).toHaveCount(1);
 
     // A thin page that is not an article becomes an Inbox link card.
     await phone.page.goto(`/add?url=${encodeURIComponent(THIN)}`);
     await expect(phone.page.getByTestId("vault")).toBeVisible({ timeout: 30_000 });
-    expect(phone.page.url()).toContain("/vault");
-    expect(phone.page.url()).toContain("kind=inbox");
-    await expect(phone.page.locator("[data-kind=link]")).toHaveCount(1);
+    expect(phone.page.url()).toContain("/inbox");
+    // The thin link joins the untouched article in the Inbox (two link cards).
+    await expect(phone.page.locator("[data-kind=link]")).toHaveCount(2);
 
     // A book from Instabot: a Library entry with no file yet, and the EPUB action.
     await phone.page.goto(`/add?title=${encodeURIComponent("Still Born")}&author=${encodeURIComponent("Guadalupe Nettel")}&from=reely`);

@@ -24,6 +24,7 @@ import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { Bin } from "./Bin";
 import { openTagPage } from "./TagPage";
+import { inboxOrder, inVault, isTodo, nextProgress, progressOf, STARTED } from "../../shared/todo";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book" | "inbox";
 const KINDS: { id: Kind; label: string }[] = [
@@ -32,13 +33,15 @@ const KINDS: { id: Kind; label: string }[] = [
   { id: "ink", label: "Handwriting" },
   { id: "book", label: "Books" },
   { id: "article", label: "Articles" },
-  { id: "inbox", label: "Inbox" },
+  { id: "inbox", label: "Notes" },
 ];
 const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, scanId, onScanDone, skipMetaK = false, triple = false }: {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, scanId, onScanDone, skipMetaK = false, triple = false, todo = false }: {
+  /** The Inbox: the to-do pile of shared links (pinned first, then newest), each with its progress. */
+  todo?: boolean;
   onShortcut?: () => void;
   books: BookRecord[];
   /** Back to the Library (absent on iPad, where the sidebar does it). */
@@ -73,7 +76,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [kinds, setKinds] = useState<Kind[]>(initialKind ? [initialKind] : []);
   // One feed, newest first (the per-book headings are gone).
   const [order] = useState<"source" | "recent">("recent");
-  const [tab, setTab] = useState<"all" | "inbox" | "books">(initialKind === "inbox" ? "inbox" : "all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [binOpen, setBinOpen] = useState(false);
@@ -215,6 +217,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   // Notes that say it in other words: fetched a beat after typing stops, ranked on this device, shown after the keyword hits.
   const meaning = useMeaning(parsed.text, byId);
 
+  /** Videos started from this Inbox visit: kept on screen so the player is not pulled away at 5%. */
+  const playing = useRef(new Set<string>());
   const results = useMemo(() => {
     if (!items) return { list: [] as Highlight[], hits: new Map<string, Hit>() };
     const started = performance.now();
@@ -236,13 +240,16 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     }
     if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(...writing(item)); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
     if (sourceFilter) list = list.filter((item) => item.bookId === sourceFilter);
-    if (tab === "inbox") list = list.filter((item) => item.bookId === INBOX_ID);
-    if (tab === "books") list = list.filter((item) => item.bookId !== INBOX_ID);
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
+    // The Inbox holds shared links until they are 95% read or watched; the Vault holds what was captured.
+    if (todo) {
+      list = list.filter((item) => isTodo(item, articleProgress(item)) || (playing.current.has(item.id) && !item.deleted));
+      if (!parsed.text) list = inboxOrder(list);
+    } else list = list.filter(inVault);
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
     return { list, hits };
     // indexVersion: results follow index updates.
-  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion, meaning.matches, tab]);
+  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion, meaning.matches, todo, books]);
 
   const flat = true;
   const view = `${deferredQuery}\u0000${sourceFilter}\u0000${kinds.join(",")}\u0000${order}`;
@@ -250,7 +257,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const setLimit = (grow: (value: number) => number) => setPaging({ view, count: grow(limit) });
   const shown = results.list.slice(0, limit);
   const sources = useMemo(() => (flat ? [] : groupBySource(shown, titles)), [flat, shown, titles]);
-  const allSources = useMemo(() => groupBySource(items || [], titles), [items, titles]);
+  // Sources of what is captured; the Inbox (one pile of links) has no sources panel.
+  const allSources = useMemo(() => (todo ? [] : groupBySource((items || []).filter(inVault), titles)), [items, titles, todo]);
   // Visual order of the items on screen, for arrow-key navigation.
   const ordered = flat ? shown : sources.flatMap((source) => source.items);
   // Cards connected by a [[link]] (either way), the same [[concept]], or a shared #tag.
@@ -327,6 +335,27 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** An article saved from a link reads on with its own progress (the reader keeps it on the book record). */
+  function articleProgress(item: Highlight): number | undefined {
+    if (!item.articleId) return undefined;
+    return books.find((book) => book.id === item.articleId)?.progress;
+  }
+  const itemsRef = useRef<Highlight[] | null>(null);
+  itemsRef.current = items;
+  /** The in-app player reports how far a video is; saved forward only, in small steps. At 95% it leaves the Inbox. */
+  function saveProgress(id: string, seen: number) {
+    const row = itemsRef.current?.find((value) => value.id === id);
+    if (!row) return;
+    const next = nextProgress(row.progress, seen);
+    if (next === null) return;
+    void patch(row, { progress: next });
+    if (todo && next >= STARTED && (row.progress || 0) < STARTED) {
+      // Started: it now belongs to Library > Watching. The card stays on screen while it plays (the next visit to the Inbox drops it).
+      playing.current.add(id);
+      setNotice("Started · now in Library > Watching");
+      window.setTimeout(() => setNotice(""), 2600);
+    }
+  }
   async function patch(item: Highlight, change: Partial<Highlight>) {
     const next = { ...item, ...change, updatedAt: Date.now() };
     await putHighlight(next);
@@ -362,11 +391,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     download(fileName(source.title), new Blob([sourceMarkdown(source, window.location.origin)], { type: "text/markdown" }));
   }
 
-  const total = items?.length || 0;
+  // The Vault counts what was captured (a shared link counts only once it has a note); the Inbox counts its to-dos.
+  const total = useMemo(() => (items || []).filter((item) => (todo ? isTodo(item, articleProgress(item)) : inVault(item))).length, [items, todo, books]);
   // The Inbox view is the Vault already narrowed to the Inbox: that kind alone is not a filter to announce.
   const extraKinds = kinds.filter((kind) => kind !== initialKind).length;
   const filtering = Boolean(query.trim() || sourceFilter || extraKinds);
-  const inboxTotal = useMemo(() => (items || []).filter((item) => item.bookId === INBOX_ID).length, [items]);
+  const todoTotal = useMemo(() => (items || []).filter((item) => isTodo(item, articleProgress(item))).length, [items, books]);
 
   function renderItem(item: Highlight, position: number, withSource: boolean) {
     const terms = results.hits.get(item.id)?.terms || [];
@@ -386,7 +416,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {item.bookId !== INBOX_ID ? (
           <cite className="card-source" data-testid="card-source">— {mark(source?.title || item.sourceTitle || "Untitled")}{(source?.author || item.sourceAuthor) ? " · " + (source?.author || item.sourceAuthor) : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</cite>
         ) : null}
+        {todo ? renderProgress(item) : null}
         <div className="meta-line">
+          {todo ? (
+            <button type="button" className={item.pinnedAt ? "pin-btn on" : "pin-btn"} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 6 4 4v2h-5v6l-1 1-1-1v-6H6v-2l4-4z" /></svg>
+            </button>
+          ) : null}
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
           <span className="meta-text">{[item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
           <span className="more-wrap card-more">
@@ -451,12 +487,23 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     );
   }
 
+  function renderProgress(item: Highlight) {
+    const value = progressOf(item, articleProgress(item));
+    if (value <= 0) return null;
+    const pct = Math.round(value * 100);
+    return (
+      <div className="todo-progress" data-testid="todo-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={pct + "% done"}>
+        <span className="todo-track"><i style={{ width: pct + "%" }} /></span><span className="todo-pct">{pct}%</span>
+      </div>
+    );
+  }
+
   function renderInboxBody(item: Highlight, mark: (text: string) => ReactNode) {
     if (item.kind === "link" && item.url && youtubeId(item.url)) {
       // A YouTube link plays inside Vellum as a video block, with the note written right under it.
       return (
         <div className="inbox-card link video" data-testid="inbox-card" data-kind="link" data-video="">
-          <VideoBlock url={item.url} />
+          <VideoBlock url={item.url} onProgress={(fraction) => saveProgress(item.id, fraction)} />
           <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>
           {editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
           {editing === item.id && !phoneSheet ? null : (
@@ -734,8 +781,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <header className="bar">
         <div>
           {onBack ? <button className="back" onClick={onBack}>‹ Library</button> : null}
-          <h1 className="brand">{initialKind === "inbox" ? "Inbox" : "Vault"}</h1>
-          <div className="count">{initialKind === "inbox" ? (inboxTotal === 1 ? "1 item" : `${inboxTotal} items`) : <>{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`}</>} <SyncStatus /></div>
+          <h1 className="brand">{todo ? "Inbox" : "Vault"}</h1>
+          <div className="count">{todo ? (todoTotal === 1 ? "1 to read or watch" : `${todoTotal} to read or watch`) : <>{total === 1 ? "1 passage" : `${total} passages`} · {allSources.length === 1 ? "1 source" : `${allSources.length} sources`}</>} <SyncStatus /></div>
         </div>
         <div className="tools more-wrap">
           <button type="button" className="add quiet-add" data-testid="vault-export" aria-label="Export Markdown" title="Export everything as Markdown" disabled={!total} onClick={() => { setMenu(""); exportAll(); }}>Export</button>
@@ -788,11 +835,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <div className="vault-body" data-query={deferredQuery}>
         <div className={three ? "vault-grid split triple" : split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
-        <div className="vault-tabs" role="tablist" aria-label="Show" data-testid="vault-tabs">
-          {([["all", "All"], ["inbox", "Inbox"], ["books", "Books"]] as const).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "vault-tab on" : "vault-tab"} data-testid={"vault-tab-" + id} onClick={() => setTab(id)}>{label}</button>
-          ))}
-        </div>
         <div className="vault-search">
           <div className="search-row">
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
@@ -836,7 +878,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className="vault-list" ref={listRef}>
         {renderBookHits()}
         {items === null ? <p className="note">Opening the Vault…</p> : null}
-        {items && !total && !query.trim() && !kinds.length && !sourceFilter ? (
+        {todo && items && !results.list.length && !query.trim() && !kinds.length && !sourceFilter ? (
+          <div className="empty vault-empty" data-testid="inbox-empty">
+            <h1>Nothing to read or watch</h1>
+            <p className="lede">Share an article, a newsletter or a YouTube video to Vellum and it waits here until you have read or watched it.</p>
+          </div>
+        ) : null}
+        {!todo && items && !total && !query.trim() && !kinds.length && !sourceFilter ? (
           <div className="empty vault-empty">
             <h1>Nothing kept yet</h1>
             <p className="lede">Select a passage while you read and tap Save to Vault. It comes back here, linked to the exact line. Or tap + to keep a link, a quote or an idea.</p>

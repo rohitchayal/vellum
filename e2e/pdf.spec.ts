@@ -91,7 +91,8 @@ test("pages turn, the place is kept across a reload and shows in the Library", a
   await expect(page.locator(".pdf-page.drawn").first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("page-label")).toHaveText(label);
   await page.getByRole("button", { name: "Library" }).click();
-  await expect(page.getByTestId("section-reading")).toContainText("The Harbour Ledger");
+  await page.getByTestId("tab-reading").click();
+  await expect(page.getByTestId("library")).toContainText("The Harbour Ledger");
 });
 
 test("a highlight goes to the Vault with its page, and the Vault jumps back to it", async ({ page }) => {

@@ -31,10 +31,12 @@ async function setProgress(page: Page, title: string, progress: number) {
 test("library: a book just begun shows 1%, in Reading; nothing says New", async ({ page }) => {
   await addBooks(page, ["pride", "frank"]);
   await setProgress(page, "Pride", 0.004);
-  await expect(page.getByTestId("section-reading").getByTestId("cover-card")).toHaveCount(1);
-  await expect(page.getByTestId("section-reading").locator(".pct")).toHaveText("1%");
+  // The Library opens on its first non-empty stage (Reading · Watching · Unread · Finished).
+  await expect(page.getByTestId("tab-reading")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("cover-card")).toHaveCount(1);
+  await expect(page.getByTestId("cover-card").locator(".pct")).toHaveText("1%");
   await page.getByTestId("view-list").click();
-  await expect(page.getByTestId("section-reading").getByTestId("list-row")).toContainText("1%");
+  await expect(page.getByTestId("list-row")).toContainText("1%");
   await expect(page.getByTestId("library")).not.toContainText(/\bNew\b/);
 });
 

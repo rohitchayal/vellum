@@ -5,7 +5,11 @@ import { importArticle, mainFile } from "./importArticle";
 import { attachEpub, importBook } from "./importBook";
 import { hasLocalBytes, loadBytes } from "../storage/files";
 import { useSyncInfo } from "../sync/SyncStatus";
-import { patchBook, removeBook, type BookRecord, type Settings } from "../storage/db";
+import { deleteHighlight, listHighlights, onLocalWrite, patchBook, putHighlight, removeBook, type BookRecord, type Highlight, type Settings } from "../storage/db";
+import { articleInLibrary, nextProgress, progressOf, videoStage } from "../../shared/todo";
+import { youtubeId } from "../../shared/video";
+import { VideoBlock, YouTubeIcon } from "../vault/VideoBlock";
+import { ensureArticleCard } from "../vault/todoCards";
 import { removeLocalFiles } from "../storage/files";
 import { bookStatus, STATUS_LABEL, type ReadStatus } from "./status";
 
@@ -42,7 +46,46 @@ export function LibraryPage({
   const [busy, setBusy] = useState(false);
   // Grid of covers or a plain list. Older settings said "piles"/"covers": both read as the grid.
   const view: "grid" | "list" = settings.view === "list" ? "list" : "grid";
-  const [tab, setTab] = useState<"all" | ReadStatus>("all");
+  const [tab, setTab] = useState<Stage | null>(null);
+  /** Shared YouTube videos, once started (from 5%): Watching, then Finished. Untouched ones are in the Inbox. */
+  const [videos, setVideos] = useState<Highlight[]>([]);
+  const [playing, setPlaying] = useState<Highlight | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let queued = 0;
+    const load = () => { void listHighlights("inbox").then((rows) => { if (alive) setVideos(rows.filter((row) => videoStage(row) !== null)); }); };
+    const soon = () => { window.clearTimeout(queued); queued = window.setTimeout(load, 250); };
+    load();
+    const off = onLocalWrite(soon);
+    window.addEventListener("vellum:synced", soon);
+    return () => { alive = false; window.clearTimeout(queued); off(); window.removeEventListener("vellum:synced", soon); };
+  }, []);
+  async function patchVideo(item: Highlight, change: Partial<Highlight>) {
+    const next = { ...item, ...change, updatedAt: Date.now() };
+    await putHighlight(next);
+    setVideos((rows) => rows.map((row) => (row.id === item.id ? next : row)).filter((row) => videoStage(row) !== null));
+    setPlaying((now) => (now && now.id === item.id ? next : now));
+    return next;
+  }
+  async function markVideo(item: Highlight, finished: boolean) {
+    setMenuId("");
+    await patchVideo(item, { read: finished });
+    setNotice(finished ? `Marked “${item.text}” as finished.` : `Marked “${item.text}” as unfinished.`);
+  }
+  async function removeVideo(item: Highlight) {
+    setMenuId("");
+    await deleteHighlight(item.id);
+    setVideos((rows) => rows.filter((row) => row.id !== item.id));
+    setNotice(`Removed “${item.text}”. It is in the Bin.`);
+  }
+  const playingRef = useRef<Highlight | null>(null);
+  playingRef.current = playing;
+  function videoProgress(seen: number) {
+    const item = playingRef.current;
+    if (!item) return;
+    const next = nextProgress(item.progress, seen);
+    if (next !== null) void patchVideo(item, { progress: next });
+  }
   const [menuId, setMenuId] = useState("");
   const [renaming, setRenaming] = useState<BookRecord | null>(null);
   const [removing, setRemoving] = useState<BookRecord | null>(null);
@@ -76,7 +119,8 @@ export function LibraryPage({
     const next = await patchBook(book.id, { read });
     if (next) replace(next);
     setMenuId("");
-    setNotice(read ? `Marked “${book.title}” as read.` : `Marked “${book.title}” as unread.`);
+    const word = book.kind === "article" ? (read ? "finished" : "unfinished") : read ? "read" : "unread";
+    setNotice(`Marked “${book.title}” as ${word}.`);
   }
   async function remove(book: BookRecord) {
     setRemoving(null);
@@ -101,8 +145,17 @@ export function LibraryPage({
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
   }, [menuId]);
 
-  const groups = (["reading", "unread", "finished"] as const).map((status) => ({ status, items: books.filter((book) => bookStatus(book) === status) }));
-  const counts = { all: books.length, reading: groups[0].items.length, unread: groups[1].items.length, finished: groups[2].items.length };
+  // An article sits in the Inbox, not here, until it is 5% read (Rohit, 16 Dec). Unread is books only.
+  const shelved = books.filter((book) => articleInLibrary(book));
+  const byStage = (stage: Stage) => stage === "watching" ? [] : shelved.filter((book) => bookStatus(book) === stage && !(stage === "unread" && book.kind === "article"));
+  const videosIn = (stage: Stage) => stage === "watching" || stage === "finished" ? videos.filter((item) => videoStage(item) === stage).sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)) : [];
+  const counts = Object.fromEntries(STAGES.map((stage) => [stage, byStage(stage).length + videosIn(stage).length])) as Record<Stage, number>;
+  const current: Stage = tab ?? (STAGES.find((stage) => counts[stage]) || "reading");
+  const videoShelf = (items: Highlight[]) => (
+    <div className={view === "grid" ? "video-grid" : "shelf-list"} role="list" data-testid="video-shelf">
+      {items.map((item) => <VideoCard key={item.id} item={item} row={view !== "grid"} onOpen={() => setPlaying(item)} menu={menuId === item.id} onMenu={(on) => setMenuId(on ? item.id : "")} onMark={(finished) => void markVideo(item, finished)} onRemove={() => void removeVideo(item)} />)}
+    </div>
+  );
   const open = (book: BookRecord) => () => onOpen(book.id);
   const shelf = (items: BookRecord[]) => view === "grid" ? (
     <div className="grid">
@@ -164,6 +217,8 @@ export function LibraryPage({
         const current = rows || [];
         return current.some((item) => item.id === article.id) ? current : [article, ...current];
       });
+      // Like a shared link, it waits in the Inbox until it is 5% read (then it is on the Library's Reading shelf).
+      await ensureArticleCard(article).catch(() => null);
       setLink("");
       setLinkOpen(false);
       onOpen(article.id);
@@ -220,7 +275,7 @@ export function LibraryPage({
           <img className="app-mark" src="/icon-192.png" width="52" height="52" alt="" />
           <div>
             <h1 className="brand">Library</h1>
-            <div className="count">{books.length === 1 ? "1 book" : `${books.length} books`} <SyncStatus /></div>
+            <div className="count">{shelved.length === 1 ? "1 book" : `${shelved.length} books`} <SyncStatus /></div>
           </div>
         </div>
         <div className="tools">
@@ -252,17 +307,17 @@ export function LibraryPage({
           {linkError ? <p className="link-error" role="alert" data-testid="link-error">{linkError}</p> : null}
         </form>
       ) : null}
-      {books.length ? (
-        <div className="shelf-tabs" role="tablist" aria-label="Show" data-testid="shelf-tabs">
-          {(["all", "reading", "unread", "finished"] as const).map((id) => (
-            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} data-testid={`tab-${id}`} onClick={() => setTab(id)}>
-              {id === "all" ? "All" : STATUS_LABEL[id]}<span>{counts[id]}</span>
+      {books.length || videos.length ? (
+        <div className="shelf-tabs stages" role="tablist" aria-label="Show" data-testid="shelf-tabs">
+          {STAGES.map((id) => (
+            <button key={id} role="tab" aria-selected={current === id} className={current === id ? "on" : ""} data-testid={`tab-${id}`} onClick={() => setTab(id)}>
+              <span className="stage-name">{STATUS_LABEL[id]}</span><span className="stage-count">{counts[id]}</span>
             </button>
           ))}
         </div>
       ) : null}
       <div className={`stage stage-${view}`} data-testid={view === "list" ? "list" : "covers"}>
-        {books.length === 0 ? (
+        {books.length === 0 && videos.length === 0 ? (
           <div className="empty">
             <div className="kicker">Library</div>
             <h1>No books yet</h1>
@@ -270,21 +325,28 @@ export function LibraryPage({
             <button className="btn" onClick={() => input.current?.click()}>Choose files</button>
             <p className="hint">One file, or several at once.</p>
           </div>
-        ) : tab === "all" ? (
+        ) : counts[current] ? (
           <div className="shelves">
-            {groups.filter((group) => group.items.length).map((group) => (
-              <section key={group.status} className="shelf" data-testid={`section-${group.status}`}>
-                <h2 className="shelf-title">{STATUS_LABEL[group.status]} <span>{group.items.length}</span></h2>
-                {shelf(group.items)}
-              </section>
-            ))}
+            {byStage(current).length && videosIn(current).length ? (<>
+              <section className="shelf" data-testid="section-books"><h2 className="shelf-title">{current === "finished" ? "Read" : "Books and articles"} <span>{byStage(current).length}</span></h2>{shelf(byStage(current))}</section>
+              <section className="shelf" data-testid="section-videos"><h2 className="shelf-title">{current === "finished" ? "Watched" : "Videos"} <span>{videosIn(current).length}</span></h2>{videoShelf(videosIn(current))}</section>
+            </>) : (<>
+              {byStage(current).length ? shelf(byStage(current)) : null}
+              {videosIn(current).length ? videoShelf(videosIn(current)) : null}
+            </>)}
           </div>
-        ) : groups.find((group) => group.status === tab)!.items.length ? (
-          <div className="shelves">{shelf(groups.find((group) => group.status === tab)!.items)}</div>
         ) : (
-          <p className="note shelf-empty" data-testid="shelf-empty">{tab === "reading" ? "Nothing in progress." : tab === "unread" ? "Nothing waiting to be read." : "Nothing finished yet."}</p>
+          <p className="note shelf-empty" data-testid="shelf-empty">{EMPTY[current]}</p>
         )}
       </div>
+      {playing ? (
+        <Dialog title={playing.text || "Video"} label="Video" onCancel={() => setPlaying(null)}>
+          <div className="video-dialog" data-testid="video-dialog">
+            <VideoBlock url={playing.url!} onProgress={videoProgress} />
+            <div className="dialog-actions"><button type="button" className="btn" onClick={() => setPlaying(null)}>Done</button></div>
+          </div>
+        </Dialog>
+      ) : null}
       {busy ? <p className="busy" style={{ padding: "0 36px 12px" }}>Adding…</p> : null}
       {error ? <p className="note" style={{ padding: "0 36px 16px" }}>{error}</p> : null}
       {notice ? <p className="library-toast" role="status" data-testid="library-toast">{notice}</p> : null}
@@ -360,8 +422,10 @@ function useMenuGestures(onMenu: (on: boolean) => void) {
   };
 }
 
-function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean }) {
-  const status = bookStatus(book);
+function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach, video }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean; /** A shared video: Mark as finished / unfinished and Remove only. */ video?: { finished: boolean } }) {
+  const status = video ? (video.finished ? "finished" : "reading") : bookStatus(book);
+  // Articles and videos finish (like a book is read): the same read mark, their own words.
+  const finishWords = Boolean(video) || book.kind === "article";
   const root = useRef<HTMLDivElement>(null);
   const [spot, setSpot] = useState<{ top: number; left: number } | null>(null);
   // The menu floats above the shelf (the shelf scrolls and would clip it): below the "…" when it fits, above it when the
@@ -420,10 +484,16 @@ function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach }: 
       {open ? (
         <div className="book-menu" role="menu" data-testid="book-menu" style={spot ? { top: spot.top, left: spot.left } : { visibility: "hidden", top: 0, left: 0 }}>
           {book.noFile ? <button type="button" role="menuitem" data-testid="menu-attach" onClick={onAttach}>Add the EPUB…</button> : null}
-          <button type="button" role="menuitem" data-testid="menu-rename" onClick={onRename}>Rename…</button>
-          {book.noFile ? null : status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
-          {book.noFile ? null : status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
-          <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{book.kind === "article" ? "Remove article…" : book.kind === "pdf" ? "Remove PDF…" : "Remove book…"}</button>
+          {video ? null : <button type="button" role="menuitem" data-testid="menu-rename" onClick={onRename}>Rename…</button>}
+          {finishWords ? (
+            status === "finished"
+              ? <button type="button" role="menuitem" data-testid="menu-unfinished" onClick={() => onMark(false)}>Mark as unfinished</button>
+              : <button type="button" role="menuitem" data-testid="menu-finished" onClick={() => onMark(true)}>Mark as finished</button>
+          ) : (<>
+            {book.noFile ? null : status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
+            {book.noFile ? null : status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
+          </>)}
+          <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{video ? "Remove video…" : book.kind === "article" ? "Remove article…" : book.kind === "pdf" ? "Remove PDF…" : "Remove book…"}</button>
         </div>
       ) : null}
     </div>
@@ -468,6 +538,40 @@ function Row({ book, cloud, onOpen, menu, ...actions }: CardProps) {
         </span>
       </button>
       <BookMenu book={book} open={menu} {...actions} />
+    </div>
+  );
+}
+
+const STAGES = ["reading", "watching", "unread", "finished"] as const;
+type Stage = (typeof STAGES)[number];
+const EMPTY: Record<Stage, string> = {
+  reading: "Nothing in progress. An article moves here from the Inbox once you are 5% in.",
+  watching: "No videos in progress. A YouTube video moves here from the Inbox once you start watching.",
+  unread: "No books waiting to be read.",
+  finished: "Nothing finished yet.",
+};
+
+/** A started YouTube video on the shelf: its thumbnail with the red play icon, the title, and how far it is watched. */
+function VideoCard({ item, row, onOpen, menu, onMenu, onMark, onRemove }: { item: Highlight; row: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onMark: (finished: boolean) => void; onRemove: () => void }) {
+  const id = item.url ? youtubeId(item.url) : null;
+  const stage = videoStage(item);
+  const finished = stage === "finished";
+  const pct = Math.round(progressOf(item) * 100);
+  const label = finished ? "Watched" : pct ? `${pct}%` : "";
+  const gestures = useMenuGestures(onMenu);
+  const asBook = { id: item.id, title: item.text, author: "", progress: progressOf(item) } as unknown as BookRecord;
+  const thumb = id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : undefined;
+  const site = item.siteName || "YouTube";
+  return (
+    <div className={`video-card${row ? " as-row" : ""}${menu ? " menu-open" : ""}`} role="listitem" data-testid="video-card" data-status={stage || ""} {...gestures}>
+      <button type="button" className="video-open" onClick={onOpen} aria-label={item.text}>
+        <span className="video-thumb" style={thumb ? { backgroundImage: `url(${thumb})` } : undefined}>
+          <span className="video-play"><YouTubeIcon /></span>
+          {!finished && pct ? <span className="video-track" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span> : null}
+        </span>
+        <span className="video-meta"><b>{item.text}</b><span>{site}</span></span>
+      </button>
+      <div className="under"><span className="pct" data-done={finished ? "" : undefined}>{label}</span><BookMenu book={asBook} open={menu} onMenu={onMenu} onRename={() => undefined} onRemove={onRemove} onMark={onMark} onAttach={() => undefined} video={{ finished }} /></div>
     </div>
   );
 }
