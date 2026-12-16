@@ -65,6 +65,8 @@ export type VaultItem = {
   read?: boolean;
   /** A note written on a video's watch page: the id of that video's card (the note's source is the video). */
   videoId?: string;
+  /** A block of a video's writing space: its position (0, 1, 2…). */
+  videoBlock?: number;
   /** Inbox: pinned to the top (when, ms). Absent or 0: not pinned. */
   pinnedAt?: number;
   url?: string;

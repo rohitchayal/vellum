@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { youtubeId, youtubeUrlIn } from "../../shared/video";
-import { VideoBlock, YouTubeIcon } from "./VideoBlock";
+import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
@@ -25,7 +25,7 @@ const SAVE_MS = 600;
 /** AI matches shown at most (they are hints, not a feed). */
 const AI_MAX = 6;
 
-export function TagPage({ name, books, onBack }: { name: string; books: BookRecord[] | null; onBack: () => void }) {
+export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; books: BookRecord[] | null; onBack: () => void; onOpenVideo?: (id: string) => void }) {
   const key = pageKey(name);
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [page, setPage] = useState<PageRecord | null>(null);
@@ -209,7 +209,7 @@ export function TagPage({ name, books, onBack }: { name: string; books: BookReco
           </button>}
         </div>
         {/* A YouTube link plays here as a video block, with the note under it, as in the Inbox. */}
-        {item.kind === "link" && item.url && youtubeId(item.url) ? <VideoBlock url={item.url!} /> : null}
+        {item.kind === "link" && item.url && youtubeId(item.url) ? <button type="button" className="tp-video-open" data-testid="tag-video" aria-label="Watch the video" onClick={() => onOpenVideo?.(item.id)}><VideoThumb url={item.url!} /></button> : null}
         {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{item.kind === "link" && item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{body}</p>}
         {editing === item.id ? (
           <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
@@ -295,7 +295,7 @@ function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: 
   const field = !active && entry.text.trim() ? <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p> : <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
     onFocus={() => setActive(true)} onBlur={() => setActive(false)}
     onChange={(event) => { onText(event.target.value); grow(event.currentTarget); }} onKeyDown={onKey} />;
-  return <>{field}{video ? <VideoBlock key={video} url={video} /> : null}</>;
+  return <>{field}{video ? <TagVideoLink url={video} /> : null}</>;
 }
 
 function grow(node: HTMLTextAreaElement) {
@@ -338,4 +338,18 @@ export function PagesList({ onBack, onOpen }: { onBack: () => void; onOpen: (nam
       </main>
     </div>
   );
+}
+
+/** A YouTube link written on a tag page: its preview opens that video's watch page (never plays inline). */
+function TagVideoLink({ url }: { url: string }) {
+  const open = async () => {
+    const id = youtubeId(url);
+    const rows = await listAllHighlights();
+    const card = rows.find((row) => row.kind === "link" && row.url && youtubeId(row.url) === id);
+    if (!card) return;
+    const next = "/watch/" + encodeURIComponent(card.id);
+    window.history.pushState({ watch: true }, "", next);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
+  return <button type="button" className="tp-video-open" data-testid="tag-video" aria-label="Watch the video" onClick={() => void open()}><VideoThumb url={url} /></button>;
 }

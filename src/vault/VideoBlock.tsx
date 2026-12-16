@@ -40,7 +40,10 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
   const [width, setWidthState] = useState<number | null>(memory.width);
   const setPos = (p: { x: number; y: number }) => { memory.pos = p; setPosState(p); };
   const setWidth = (w: number) => { memory.width = w; setWidthState(w); };
-  const floating = (watch ? started : engaged) && !visible && !dismissed;
+  /** The watch page's float button popped the video out: it floats even while the top slot is in view, and the slot collapses. */
+  const [popped, setPopped] = useState(false);
+  const floating = popped || ((watch ? started : engaged) && !visible && !dismissed);
+  const collapsed = watch && popped;
 
   // While a player floats, the iPhone "page steps back behind a sheet" effect is off: a transform on the page would trap
   // the floating frame inside it, under the sheet.
@@ -168,10 +171,17 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
   const start = youtubeStart(url);
   const src = ORIGIN + "/embed/" + id + "?playsinline=1&autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=" + encodeURIComponent(window.location.origin) + (start ? "&start=" + start : "");
   return (
-    <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
+    <div className={collapsed ? "yt-slot collapsed" : "yt-slot"} ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
       <div ref={frameBox} className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
         {floating ? (
-          <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => setDismissed(true)}>
+          <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => {
+            if (!watch) return setDismissed(true);
+            // Watch page: the dock control puts the video back in its top slot (smoothly, same player).
+            if (frameBox.current) lastRect.current = frameBox.current.getBoundingClientRect();
+            setPopped(false);
+            setDismissed(false);
+            slot.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         ) : null}
@@ -179,6 +189,14 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
           <div className="yt-grip-btn" data-testid="video-float-grip" aria-label="Drag the small player" onPointerDown={drag} onPointerMove={(e) => e.preventDefault()}>
             <svg viewBox="0 0 12 20" aria-hidden="true"><circle cx="3.5" cy="4" r="1.6" /><circle cx="8.5" cy="4" r="1.6" /><circle cx="3.5" cy="10" r="1.6" /><circle cx="8.5" cy="10" r="1.6" /><circle cx="3.5" cy="16" r="1.6" /><circle cx="8.5" cy="16" r="1.6" /></svg>
           </div>
+        ) : null}
+        {watch && !floating && started ? (
+          <button type="button" className="yt-popout" data-testid="video-popout" aria-label="Float the video" title="Float the video" onClick={() => {
+            if (frameBox.current) lastRect.current = frameBox.current.getBoundingClientRect();
+            setPopped(true);
+          }}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="7" height="6" rx="1" /></svg>
+          </button>
         ) : null}
         <div className="yt-media">
           {started ? (

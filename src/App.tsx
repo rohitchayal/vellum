@@ -280,7 +280,7 @@ function Screens() {
   if (pageMatch) {
     let name = pageMatch[1];
     try { name = decodeURIComponent(name); } catch { /* keep as typed */ }
-    return frame("vault", <TagPage key={name.toLowerCase()} name={name} books={books} onBack={() => (window.history.length > 1 ? window.history.back() : go("/pages"))} />);
+    return frame("vault", <TagPage key={name.toLowerCase()} name={name} books={books} onOpenVideo={(id) => openWatch(id)} onBack={() => (window.history.length > 1 ? window.history.back() : go("/pages"))} />);
   }
   if (pathname === "/pages") return frame("vault", <PagesList onBack={() => go("/vault")} onOpen={(name) => go("/page/" + encodeURIComponent(name))} />);
 

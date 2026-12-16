@@ -581,7 +581,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
       );
     }
-    if (item.kind === "idea") return <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{renderComment(item.text, mark)}</p>;
+    if (item.kind === "idea") return (
+      <div className="inbox-idea-row">
+        <p className="inbox-card idea" data-testid="inbox-card" data-kind="idea">{renderComment(item.text, mark)}</p>
+        {item.videoId && item.work ? <cite className="card-source" data-testid="card-source">— {mark(item.work)}</cite> : null}
+      </div>
+    );
     const source = [item.attribution, item.work].filter(Boolean) as string[];
     return (
       <div className={item.image ? "inbox-quote-row with-photo" : "inbox-quote-row"}>

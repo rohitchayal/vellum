@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { INBOX_ID } from "../../shared/vault";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { INBOX_ID, tagsOf } from "../../shared/vault";
 import { linkLabel } from "../../shared/inbox";
 import { nextProgress } from "../../shared/todo";
+import { blocksFromNotes, normalizeEditor, parseBlocks, planBlocks, serializeBlocks } from "../../shared/videoBlocks";
+import { commentParts } from "../../shared/links";
 import { deleteHighlight, listAllHighlights, putHighlight, type Highlight } from "../storage/db";
 import { VideoBlock, YouTubeIcon, type VideoHandle } from "./VideoBlock";
 import { linkWorldChanged } from "./LinkSuggest";
+import { openTagPage } from "./TagPage";
 import "./watch.css";
 
 /** Seconds as a timestamp: 754 -> "12:34", 3723 -> "1:02:03". */
@@ -16,41 +19,125 @@ export function stampOf(seconds: number): string {
 export function secondsOf(stamp: string): number {
   return stamp.split(":").map(Number).reduce((total, part) => total * 60 + part, 0);
 }
-/** Turns every "/time" the reader typed into the video's current timestamp. */
-export const withTime = (value: string, seconds: number) => value.replace(/\/time\b/gi, stampOf(seconds));
 const STAMP = /\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/g;
+const SAVE_MS = 500;
 
 /**
- * The watch page for a shared YouTube video (Rohit, 16 Dec): the video at the top, full width, playing; notes below.
- * Scrolling the video out of view floats it in the in-app small player; scrolling back animates it into its place.
- * A note is plain text; "/time" puts in the current time as a timestamp that seeks the video when tapped.
- * Each note is a Vault item (a quote-style card) whose source is the video.
+ * The watch page for a shared YouTube video (Rohit, 16 Dec): the video at the top, and below it one plain
+ * Logseq-style writing space. Every block starts with a hyphen (shown as a bullet); Enter is a new line inside the
+ * block. Each block is its own Vault note with "— Video title" below it. "/time" puts in the current time.
  */
 export function WatchPage({ id, onBack, slide = false }: { id: string; onBack: () => void; /** iPhone/iPad: slide in from the right. */ slide?: boolean }) {
   const [video, setVideo] = useState<Highlight | null | undefined>(undefined);
-  const [notes, setNotes] = useState<Highlight[]>([]);
-  const [draft, setDraft] = useState("");
-  const [editing, setEditing] = useState("");
-  const [editDraft, setEditDraft] = useState("");
+  const [text, setText] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const player = useRef<VideoHandle>(null);
-  const scroller = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const stored = useRef<Highlight[]>([]);
+  const latest = useRef<string | null>(null);
+  const saved = useRef<string | null>(null);
+  const timer = useRef(0);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const videoRef = useRef<Highlight | null>(null);
 
-  const load = async () => {
-    const rows = await listAllHighlights();
-    const found = rows.find((row) => row.id === id && row.kind === "link") || null;
-    setVideo(found);
-    setNotes(rows.filter((row) => row.videoId === id).sort((a, b) => a.createdAt - b.createdAt));
+  /** Writes the blocks to the Vault: unchanged blocks keep their note, removed blocks are soft-deleted. */
+  const persist = (source: string) => {
+    chain.current = chain.current.then(async () => {
+      const videoRow = videoRef.current;
+      if (!videoRow || saved.current === source) return;
+      const blocks = parseBlocks(source);
+      const plan = planBlocks(stored.current.map((row) => ({ id: row.id, text: row.text })), blocks);
+      const now = Date.now();
+      const title = linkLabel(videoRow.text, videoRow.url);
+      const byId = new Map(stored.current.map((row) => [row.id, row]));
+      const next: Highlight[] = [];
+      for (const row of plan.keep) {
+        const before = byId.get(row.id)!;
+        const order = row.index;
+        const updated = row.changed || before.videoBlock !== order || before.kind !== "idea"
+          ? { ...before, text: row.text, videoBlock: order, kind: "idea" as const, work: title, updatedAt: now }
+          : before;
+        if (updated !== before) await putHighlight(updated);
+        next.push(updated);
+      }
+      for (const block of plan.create) {
+        const note: Highlight = {
+          id: "vb-" + now.toString(36) + Math.random().toString(36).slice(2, 8),
+          bookId: INBOX_ID, kind: "idea", spineIndex: 0, start: 0, end: 0, text: block.text,
+          chapterTitle: "Note", createdAt: now + block.index, updatedAt: now,
+          sourceTitle: "Inbox", sourceKind: "inbox",
+          videoId: videoRow.id, videoBlock: block.index, work: title, url: videoRow.url,
+        };
+        await putHighlight(note);
+        next.push(note);
+      }
+      for (const gone of plan.remove) await deleteHighlight(gone, { silent: true });
+      stored.current = next.sort((a, b) => (a.videoBlock ?? 0) - (b.videoBlock ?? 0));
+      saved.current = source;
+      linkWorldChanged();
+    }).catch(() => undefined);
+    return chain.current;
   };
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    if (latest.current !== null) void persist(latest.current);
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
   useEffect(() => {
-    void load();
-    const onSynced = () => void load();
-    window.addEventListener("vellum:synced", onSynced);
-    return () => window.removeEventListener("vellum:synced", onSynced);
+    let alive = true;
+    (async () => {
+      const rows = await listAllHighlights();
+      if (!alive) return;
+      const found = rows.find((row) => row.id === id && row.kind === "link") || null;
+      videoRef.current = found;
+      setVideo(found);
+      if (!found) { setText(""); return; }
+      const mine = rows.filter((row) => row.videoId === id);
+      const blocks = mine.filter((row) => row.videoBlock !== undefined).sort((a, b) => (a.videoBlock! - b.videoBlock!) || a.createdAt - b.createdAt);
+      // Old notes: the note saved on the video card, then earlier separate video notes (oldest first).
+      const old = mine.filter((row) => row.videoBlock === undefined).sort((a, b) => a.createdAt - b.createdAt);
+      stored.current = [...blocks, ...old];
+      let source = serializeBlocks(blocks.map((row) => row.text));
+      const legacy = [...(found.note?.trim() ? [found.note] : []), ...old.map((row) => row.text)];
+      if (legacy.length) {
+        const migrated = blocksFromNotes(legacy);
+        const current = blocks.length ? blocks.map((row) => row.text) : [];
+        source = serializeBlocks([...migrated, ...current]);
+      } else if (!blocks.length) source = "- ";
+      latest.current = source;
+      saved.current = legacy.length ? null : source;
+      setText(source);
+      if (legacy.length) {
+        // Migrate once: the old notes become blocks; the card note is moved (not copied) so nothing shows twice.
+        await persist(source);
+        if (found.note?.trim()) {
+          const cleared = { ...found, note: undefined, updatedAt: Date.now() };
+          await putHighlight(cleared);
+          videoRef.current = cleared;
+          if (alive) setVideo(cleared);
+        }
+      }
+    })().catch(() => undefined);
+    return () => {
+      alive = false;
+      flushRef.current();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const videoRef = useRef<Highlight | null>(null);
-  videoRef.current = video || null;
+  // Leaving the app or the page (reload, switching apps, quick back) saves at once.
+  useEffect(() => {
+    const onHide = () => flushRef.current();
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
+
   function progress(seen: number) {
     const row = videoRef.current;
     if (!row) return;
@@ -62,60 +149,84 @@ export function WatchPage({ id, onBack, slide = false }: { id: string; onBack: (
     void putHighlight(updated).then(linkWorldChanged);
   }
 
-  async function saveNew() {
-    const text = withTime(draft, player.current?.time() || 0).trim();
-    if (!text || !video) return;
-    const now = Date.now();
-    const note: Highlight = {
-      id: "vn-" + now.toString(36) + Math.random().toString(36).slice(2, 7),
-      bookId: INBOX_ID, kind: "quote", spineIndex: 0, start: 0, end: 0, text,
-      chapterTitle: "Note", createdAt: now, updatedAt: now,
-      sourceTitle: "Inbox", sourceKind: "inbox",
-      videoId: video.id, work: linkLabel(video.text, video.url), url: video.url,
-    };
-    await putHighlight(note);
-    linkWorldChanged();
-    setNotes((rows) => [...rows, note]);
-    setDraft("");
+  const caretTo = useRef<number | null>(null);
+  function change(value: string, caret: number) {
+    const fixed = normalizeEditor(value, caret, player.current?.time() || 0, stampOf);
+    // The first line is always a block.
+    let next = fixed.text;
+    let shift = 0;
+    if (!/^[ \t]*[•-]/.test(next)) { next = "• " + next; shift = 2; }
+    latest.current = next;
+    setText(next);
+    caretTo.current = fixed.caret + shift;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { if (latest.current !== null) void persist(latest.current); }, SAVE_MS);
   }
-  async function saveEdit(note: Highlight) {
-    const text = withTime(editDraft, player.current?.time() || 0).trim();
-    setEditing("");
-    if (!text || text === note.text) return;
-    const next = { ...note, text, updatedAt: Date.now() };
-    await putHighlight(next);
-    linkWorldChanged();
-    setNotes((rows) => rows.map((row) => (row.id === note.id ? next : row)));
-  }
-  async function removeNote(note: Highlight) {
-    await deleteHighlight(note.id);
-    setNotes((rows) => rows.filter((row) => row.id !== note.id));
+  useLayoutEffect(() => {
+    const node = area.current;
+    if (!node) return;
+    node.style.height = "auto";
+    node.style.height = node.scrollHeight + "px";
+    if (caretTo.current !== null && document.activeElement === node) {
+      node.setSelectionRange(caretTo.current, caretTo.current);
+      caretTo.current = null;
+    }
+  }, [text, editing]);
+
+  function startEditing(blockIndex: number | null) {
+    setEditing(true);
+    window.setTimeout(() => {
+      const node = area.current;
+      if (!node) return;
+      node.focus();
+      let at = node.value.length;
+      if (blockIndex !== null) {
+        // Put the caret at the end of the tapped block.
+        const lines = node.value.split("\n");
+        let seen = -1, pos = 0;
+        for (const line of lines) {
+          if (/^[ \t]*[•-]/.test(line)) seen++;
+          pos += line.length + 1;
+          if (seen === blockIndex && (lines[lines.indexOf(line) + 1] === undefined || /^[ \t]*[•-]/.test(lines[lines.indexOf(line) + 1]))) { at = pos - 1; break; }
+        }
+      }
+      node.setSelectionRange(at, at);
+    }, 0);
   }
 
-  /** Note text with its timestamps as buttons that seek the video. */
-  function renderText(text: string) {
+  /** Block text with timestamps that seek, and hashtags that open their tag page. */
+  function renderInline(value: string) {
     const out: ReactNode[] = [];
-    let last = 0;
-    for (const match of text.matchAll(STAMP)) {
-      const at = match.index || 0;
-      if (at > last) out.push(text.slice(last, at));
-      const stamp = match[0];
-      out.push(<button key={at} type="button" className="watch-stamp" data-testid="watch-stamp" onClick={() => player.current?.seek(secondsOf(stamp))}>{stamp}</button>);
-      last = at + stamp.length;
-    }
-    if (last < text.length) out.push(text.slice(last));
+    commentParts(value).forEach((part, pi) => {
+      if (part.kind === "tag") {
+        out.push(<button key={"t" + pi} type="button" className="inline-tag" data-testid="comment-tag" onClick={(event) => { event.stopPropagation(); openTagPage(part.value); }}>{part.text}</button>);
+        return;
+      }
+      let last = 0;
+      const piece = part.text;
+      for (const match of piece.matchAll(STAMP)) {
+        const at = match.index || 0;
+        if (at > last) out.push(piece.slice(last, at));
+        const stamp = match[0];
+        out.push(<button key={pi + "s" + at} type="button" className="watch-stamp" data-testid="watch-stamp" onClick={(event) => { event.stopPropagation(); player.current?.seek(secondsOf(stamp)); }}>{stamp}</button>);
+        last = at + stamp.length;
+      }
+      if (last < piece.length) out.push(piece.slice(last));
+    });
     return out;
   }
 
   const title = video ? linkLabel(video.text, video.url) : "";
+  const blocks = text === null ? [] : parseBlocks(text);
+  void tagsOf;
   return (
     <div className={slide ? "app watch-page slide" : "app watch-page"} data-testid="watch-page">
       <div className="watch-bar">
-        <button type="button" className="watch-back" data-testid="watch-back" aria-label="Back" onClick={onBack}>
+        <button type="button" className="watch-back" data-testid="watch-back" aria-label="Back" onClick={() => { flush(); onBack(); }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
       </div>
-      <div className="watch-scroll" ref={scroller}>
+      <div className="watch-scroll">
         {video === undefined ? null : !video || !video.url ? (
           <p className="note" style={{ padding: 20 }}>This video is not here any more.</p>
         ) : (
@@ -124,35 +235,26 @@ export function WatchPage({ id, onBack, slide = false }: { id: string; onBack: (
               <VideoBlock ref={player} url={video.url} autoStart watch onProgress={progress} />
             </div>
             <h1 className="watch-title" data-testid="watch-title"><YouTubeIcon />{title}</h1>
-            <section className="watch-notes" aria-label="Notes">
-              <form className="watch-compose" onSubmit={(event) => { event.preventDefault(); void saveNew(); }}>
-                <textarea value={draft} rows={3} aria-label="Note" placeholder="Write a note. Type /time to add the current time." data-testid="watch-note-input"
-                  autoCapitalize="sentences" onChange={(event) => setDraft(withTime(event.target.value, player.current?.time() || 0))} />
-                {draft.trim() ? <div className="watch-compose-actions"><button type="submit" className="quiet strong" data-testid="watch-note-save">Save</button></div> : null}
-              </form>
-              {video.note?.trim() ? (
-                <div className="watch-note" data-testid="watch-note">
-                  <blockquote className="inbox-card quote-card"><span>{renderText(video.note)}</span></blockquote>
-                  <cite className="card-source">— {title}</cite>
+            <section className="watch-write" aria-label="Notes" data-testid="watch-write">
+              {text === null ? null : editing ? (
+                <div className="watch-editor">
+                  <textarea ref={area} value={text} aria-label="Notes" data-testid="watch-editor" autoCapitalize="sentences" rows={1}
+                    placeholder="• "
+                    onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
+                    onBlur={() => { flush(); setEditing(false); }} />
                 </div>
-              ) : null}
-              {notes.map((note) => (
-                <div className="watch-note" key={note.id} data-testid="watch-note">
-                  {editing === note.id ? (
-                    <form className="watch-compose" onSubmit={(event) => { event.preventDefault(); void saveEdit(note); }}>
-                      <textarea autoFocus value={editDraft} rows={3} aria-label="Edit note" onChange={(event) => setEditDraft(withTime(event.target.value, player.current?.time() || 0))}
-                        onKeyDown={(event) => { if (event.key === "Escape") setEditing(""); }} />
-                      <div className="watch-compose-actions"><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
-                    </form>
-                  ) : (
-                    <blockquote className="inbox-card quote-card" onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; setEditing(note.id); setEditDraft(note.text); }}><span>{renderText(note.text)}</span></blockquote>
-                  )}
-                  <cite className="card-source" data-testid="card-source">— {title}</cite>
-                  <div className="watch-note-actions"><button type="button" className="quiet" onClick={() => { setEditing(note.id); setEditDraft(note.text); }}>Edit</button><button type="button" className="quiet" onClick={() => void removeNote(note)}>Delete</button></div>
+              ) : (
+                <div className="watch-read" data-testid="watch-read" onClick={() => startEditing(null)}>
+                  {blocks.map((block, index) => (
+                    <div className="watch-block" key={index} data-testid="watch-block" onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; event.stopPropagation(); startEditing(index); }}>
+                      <span className="watch-bullet" aria-hidden="true">•</span>
+                      <span className="watch-block-text">{block ? renderInline(block) : <span className="watch-placeholder">Write a note. Type /time to add the current time.</span>}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-              <div className="watch-room" aria-hidden="true" />
+              )}
             </section>
+            <div className="watch-room" aria-hidden="true" />
           </div>
         )}
       </div>

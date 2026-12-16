@@ -24,3 +24,18 @@
 .watch-room { height: 70dvh; }
 .inbox-card.video.opens-watch { cursor: pointer; }
 .todo-saved-note { margin: 8px 0 0; font-size: 0.9375rem; line-height: 1.4; color: var(--fg); white-space: pre-wrap; }
+
+/* Video blocks (Rohit, 16 Dec): one plain writing space, no box, no yellow bar. Same side margins for the video and the text. */
+.watch-video { padding: 0 16px; }
+.watch-video .yt-slot, .watch-video .yt-frame { border-radius: 12px; }
+.watch-title { font-family: Newsreader, Georgia, serif; font-weight: 520; font-size: 1.1875rem; letter-spacing: -0.01em; }
+.watch-write { padding: 4px 16px 0; }
+.watch-block { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; cursor: text; }
+.watch-bullet { flex: none; width: 10px; text-align: center; color: var(--muted); font-size: 1.1rem; line-height: 1.5; }
+.watch-block-text { flex: 1; min-width: 0; white-space: pre-wrap; font-family: Newsreader, Georgia, serif; font-size: 1.0625rem; line-height: 1.5; color: var(--fg); overflow-wrap: anywhere; }
+.watch-placeholder { color: var(--muted); }
+.watch-editor textarea { display: block; width: 100%; box-sizing: border-box; border: 0; outline: none; resize: none; overflow: hidden; padding: 5px 0 5px 20px; background: none; color: var(--fg); font-family: Newsreader, Georgia, serif; font-size: 1.0625rem; line-height: 1.5; min-height: 120px; }
+.inbox-idea-row { display: block; }
+.tp-video-open { display: block; width: 100%; max-width: 420px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.tp-video-open .yt-slot { display: block; }
+.tp-video-open .yt-frame, .tp-video-open .yt-facade { display: block; }
