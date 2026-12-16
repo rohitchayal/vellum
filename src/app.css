@@ -2092,3 +2092,9 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .todo-card .note-box { width: 100%; box-sizing: border-box; }
 /* Metadata line: quiet source and date on the left, the small overflow menu at the right end of the same line. */
 .todo-card .meta-line { margin-top: 8px; font-size: 0.8125rem; }
+
+/* Round 5 (Rohit, 16 Dec): video cards: title on the left, small 16:9 preview on the right, below the pin's corner. */
+.todo-card .inbox-card.video { grid-template-columns: minmax(0, 1fr) clamp(112px, 36%, 168px); grid-template-areas: "title thumb" "note note"; }
+.todo-card .inbox-card.video .inbox-card-title { grid-area: title; padding: 0; align-self: center; }
+.todo-card .inbox-card.video .yt-slot { grid-area: thumb; margin-top: 22px; }
+.todo-card .inbox-card.video .note-box, .todo-card .inbox-card.video .item-note { grid-area: note; }
