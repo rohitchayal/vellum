@@ -2,7 +2,7 @@
 .watch-page { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
 .watch-page.slide { animation: watch-slide 260ms cubic-bezier(.22, 1, .36, 1); }
 @keyframes watch-slide { from { transform: translateX(100%); } to { transform: none; } }
-.watch-bar { flex: none; display: flex; align-items: center; padding: calc(6px + env(safe-area-inset-top)) 8px 2px; }
+.watch-bar { flex: none; display: flex; align-items: center; padding: 6px 8px 2px; }
 .watch-back { width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--fg); cursor: pointer; border-radius: 50%; }
 .watch-back svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .watch-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }

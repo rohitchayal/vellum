@@ -102,6 +102,7 @@ export function WatchPage({ id, onBack, slide = false }: { id: string; onBack: (
       for (const gone of plan.remove) await deleteHighlight(gone, { silent: true });
       stored.current = next.sort((a, b) => (a.videoBlock ?? 0) - (b.videoBlock ?? 0));
       saved.current = source;
+      if (latest.current === null || latest.current === source) delete document.documentElement.dataset.unsaved;
       linkWorldChanged();
     }).catch(() => undefined);
     return chain.current;
@@ -213,6 +214,7 @@ export function WatchPage({ id, onBack, slide = false }: { id: string; onBack: (
     let shift = 0;
     if (!/^[ \t]*[•-]/.test(next)) { next = "• " + next; shift = 2; }
     latest.current = next;
+    document.documentElement.dataset.unsaved = "1";
     setText(next);
     caretTo.current = fixed.caret + shift;
     window.clearTimeout(timer.current);

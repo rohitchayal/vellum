@@ -2098,3 +2098,16 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .todo-card .inbox-card.video .inbox-card-title { grid-area: title; padding: 0; align-self: center; }
 .todo-card .inbox-card.video .yt-slot { grid-area: thumb; margin-top: 22px; }
 .todo-card .inbox-card.video .note-box, .todo-card .inbox-card.video .item-note { grid-area: note; }
+
+/* Home-screen iPhone app (black-translucent status bar): the app draws under the clock, so every screen outside the reader
+   starts below it. The reader and PDF reader have their own .safe-top strip in the page colour. */
+.app-shell, .app { padding-top: env(safe-area-inset-top); box-sizing: border-box; }
+.app-shell .app { padding-top: 0; }
+.watch-page .watch-bar { padding-top: 6px; }
+/* A faint frosted band under the clock, like native apps; only where there is a status-bar inset. */
+.status-frost { display: none; }
+@supports (backdrop-filter: blur(1px)) {
+  .status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  html:has(.reader) .status-frost { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+}

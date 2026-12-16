@@ -78,7 +78,7 @@ export function applyChromeTheme(name: ThemeName, grain = false) {
   if (grain) root.dataset.grain = "1"; else delete root.dataset.grain;
   for (const [key, value] of Object.entries(chromeVars(name))) root.style.setProperty(key, value);
   root.style.colorScheme = THEMES[name].night ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEMES[name].paper);
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", THEMES[name].bg));
   try { localStorage.setItem(THEME_KEY, name); } catch { /* private mode */ }
 }
 

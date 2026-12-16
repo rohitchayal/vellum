@@ -8,6 +8,8 @@ const ORIGIN = "https://www.youtube-nocookie.com";
 const memory: { pos: { x: number; y: number } | null; width: number | null } = { pos: null, width: null };
 const BAR = 0;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** Top limit for the floating player: never under the status bar / clock. */
+const topLimit = () => { const probe = document.querySelector(".status-frost"); return Math.max(4, (probe?.getBoundingClientRect().height || 0) + 4); };
 
 const send = (frame: HTMLIFrameElement | null, message: object) => frame?.contentWindow?.postMessage(JSON.stringify(message), ORIGIN);
 
@@ -127,7 +129,7 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
     const { w, h } = sizeOf(el.getBoundingClientRect());
     const dx = event.clientX - el.getBoundingClientRect().left;
     const dy = event.clientY - el.getBoundingClientRect().top;
-    track((e) => setPos({ x: clamp(e.clientX - dx, 4, window.innerWidth - w - 4), y: clamp(e.clientY - dy, 4, window.innerHeight - h - 4) }));
+    track((e) => setPos({ x: clamp(e.clientX - dx, 4, window.innerWidth - w - 4), y: clamp(e.clientY - dy, topLimit(), window.innerHeight - h - 4) }));
   }
 
   function resize(event: React.PointerEvent<HTMLElement>) {
@@ -144,7 +146,7 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
       setWidth(w);
       const h = w * 9 / 16 + BAR;
       const left = growLeft ? box.right - w : box.left;
-      setPos({ x: clamp(left, 4, window.innerWidth - w - 4), y: clamp(box.top, 4, window.innerHeight - h - 4) });
+      setPos({ x: clamp(left, 4, window.innerWidth - w - 4), y: clamp(box.top, topLimit(), window.innerHeight - h - 4) });
     });
   }
 
@@ -168,7 +170,7 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
       if (!memory.pos) return;
       const w = memory.width || 250;
       const h = w * 9 / 16 + BAR;
-      setPos({ x: clamp(memory.pos.x, 4, Math.max(4, window.innerWidth - w - 4)), y: clamp(memory.pos.y, 4, Math.max(4, window.innerHeight - h - 4)) });
+      setPos({ x: clamp(memory.pos.x, 4, Math.max(4, window.innerWidth - w - 4)), y: clamp(memory.pos.y, topLimit(), Math.max(topLimit(), window.innerHeight - h - 4)) });
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
