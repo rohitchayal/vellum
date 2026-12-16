@@ -71,7 +71,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [allBooks, setAllBooks] = useState(false);
   const [sourceFilter, setSourceFilter] = useState("");
   const [kinds, setKinds] = useState<Kind[]>(initialKind ? [initialKind] : []);
-  const [order, setOrder] = useState<"source" | "recent">("source");
+  // One feed, newest first (the per-book headings are gone).
+  const [order] = useState<"source" | "recent">("recent");
+  const [tab, setTab] = useState<"all" | "inbox" | "books">(initialKind === "inbox" ? "inbox" : "all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [binOpen, setBinOpen] = useState(false);
@@ -234,13 +236,15 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     }
     if (parsed.tags.length) list = list.filter((item) => { const tags = tagsOf(...writing(item)); return parsed.tags.every((tag) => tags.some((have) => have.startsWith(tag))); });
     if (sourceFilter) list = list.filter((item) => item.bookId === sourceFilter);
+    if (tab === "inbox") list = list.filter((item) => item.bookId === INBOX_ID);
+    if (tab === "books") list = list.filter((item) => item.bookId !== INBOX_ID);
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
     return { list, hits };
     // indexVersion: results follow index updates.
-  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion, meaning.matches]);
+  }, [items, byId, parsed, sourceFilter, kinds, order, titles, indexVersion, meaning.matches, tab]);
 
-  const flat = Boolean(parsed.text) || order === "recent";
+  const flat = true;
   const view = `${deferredQuery}\u0000${sourceFilter}\u0000${kinds.join(",")}\u0000${order}`;
   const limit = paging.view === view ? paging.count : parsed.text ? FIRST_HITS : PAGE;
   const setLimit = (grow: (value: number) => number) => setPaging({ view, count: grow(limit) });
@@ -374,12 +378,14 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         aria-current={split && selected === item.id ? "true" : undefined}
         onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
         onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
-        {withSource ? <div className="item-source">{source?.title || item.sourceTitle || "Untitled"}</div> : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
           <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
             <span>{mark(item.text)}</span>
           </button>
         )}
+        {item.bookId !== INBOX_ID ? (
+          <cite className="card-source" data-testid="card-source">— {mark(source?.title || item.sourceTitle || "Untitled")}{(source?.author || item.sourceAuthor) ? " · " + (source?.author || item.sourceAuthor) : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</cite>
+        ) : null}
         <div className="meta-line">
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
           <span className="meta-text">{[item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
@@ -781,6 +787,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <div className="vault-body" data-query={deferredQuery}>
         <div className={three ? "vault-grid split triple" : split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
+        <div className="vault-tabs" role="tablist" aria-label="Show" data-testid="vault-tabs">
+          {([["all", "All"], ["inbox", "Inbox"], ["books", "Books"]] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "vault-tab on" : "vault-tab"} data-testid={"vault-tab-" + id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
         <div className="vault-search">
           <div className="search-row">
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
@@ -801,15 +812,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         {filtersOpen ? (
           <div className="filter-panel" id="vault-filter-panel" data-testid="filter-panel">
-            {!parsed.text ? (
-              <div className="filter-group">
-                <label className="filter-label" htmlFor="vault-sort">Sort</label>
-                <select id="vault-sort" value={order} aria-label="Sort" onChange={(event) => setOrder(event.target.value as "source" | "recent")}>
-                  <option value="source">By source</option>
-                  <option value="recent">Most recent</option>
-                </select>
-              </div>
-            ) : null}
+
             <div className="filter-group">
               <span className="filter-label" id="vault-type-label">Type</span>
               <div className="filter-pills" role="group" aria-labelledby="vault-type-label">
@@ -839,36 +842,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </div>
         ) : null}
         {items && !results.list.length && !bookHits.length && (query.trim() || kinds.length || sourceFilter) ? <p className="note" data-testid="no-results">{filtering ? <>Nothing matches “{query || "these filters"}”.</> : "Your Inbox is empty. Tap + to keep a link, a quote or an idea."}</p> : null}
-        {flat ? (
-          <ol className="passages flat">{shown.map((item) => renderItem(item, position++, true))}</ol>
-        ) : sources.map((source) => {
-          // The Inbox view is one list: its heading would only repeat the page title.
-          const hideHead = initialKind === "inbox" && sources.length === 1 && source.kind === "inbox";
-          return (
-          <section className="source" key={source.id} data-testid="source">
-            {hideHead ? null : (
-            <div className="source-head">
-              <div className="source-title-row">
-                <h2>{source.title}<span className="source-count" aria-label={`${source.items.length} passages`}>{source.items.length}</span></h2>
-                <span className="more-wrap source-more">
-                  <button type="button" className="more-btn" aria-label={`More for ${source.title}`} aria-haspopup="menu" aria-expanded={menu === `src:${source.id}`} data-testid="source-more" onClick={() => setMenu((value) => (value === `src:${source.id}` ? "" : `src:${source.id}`))}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
-                  </button>
-                  {menu === `src:${source.id}` ? (
-                    <span className="more-menu" data-testid="source-menu">
-                      <button type="button" onClick={() => { setMenu(""); exportOne(allSources.find((full) => full.id === source.id) || source); }}>Export as Markdown</button>
-                      {source.kind !== "inbox" && onOpenBook && !removedIds.has(source.id) ? <button type="button" onClick={() => { setMenu(""); onOpenBook(source.id); }}>{source.kind === "article" ? "Open article" : "Open book"}</button> : null}
-                    </span>
-                  ) : null}
-                </span>
-              </div>
-              <p className="where">{[source.kind === "inbox" ? "Pasted, shared and jotted" : source.author, source.kind === "article" ? ["Article", source.url ? hostOf(source.url) : ""].filter(Boolean).join(" · ") : ""].filter(Boolean).join(" · ")}{removedIds.has(source.id) ? <span className="removed-badge" data-testid="removed-badge">{" · Removed from library"}</span> : null}</p>
-            </div>
-            )}
-            <ol className="passages">{source.items.map((item) => renderItem(item, position++, false))}</ol>
-          </section>
-          );
-        })}
+        <ol className="passages flat">{shown.map((item) => renderItem(item, position++, false))}</ol>
         {results.list.length > limit ? <div ref={sentinel} className="more" data-testid="more">Loading more…</div> : null}
         </div>
         </div>

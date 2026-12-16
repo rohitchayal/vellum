@@ -1972,3 +1972,9 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .signin-notice { position: fixed; z-index: 80; left: 50%; transform: translateX(-50%); top: calc(12px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 0.9375rem; box-shadow: 0 6px 20px var(--shadow); white-space: nowrap; }
 .signin-notice a { color: inherit; font-weight: 600; text-decoration: underline; }
 .signin-notice button { border: 0; background: transparent; color: inherit; font-size: 1.2rem; min-width: 28px; cursor: pointer; }
+
+/* Vault: one feed, newest first. Tabs All / Inbox / Books; each card carries its source below the text. */
+.vault-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; margin: 4px 0 10px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.vault-tab { border: 0; border-radius: 9px; padding: 7px 10px; background: none; color: var(--muted); font: inherit; font-size: 0.9375rem; cursor: pointer; }
+.vault-tab.on { background: var(--paper, var(--bg)); color: var(--fg); box-shadow: 0 1px 3px var(--shadow); }
+.card-source { display: block; margin: 6px 0 0; font-family: Outfit, sans-serif; font-style: normal; font-size: 0.8125rem; color: var(--muted); }
