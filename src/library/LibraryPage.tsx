@@ -8,7 +8,7 @@ import { useSyncInfo } from "../sync/SyncStatus";
 import { deleteHighlight, listHighlights, onLocalWrite, patchBook, putHighlight, removeBook, type BookRecord, type Highlight, type Settings } from "../storage/db";
 import { articleInLibrary, nextProgress, progressOf, videoStage } from "../../shared/todo";
 import { youtubeId } from "../../shared/video";
-import { VideoBlock, YouTubeIcon } from "../vault/VideoBlock";
+import { YouTubeIcon } from "../vault/VideoBlock";
 import { ensureArticleCard } from "../vault/todoCards";
 import { removeLocalFiles } from "../storage/files";
 import { bookStatus, STATUS_LABEL, type ReadStatus } from "./status";
@@ -23,6 +23,7 @@ export function LibraryPage({
   setError,
   onVault,
   onOpenSettings,
+  onOpenVideo,
   capture,
 }: {
   books: BookRecord[];
@@ -35,6 +36,8 @@ export function LibraryPage({
   onVault?: () => void;
   /** iPhone: Settings sits behind a gear on Library (the tab bar has no Settings tab). */
   onOpenSettings?: () => void;
+  /** A video opens its watch page. */
+  onOpenVideo?: (id: string) => void;
   /** The quick-capture card (Paste or write, Voice, Photo) shown above the shelves. */
   capture?: ReactNode;
 }) {
@@ -153,7 +156,7 @@ export function LibraryPage({
   const current: Stage = tab ?? (STAGES.find((stage) => counts[stage]) || "reading");
   const videoShelf = (items: Highlight[]) => (
     <div className={view === "grid" ? "video-grid" : "shelf-list"} role="list" data-testid="video-shelf">
-      {items.map((item) => <VideoCard key={item.id} item={item} row={view !== "grid"} onOpen={() => setPlaying(item)} menu={menuId === item.id} onMenu={(on) => setMenuId(on ? item.id : "")} onMark={(finished) => void markVideo(item, finished)} onRemove={() => void removeVideo(item)} onCopy={() => void copyLink(item.url)} />)}
+      {items.map((item) => <VideoCard key={item.id} item={item} row={view !== "grid"} onOpen={() => onOpenVideo?.(item.id)} menu={menuId === item.id} onMenu={(on) => setMenuId(on ? item.id : "")} onMark={(finished) => void markVideo(item, finished)} onRemove={() => void removeVideo(item)} onCopy={() => void copyLink(item.url)} />)}
     </div>
   );
   const open = (book: BookRecord) => () => onOpen(book.id);
@@ -344,14 +347,6 @@ export function LibraryPage({
           <p className="note shelf-empty" data-testid="shelf-empty">{EMPTY[current]}</p>
         )}
       </div>
-      {playing ? (
-        <Dialog title={playing.text || "Video"} label="Video" onCancel={() => setPlaying(null)}>
-          <div className="video-dialog" data-testid="video-dialog">
-            <VideoBlock url={playing.url!} onProgress={videoProgress} />
-            <div className="dialog-actions"><button type="button" className="btn" onClick={() => setPlaying(null)}>Done</button></div>
-          </div>
-        </Dialog>
-      ) : null}
       {busy ? <p className="busy" style={{ padding: "0 36px 12px" }}>Adding…</p> : null}
       {error ? <p className="note" style={{ padding: "0 36px 16px" }}>{error}</p> : null}
       {notice ? <p className="library-toast" role="status" data-testid="library-toast">{notice}</p> : null}

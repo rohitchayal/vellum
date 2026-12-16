@@ -4,6 +4,7 @@ import { readingPrefs } from "./reader/prefs";
 import { LibraryPage } from "./library/LibraryPage";
 import { ReaderPage } from "./reader/ReaderPage";
 import { VaultPage } from "./vault/VaultPage";
+import { WatchPage } from "./vault/WatchPage";
 import { AppFallback, Boundary } from "./Boundary";
 import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
@@ -93,6 +94,11 @@ function Screens() {
 
   const go = (next: string) => {
     window.history.pushState({}, "", next);
+    setPath(next);
+  };
+  const openWatch = (id: string) => {
+    const next = `/watch/${encodeURIComponent(id)}`;
+    window.history.pushState({ watch: true }, "", next);
     setPath(next);
   };
   const replace = (next: string) => {
@@ -230,6 +236,17 @@ function Screens() {
     </div>
   );
 
+  const watchMatch = pathname.match(/^\/watch\/([^/]+)/);
+  if (watchMatch) {
+    // A shared video's watch page: its own screen on iPhone/iPad (slide in, back arrow); on laptop it replaces the content in the same tab.
+    let videoId = watchMatch[1];
+    try { videoId = decodeURIComponent(videoId); } catch { /* keep as typed */ }
+    const back = () => (window.history.state?.watch ? window.history.back() : go("/inbox"));
+    const page = <WatchPage key={videoId} id={videoId} slide={Boolean(phone || pad)} onBack={back} />;
+    if (phone) return <div className="app-shell"><div className="shell-main">{page}</div></div>;
+    return frame("library", page);
+  }
+
   if (pathname === "/vault" || pathname === "/inbox") {
     // The Inbox is its own page now (Library · Inbox · Vault): the to-do pile of shared links. Old /vault?kind=inbox links land there.
     const todo = pathname === "/inbox" || params.get("kind") === "inbox";
@@ -253,6 +270,7 @@ function Screens() {
         onJump={(item) => go(`/read/${encodeURIComponent(item.bookId)}?hl=${encodeURIComponent(item.id)}`)}
         onSaveArticle={saveArticle}
         onOpenBook={(id) => go(`/read/${encodeURIComponent(id)}`)}
+        onOpenVideo={(id) => openWatch(id)}
         onShortcut={() => go("/shortcut")}
       />,
     );
@@ -279,7 +297,7 @@ function Screens() {
       onOpenSettings={phone ? () => go("/settings") : undefined}
       // On a phone the floating + is enough (Rohit, 4 Dec); iPad and laptop keep the capture card on Home.
       capture={phone ? undefined : capturing ? null : <InboxComposer variant="big" onAdded={captured} onRead={readPhoto} onPages={sendPages} onSaveArticle={saveArticle} />}
-      books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
+      onOpenVideo={(id) => openWatch(id)} books={books} setBooks={setBooks} settings={settings} onSettings={updateSettings} onOpen={(id) => go(`/read/${id}`)} error={error} setError={setError}
     />,
   );
 }

@@ -15,7 +15,7 @@ import { isHeic, shownImage, uploadPreview } from "./images";
 import { inkBounds } from "../../shared/ink";
 import { linkLabel } from "../../shared/inbox";
 import { youtubeId } from "../../shared/video";
-import { VideoBlock, YouTubeIcon } from "./VideoBlock";
+import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
 import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -39,9 +39,11 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
-export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, split = false, initialKind, focusSearch = false, scanId, onScanDone, skipMetaK = false, triple = false, todo = false }: {
+export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, onOpenVideo, split = false, initialKind, focusSearch = false, scanId, onScanDone, skipMetaK = false, triple = false, todo = false }: {
   /** The Inbox: the to-do pile of shared links (pinned first, then newest), each with its progress. */
   todo?: boolean;
+  /** Opens a shared video's watch page. */
+  onOpenVideo?: (id: string) => void;
   onShortcut?: () => void;
   books: BookRecord[];
   /** Back to the Library (absent on iPad, where the sidebar does it). */
@@ -516,10 +518,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (item.kind === "link" && item.url && youtubeId(item.url)) {
       // A YouTube link plays inside Vellum as a video block, with the note written right under it.
       return (
-        <div className="inbox-card link video" data-testid="inbox-card" data-kind="link" data-video="">
-          <VideoBlock url={item.url} onProgress={(fraction) => saveProgress(item.id, fraction)} />
+        <div className="inbox-card link video opens-watch" data-testid="inbox-card" data-kind="link" data-video="" role="button" tabIndex={0} aria-label={"Watch " + linkLabel(item.text, item.url)}
+          onClick={() => onOpenVideo?.(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenVideo?.(item.id); } }}>
+          <VideoThumb url={item.url!} />
           <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>
-          {todo ? renderNoteBox(item, mark) : editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+          {item.note && editing !== item.id ? <p className={todo ? "todo-saved-note" : "item-note"} data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
         </div>
       );
     }
@@ -537,7 +540,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" disabled={!saved} onClick={() => onOpenBook?.(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
           )}
           {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
-          {todo ? renderNoteBox(item, mark) : null}
+          {todo && item.note ? <p className="todo-saved-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
           <div className="inbox-card-actions">
             {!saved && onSaveArticle && item.readable !== false ? <button type="button" className="quiet" data-testid="inbox-card-article" onClick={() => void saveLinkAsArticle(item)}>{articleBusy === item.id ? "Saving…" : "Save as article"}</button> : null}
             {articleError[item.id] ? <span className="inbox-error" role="alert">{articleError[item.id]}</span> : null}

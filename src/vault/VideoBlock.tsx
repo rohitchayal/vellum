@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { youtubeId, youtubeStart } from "../../shared/video";
 import { videoFraction } from "../../shared/todo";
 import "./video.css";
@@ -17,7 +17,9 @@ const send = (frame: HTMLIFrameElement | null, message: object) => frame?.conten
  * with CSS into a small player in the corner (Logseq style, draggable). The X docks it back to its block, out of view,
  * and the sound keeps playing. Scrolling back shows it in its block again.
  */
-export function VideoBlock({ url, onProgress }: { url: string; /** How far it has been watched, 0..1 (from the player's own time and length). */ onProgress?: (fraction: number) => void }) {
+export type VideoHandle = { /** The player's current time in seconds (last reported). */ time: () => number; seek: (seconds: number) => void };
+
+export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it has been watched, 0..1 (from the player's own time and length). */ onProgress?: (fraction: number) => void; /** The watch page: start at once, and float whenever the top slot is out of view (paused or not). */ autoStart?: boolean; watch?: boolean }>(function VideoBlock({ url, onProgress, autoStart = false, watch = false }, ref) {
   const progressRef = useRef(onProgress);
   progressRef.current = onProgress;
   const id = youtubeId(url);
@@ -25,7 +27,12 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
   const frame = useRef<HTMLIFrameElement>(null);
   const me = useRef(Math.random().toString(36).slice(2));
   const durationRef = useRef(0);
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(autoStart);
+  const timeRef = useRef(0);
+  const nudged = useRef(false);
+  const playedOnce = useRef(false);
+  const frameBox = useRef<HTMLDivElement>(null);
+  const lastRect = useRef<DOMRect | null>(null);
   const [engaged, setEngaged] = useState(false);
   const [visible, setVisible] = useState(true);
   const [dismissed, setDismissed] = useState(false);
@@ -33,7 +40,7 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
   const [width, setWidthState] = useState<number | null>(memory.width);
   const setPos = (p: { x: number; y: number }) => { memory.pos = p; setPosState(p); };
   const setWidth = (w: number) => { memory.width = w; setWidthState(w); };
-  const floating = engaged && !visible && !dismissed;
+  const floating = (watch ? started : engaged) && !visible && !dismissed;
 
   // While a player floats, the iPhone "page steps back behind a sheet" effect is off: a transform on the page would trap
   // the floating frame inside it, under the sheet.
@@ -47,6 +54,7 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
     const node = slot.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => {
+      if (frameBox.current) lastRect.current = frameBox.current.getBoundingClientRect();
       setVisible(entry.isIntersecting);
       if (entry.isIntersecting) setDismissed(false);
     }, { threshold: 0.05 });
@@ -60,13 +68,19 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
       let data: { event?: string; info?: unknown } | null = null;
       try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch { return; }
       const info = data?.info as { playerState?: number; currentTime?: number; duration?: number } | number | undefined;
+      if (autoStart && (data?.event === "onReady" || data?.event === "initialDelivery") && !nudged.current) {
+        // The watch page should start playing; autoplay alone is sometimes refused (iPhone), so ask the player once.
+        nudged.current = true;
+        for (const ms of [300, 1200, 2500]) window.setTimeout(() => { if (!playedOnce.current) send(frame.current, { event: "command", func: "playVideo", args: [] }); }, ms);
+      }
       if (data?.event === "infoDelivery" && info && typeof info === "object" && typeof info.currentTime === "number") {
         const duration = typeof info.duration === "number" && info.duration > 0 ? info.duration : durationRef.current;
+        timeRef.current = info.currentTime;
         if (duration > 0) { durationRef.current = duration; progressRef.current?.(videoFraction(info.currentTime, duration)); }
       }
       const state = data?.event === "onStateChange" ? info : data?.event === "infoDelivery" ? (info as { playerState?: number } | undefined)?.playerState : undefined;
       if (typeof state !== "number") return;
-      if (state === 1) { setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
+      if (state === 1) { playedOnce.current = true; setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
       else if (state === 0) { setEngaged(false); progressRef.current?.(1); }
     };
     // Only one video plays at a time.
@@ -128,12 +142,34 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  useImperativeHandle(ref, () => ({
+    time: () => timeRef.current,
+    seek: (seconds: number) => {
+      send(frame.current, { event: "command", func: "seekTo", args: [Math.max(0, seconds), true] });
+      send(frame.current, { event: "command", func: "playVideo", args: [] });
+    },
+  }), []);
+
+  // Smooth move between the top slot and the floating corner (and back): FLIP on the same frame, so the iframe never reloads.
+  useLayoutEffect(() => {
+    const el = frameBox.current;
+    if (!el) return;
+    const prev = lastRect.current;
+    const now = el.getBoundingClientRect();
+    lastRect.current = now;
+    if (!watch || !prev || !now.width || typeof el.animate !== "function") return;
+    const dx = prev.left - now.left, dy = prev.top - now.top, scale = prev.width / now.width;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(scale - 1) < 0.01) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${scale})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 340, easing: "cubic-bezier(.22, 1, .36, 1)" });
+  }, [floating, watch]);
+
   if (!id) return null;
   const start = youtubeStart(url);
   const src = ORIGIN + "/embed/" + id + "?playsinline=1&autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=" + encodeURIComponent(window.location.origin) + (start ? "&start=" + start : "");
   return (
     <div className="yt-slot" ref={slot} data-testid="video-block" data-floating={floating ? "true" : undefined}>
-      <div className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
+      <div ref={frameBox} className={floating ? "yt-frame float" : "yt-frame"} style={floating ? { ...(pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : {}), ...(width ? { width } : {}) } : undefined} data-testid={floating ? "video-float" : undefined}>
         {floating ? (
           <button type="button" className="yt-x" data-testid="video-float-close" aria-label="Close the small player (the sound keeps playing)" title="Close the small player. The sound keeps playing." onClick={() => setDismissed(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -146,8 +182,12 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
         ) : null}
         <div className="yt-media">
           {started ? (
-            <iframe ref={frame} src={src} title="Video" allow="autoplay; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
-              onLoad={() => send(frame.current, { event: "listening", id: 1, channel: "widget" })} />
+            <iframe ref={frame} src={src} title="Video" allow="autoplay; encrypted-media; fullscreen" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => {
+                send(frame.current, { event: "listening", id: 1, channel: "widget" });
+                // The watch page starts playing: autoplay alone is sometimes refused, so ask the player (a few tries until it plays).
+                if (autoStart) for (const ms of [400, 1200, 2500, 4000, 6000, 8000]) window.setTimeout(() => { if (!playedOnce.current) send(frame.current, { event: "command", func: "playVideo", args: [] }); }, ms);
+              }} />
           ) : (
             <button type="button" className="yt-facade" data-testid="video-play" aria-label="Play video" style={{ backgroundImage: "url(https://i.ytimg.com/vi/" + id + "/hqdefault.jpg)" }} onClick={() => setStarted(true)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M10 8l6 4-6 4z" /></svg>
@@ -157,6 +197,21 @@ export function VideoBlock({ url, onProgress }: { url: string; /** How far it ha
         {floating ? <div className="yt-resize" data-testid="video-float-resize" role="presentation" aria-label="Resize the small player" onPointerDown={resize}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10 10 20M20 16l-4 4" /></svg></div> : null}
       </div>
     </div>
+  );
+});
+
+/** A video card's still preview (no player): tapping it opens the watch page. */
+export function VideoThumb({ url }: { url: string }) {
+  const id = youtubeId(url);
+  if (!id) return null;
+  return (
+    <span className="yt-slot" data-testid="video-thumb" aria-hidden="true">
+      <span className="yt-frame">
+        <span className="yt-facade" style={{ backgroundImage: "url(https://i.ytimg.com/vi/" + id + "/hqdefault.jpg)" }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M10 8l6 4-6 4z" /></svg>
+        </span>
+      </span>
+    </span>
   );
 }
 

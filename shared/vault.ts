@@ -63,6 +63,8 @@ export type VaultItem = {
   progress?: number;
   /** A shared link marked finished (true) or unfinished (false) from the Library menu, like a book's read mark. */
   read?: boolean;
+  /** A note written on a video's watch page: the id of that video's card (the note's source is the video). */
+  videoId?: string;
   /** Inbox: pinned to the top (when, ms). Absent or 0: not pinned. */
   pinnedAt?: number;
   url?: string;
