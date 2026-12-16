@@ -120,6 +120,20 @@ export function syncStatusSurface() {
   document.head.appendChild(meta);
 }
 
+/**
+ * The status strip is only for the installed home-screen app when the top safe-area inset is above 0. Elsewhere (laptop,
+ * desktop, Android, browser tabs) it stays hidden so it never covers content.
+ */
+export function updateStatusStrip() {
+  const standalone = Boolean(window.matchMedia?.("(display-mode: standalone)").matches) || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;height:env(safe-area-inset-top)";
+  document.body.appendChild(probe);
+  const inset = probe.getBoundingClientRect().height;
+  probe.remove();
+  document.documentElement.classList.toggle("status-strip", standalone && inset > 0);
+}
+
 let watching = false;
 /** Watch the DOM for the reader opening/closing and theme attribute changes. */
 export function watchStatusSurface() {

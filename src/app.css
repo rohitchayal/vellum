@@ -2119,4 +2119,10 @@ body { background: var(--status-surface); }
 }
 
 /* iOS 27 home-screen app: the status bar follows the colour of a fixed element >= 12px tall at the top of the page, live. */
-.status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: max(12px, env(safe-area-inset-top)); pointer-events: none; background: var(--status-surface); }
+/* Only in the installed home-screen app, and only when there is a top inset (html.status-strip, set by JS); otherwise no strip. */
+.status-frost { display: none; height: 0; }
+html.status-strip .status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: max(12px, env(safe-area-inset-top)); pointer-events: none; background: var(--status-surface); }
+/* The content starts at or below the strip. */
+html.status-strip .app-shell, html.status-strip .app { padding-top: max(12px, env(safe-area-inset-top)); }
+html.status-strip .app-shell .app { padding-top: 0; }
+html.status-strip .safe-top { height: max(12px, env(safe-area-inset-top)); }
