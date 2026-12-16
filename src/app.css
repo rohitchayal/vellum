@@ -1247,7 +1247,7 @@ html.keyboard-open .vsheet { padding-bottom: 14px; }
 /* iPhone: the page steps back behind a sheet (the stacked iOS look) — transform only, so it stays on the GPU. */
 @media (max-width: 699px) {
   .shell-main, .reader-body, .reader-bar { transition: transform .5s var(--spring), border-radius .5s var(--spring), opacity .5s var(--spring); transform-origin: 50% 0; }
-  html.sheet-stacked { background: #000; }
+  html.sheet-stacked, html.sheet-stacked body { background: #000; }
   html.sheet-stacked .shell-main, html.sheet-stacked .reader-body { transform: translate3d(0, calc(env(safe-area-inset-top) + 6px), 0) scale(.93); border-radius: 14px; overflow: hidden; }
   html.sheet-stacked .reader-bar { transform: translate3d(0, calc(env(safe-area-inset-top) + 6px), 0) scale(.93); border-radius: 14px 14px 0 0; }
   html.sheet-stacked .reader-foot { opacity: 0; }
@@ -2099,15 +2099,21 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .todo-card .inbox-card.video .yt-slot { grid-area: thumb; margin-top: 22px; }
 .todo-card .inbox-card.video .note-box, .todo-card .inbox-card.video .item-note { grid-area: note; }
 
-/* Home-screen iPhone app (black-translucent status bar): the app draws under the clock, so every screen outside the reader
-   starts below it. The reader and PDF reader have their own .safe-top strip in the page colour. */
+/* Home-screen iPhone status bar (v59 follow-up): black-translucent is deprecated and painted the reserved status-bar strip black.
+   With "default", iOS colours that strip like the page background, so <body> carries the colour of the surface under the clock.
+   Where the page does draw under the clock (older installs), the safe-area padding and strips below still apply. */
+:root { --status-surface: var(--bg); }
+html:has(.reader:not(.pdf-reader)) { --status-surface: var(--paper); }
+html:has(.pdf-reader[data-theme="light"]) { --status-surface: #ecebe8; }
+html:has(.pdf-reader[data-theme="sepia"]) { --status-surface: #e6dcc6; }
+html:has(.pdf-reader:not([data-theme="light"]):not([data-theme="sepia"])) { --status-surface: color-mix(in srgb, var(--paper) 86%, var(--read) 14%); }
+body { background: var(--status-surface); }
 .app-shell, .app { padding-top: env(safe-area-inset-top); box-sizing: border-box; }
 .app-shell .app { padding-top: 0; }
 .watch-page .watch-bar { padding-top: 6px; }
-/* A faint frosted band under the clock, like native apps; only where there is a status-bar inset. */
+/* A faint frosted band under the clock, like native apps; only where there is a status-bar inset. Tinted with the surface colour. */
 .status-frost { display: none; }
 @supports (backdrop-filter: blur(1px)) {
   .status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); pointer-events: none;
-    background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
-  html:has(.reader) .status-frost { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+    background: color-mix(in srgb, var(--status-surface) 55%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 }
