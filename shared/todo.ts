@@ -29,11 +29,13 @@ export function sameUrl(a: unknown, b: unknown): boolean {
  * data needs no rewrite.
  */
 export const STARTED = 0.05;
+/** A video leaves the Inbox for Library > Watching once 10% of its length has actually been played. */
+export const WATCHED_TO_LIBRARY = 0.10;
 /** Finished: the end. A book or article counts as at the end from 99% (the last page rarely reports exactly 1). */
 export const DONE = 1;
 export const BOOK_END = 0.99;
 
-type Item = Pick<VaultItem, "bookId" | "kind" | "url" | "note" | "deleted" | "progress" | "pinnedAt" | "createdAt" | "read" | "articleId">;
+type Item = Pick<VaultItem, "bookId" | "kind" | "url" | "note" | "deleted" | "progress" | "pinnedAt" | "createdAt" | "read" | "articleId" | "openedAt" | "returnedAt">;
 
 export function progressOf(item: Item, articleProgress?: number): number {
   const own = typeof item.progress === "number" && Number.isFinite(item.progress) ? item.progress : 0;
@@ -45,13 +47,27 @@ export const isLink = (item: Item) => item.bookId === INBOX_ID && item.kind === 
 export const isVideo = (item: Item) => isLink(item) && Boolean(item.url && youtubeId(item.url));
 export const isStarted = (item: Item, articleProgress?: number) => item.read === true || progressOf(item, articleProgress) >= STARTED;
 
+/** Sent back to the Inbox from the Library and not opened again since. */
+export const sentBack = (item: { returnedAt?: number; openedAt?: number } | undefined) => Boolean(item?.returnedAt) && (item?.openedAt || 0) < (item?.returnedAt || 0);
+
+/**
+ * A video has left the Inbox: its watch page was opened (Rohit, 16 Dec: opening moves it to Library > Watching,
+ * replacing the 5% rule), or it was already started before (5%+ watched, marked finished or unfinished).
+ */
+export function videoStarted(item: Item): boolean {
+  if (sentBack(item)) return false;
+  return Boolean(item.openedAt) || item.read !== undefined || progressOf(item) >= STARTED;
+}
+
 /**
  * In the Inbox: a shared link not yet started. A video leaves at 5% watched. An article leaves as soon as it has been
  * opened and loaded with readable text in Vellum (openedAt), or at 5%; a link that cannot be opened stays.
  */
-export function isTodo(item: Item, articleProgress?: number, articleOpened?: boolean): boolean {
+export function isTodo(item: Item, articleProgress?: number, articleOpened?: boolean, articleReturned?: boolean): boolean {
   if (item.deleted || !isLink(item)) return false;
-  if (!isVideo(item) && articleOpened) return false;
+  if (isVideo(item)) return !videoStarted(item);
+  if (articleReturned) return true;
+  if (articleOpened) return false;
   return !isStarted(item, articleProgress);
 }
 
@@ -59,7 +75,7 @@ export type Stage = "reading" | "watching" | "unread" | "finished";
 
 /** Where a video sits in the Library: nowhere until started (it is in the Inbox), Watching from 5%, Finished at the end or when marked. */
 export function videoStage(item: Item): "watching" | "finished" | null {
-  if (item.deleted || !isVideo(item) || !isStarted(item)) return null;
+  if (item.deleted || !isVideo(item) || !videoStarted(item)) return null;
   if (item.read === true) return "finished";
   if (item.read === false) return "watching";
   return progressOf(item) >= DONE ? "finished" : "watching";
@@ -67,12 +83,13 @@ export function videoStage(item: Item): "watching" | "finished" | null {
 
 export const isWatched = (item: Item) => videoStage(item) === "finished";
 
-type Shelved = { kind?: string; progress?: number; read?: boolean; openedAt?: number };
+type Shelved = { kind?: string; progress?: number; read?: boolean; openedAt?: number; returnedAt?: number };
 
 /** A Library article is hidden (its card is in the Inbox) until it is opened and loaded in Vellum, 5% read, or marked. Books always show. */
 export function articleInLibrary(book: Shelved): boolean {
   if (book.kind !== "article") return true;
   // Marked finished or unfinished from the Library: it was touched there, so it stays there.
+  if (sentBack(book)) return false;
   return Boolean(book.openedAt) || book.read !== undefined || (book.progress || 0) >= STARTED;
 }
 export const articleOpened = (book: Shelved | undefined) => Boolean(book?.openedAt);

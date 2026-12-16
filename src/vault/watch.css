@@ -39,3 +39,8 @@
 .tp-video-open { display: block; width: 100%; max-width: 420px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
 .tp-video-open .yt-slot { display: block; }
 .tp-video-open .yt-frame, .tp-video-open .yt-facade { display: block; }
+/* Long-press / right-click on the title: Copy link. */
+.watch-title-wrap { position: relative; }
+.watch-title { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.watch-title-menu { position: absolute; left: 16px; right: auto; top: 100%; min-width: 160px; }
+.watch-menu-backdrop { position: fixed; inset: 0; z-index: 24; }

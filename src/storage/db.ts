@@ -38,6 +38,8 @@ export type BookRecord = {
   siteName?: string;
   /** A Library article opened in Vellum and loaded with readable text (when, ms). From then on it lives in the Library (Unread until 5%), not the Inbox. */
   openedAt?: number;
+  /** An article sent back to the Inbox from the Library (when, ms). Back in the Inbox until opened again. */
+  returnedAt?: number;
   /** Marked read (true) or unread (false) by hand; unset means "decided by how far you got". */
   read?: boolean;
   /** Tombstone: removed from the library. Kept (small) so the removal reaches the other devices; Vault passages stay. */
@@ -335,7 +337,7 @@ export async function listHighlights(bookId: string): Promise<Highlight[]> {
   return live(rows).sort((a, b) => a.createdAt - b.createdAt);
 }
 
-export async function putHighlight(highlight: Highlight): Promise<void> {
+export async function putHighlight(highlight: Highlight, options: { silent?: boolean } = {}): Promise<void> {
   const database = await db();
   const tx = database.transaction(["highlights", "outbox"], "readwrite");
   const before = (await tx.objectStore("highlights").get(highlight.id)) as Highlight | undefined;
@@ -351,7 +353,7 @@ export async function putHighlight(highlight: Highlight): Promise<void> {
   await queueFields(tx.objectStore("outbox") as never, "highlight", row.id, diffFields(before, row as never, stamp()));
   await tx.done;
   wrote();
-  if ((before?.note || "").trim() && !(row.note || "").trim() && !row.deleted) announce("vellum:note-cleared", { id: row.id, text: before!.note });
+  if ((before?.note || "").trim() && !(row.note || "").trim() && !row.deleted && !options.silent) announce("vellum:note-cleared", { id: row.id, text: before!.note });
 }
 
 /**

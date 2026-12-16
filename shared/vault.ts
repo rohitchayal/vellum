@@ -67,6 +67,12 @@ export type VaultItem = {
   videoId?: string;
   /** A block of a video's writing space: its position (0, 1, 2…). */
   videoBlock?: number;
+  /** A video: share of its length actually played (not seeked past), 0..1, kept across visits. */
+  watched?: number;
+  /** A video: 10% of its length was actually played (when, ms). From then on it lives in Library > Watching. */
+  openedAt?: number;
+  /** Sent back to the Inbox from the Library (when, ms). Back in the Inbox until opened again. */
+  returnedAt?: number;
   /** Inbox: pinned to the top (when, ms). Absent or 0: not pinned. */
   pinnedAt?: number;
   url?: string;

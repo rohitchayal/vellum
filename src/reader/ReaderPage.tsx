@@ -985,7 +985,7 @@ export function ReaderPage({
           setReady(true);
           openedOnce.current = true;
           // An article that loaded with readable text leaves the Inbox for Library > Unread (Rohit, 16 Dec).
-          if (article && !book.openedAt && plain.trim().length >= 200) {
+          if (article && (!book.openedAt || (book.returnedAt && book.openedAt < book.returnedAt)) && plain.trim().length >= 200) {
             const openedAt = Date.now();
             onBook({ ...book, openedAt });
             void patchBook(book.id, { openedAt });

@@ -19,9 +19,15 @@ const send = (frame: HTMLIFrameElement | null, message: object) => frame?.conten
  */
 export type VideoHandle = { /** The player's current time in seconds (last reported). */ time: () => number; seek: (seconds: number) => void };
 
-export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it has been watched, 0..1 (from the player's own time and length). */ onProgress?: (fraction: number) => void; /** The watch page: start at once, and float whenever the top slot is out of view (paused or not). */ autoStart?: boolean; watch?: boolean }>(function VideoBlock({ url, onProgress, autoStart = false, watch = false }, ref) {
+export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it has been watched, 0..1 (from the player's own time and length). */ onProgress?: (fraction: number) => void; /** The watch page: start at once, and float whenever the top slot is out of view (paused or not). */ autoStart?: boolean; watch?: boolean; /** Share of the video actually played (not seeked past), 0..1. */ onWatched?: (fraction: number) => void; /** Already played share from earlier visits, 0..1. */ watchedBefore?: number }>(function VideoBlock({ url, onProgress, autoStart = false, watch = false, onWatched, watchedBefore = 0 }, ref) {
   const progressRef = useRef(onProgress);
   progressRef.current = onProgress;
+  const watchedRef = useRef(onWatched);
+  watchedRef.current = onWatched;
+  const playedSeconds = useRef(0);
+  const lastSample = useRef<number | null>(null);
+  const playingNow = useRef(false);
+  const beforeRef = useRef(watchedBefore);
   const id = youtubeId(url);
   const slot = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -79,12 +85,21 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
       if (data?.event === "infoDelivery" && info && typeof info === "object" && typeof info.currentTime === "number") {
         const duration = typeof info.duration === "number" && info.duration > 0 ? info.duration : durationRef.current;
         timeRef.current = info.currentTime;
+        // Actual playback: add the advance since the last report only while playing and only when it is a small
+        // forward step (a seek jumps further, or backwards, and is not counted).
+        if (playingNow.current && lastSample.current !== null) {
+          const step = info.currentTime - lastSample.current;
+          if (step > 0 && step < 2.5) playedSeconds.current += step;
+        }
+        lastSample.current = info.currentTime;
+        if (duration > 0 && watchedRef.current) watchedRef.current(Math.min(1, beforeRef.current + playedSeconds.current / duration));
         if (duration > 0) { durationRef.current = duration; progressRef.current?.(videoFraction(info.currentTime, duration)); }
       }
       const state = data?.event === "onStateChange" ? info : data?.event === "infoDelivery" ? (info as { playerState?: number } | undefined)?.playerState : undefined;
       if (typeof state !== "number") return;
-      if (state === 1) { playedOnce.current = true; setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
-      else if (state === 0) { setEngaged(false); progressRef.current?.(1); }
+      if (state === 1) { playingNow.current = true; playedOnce.current = true; setEngaged(true); window.dispatchEvent(new CustomEvent("vellum:video-playing", { detail: me.current })); }
+      else if (state !== 1 && typeof state === "number") playingNow.current = false;
+      if (state === 0) { setEngaged(false); progressRef.current?.(1); }
     };
     // Only one video plays at a time.
     const onOther = (event: Event) => {
@@ -132,6 +147,20 @@ export const VideoBlock = forwardRef<VideoHandle, { url: string; /** How far it 
       setPos({ x: clamp(left, 4, window.innerWidth - w - 4), y: clamp(box.top, 4, window.innerHeight - h - 4) });
     });
   }
+
+  // iPhone keyboard: lift the default (not dragged) floating player above the keyboard.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!watch || !vv) return;
+    const update = () => {
+      const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty("--kb", Math.round(kb) + "px");
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => { vv.removeEventListener("resize", update); vv.removeEventListener("scroll", update); document.documentElement.style.setProperty("--kb", "0px"); };
+  }, [watch]);
 
   // Keep it on screen when the window or the keyboard changes size.
   useEffect(() => {

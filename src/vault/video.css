@@ -7,7 +7,7 @@
 .yt-facade svg { width: 56px; height: 56px; filter: drop-shadow(0 2px 8px rgba(0,0,0,.45)); }
 .yt-facade circle { fill: rgba(0,0,0,.55); stroke: #fff; stroke-width: 1.2; }
 .yt-facade path { fill: #fff; }
-.yt-frame.float { position: fixed; inset: auto; right: 10px; top: calc(10px + env(safe-area-inset-top)); width: min(250px, 62vw); height: auto; z-index: 90; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+.yt-frame.float { position: fixed; inset: auto; right: 10px; top: auto; bottom: calc(16px + env(safe-area-inset-bottom)); width: min(250px, 62vw); height: auto; z-index: 90; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
 .yt-frame.float .yt-media { flex: none; aspect-ratio: 16 / 9; }
 .yt-bar { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 2px 0 8px; background: #111; color: #fff; }
 .yt-grip { width: 20px; height: 20px; fill: #aaa; }
@@ -18,7 +18,9 @@
 .inbox-card.video .inbox-card-title::after { content: none; }
 .inbox-card.video .inbox-card-title { display: block; margin: 4px 0 2px; }
 html.yt-floating.sheet-stacked .shell-main, html.yt-floating.sheet-stacked .reader-body { transform: none !important; transition: none !important; border-radius: 0; }
-@media (max-width: 699px) { .yt-frame.float { top: calc(76px + env(safe-area-inset-top)); width: min(210px, 54vw); } }
+@media (max-width: 699px) { .yt-frame.float { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); width: min(210px, 54vw); } }
+/* The watch page has no bottom tab bar: just above the bottom edge / keyboard. */
+.watch-page .yt-frame.float { bottom: calc(16px + env(safe-area-inset-bottom) + var(--kb, 0px)); }
 /* Floating player: drag from anywhere on it, resize from the bottom corner. */
 .yt-resize { position: absolute; z-index: 3; right: 0; bottom: 0; width: 34px; height: 34px; display: grid; place-items: end; padding: 0 3px 3px 0; cursor: nwse-resize; touch-action: none; color: #fff; }
 .yt-resize svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }

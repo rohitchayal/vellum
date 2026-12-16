@@ -245,7 +245,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
     // The Inbox holds shared links until they are 95% read or watched; the Vault holds what was captured.
     if (todo) {
-      list = list.filter((item) => isTodo(item, articleProgress(item), articleOpened(item)) || (playing.current.has(item.id) && !item.deleted));
+      list = list.filter((item) => isTodo(item, articleProgress(item), articleOpened(item), articleReturned(item)) || (playing.current.has(item.id) && !item.deleted));
       if (!parsed.text) list = inboxOrder(list);
     } else list = list.filter(inVault);
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
@@ -343,6 +343,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     return books.find((book) => book.id === item.articleId)?.progress;
   }
   /** The saved article was opened and loaded with readable text in Vellum: it lives in the Library now. */
+  function articleReturned(item: Highlight): boolean {
+    const book = item.articleId ? books.find((b) => b.id === item.articleId) : undefined;
+    return Boolean(book?.returnedAt) && (book?.openedAt || 0) < (book?.returnedAt || 0);
+  }
   function articleOpened(item: Highlight): boolean {
     return Boolean(item.articleId && books.find((book) => book.id === item.articleId)?.openedAt);
   }
@@ -398,11 +402,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   // The Vault counts what was captured (a shared link counts only once it has a note); the Inbox counts its to-dos.
-  const total = useMemo(() => (items || []).filter((item) => (todo ? isTodo(item, articleProgress(item), articleOpened(item)) : inVault(item))).length, [items, todo, books]);
+  const total = useMemo(() => (items || []).filter((item) => (todo ? isTodo(item, articleProgress(item), articleOpened(item), articleReturned(item)) : inVault(item))).length, [items, todo, books]);
   // The Inbox view is the Vault already narrowed to the Inbox: that kind alone is not a filter to announce.
   const extraKinds = kinds.filter((kind) => kind !== initialKind).length;
   const filtering = Boolean(query.trim() || sourceFilter || extraKinds);
-  const todoTotal = useMemo(() => (items || []).filter((item) => isTodo(item, articleProgress(item), articleOpened(item))).length, [items, books]);
+  const todoTotal = useMemo(() => (items || []).filter((item) => isTodo(item, articleProgress(item), articleOpened(item), articleReturned(item))).length, [items, books]);
 
   function renderItem(item: Highlight, position: number, withSource: boolean) {
     const terms = results.hits.get(item.id)?.terms || [];
