@@ -2076,3 +2076,19 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .note-box.has-note { border-color: transparent; background: none; padding: 4px 0 0; color: var(--fg); cursor: pointer; }
 .note-box.has-note .item-note { margin: 0; }
 
+
+/* Round 4 (Rohit, 16 Dec): Inbox video cards use a compact preview beside the title (Pocket / Instapaper style rows),
+   so the pin sits on the white card corner like every other card. */
+.todo-card .inbox-card.video { display: grid; grid-template-columns: clamp(112px, 36%, 168px) minmax(0, 1fr); column-gap: 14px; align-items: start; }
+.todo-card .inbox-card.video .yt-slot { margin: 0; border-radius: 9px; }
+.todo-card .inbox-card.video .yt-frame, .todo-card .inbox-card.video .yt-facade { border-radius: 9px; }
+.todo-card .inbox-card.video .yt-facade svg { width: 38px; height: 38px; }
+.todo-card .inbox-card.video .inbox-card-title { margin: 0; padding: 0 30px 0 0; align-self: center; font-size: 1.0625rem; }
+.todo-card .inbox-card.video .note-box { grid-column: 1 / -1; }
+.todo-card .inbox-card.video .item-note { grid-column: 1 / -1; }
+/* The note box is the full card width on every card (titles keep clear of the pin, the note does not shrink). */
+.todo-card .inbox-card.link:not(.video) { padding-right: 0; }
+.todo-card .inbox-card.link:not(.video) .inbox-card-title { padding-right: 30px; }
+.todo-card .note-box { width: 100%; box-sizing: border-box; }
+/* Metadata line: quiet source and date on the left, the small overflow menu at the right end of the same line. */
+.todo-card .meta-line { margin-top: 8px; font-size: 0.8125rem; }

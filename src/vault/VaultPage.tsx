@@ -413,7 +413,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
         onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
         {todo ? (
-            <button type="button" className={[item.pinnedAt ? "pin-btn corner on" : "pin-btn corner", item.kind === "link" && item.url && youtubeId(item.url) ? "on-video" : ""].filter(Boolean).join(" ")} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
+            <button type="button" className={[item.pinnedAt ? "pin-btn corner on" : "pin-btn corner"].filter(Boolean).join(" ")} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(45 12 12)"><path d="M9 2.5h6" /><path d="M10 2.5v6.2L7.5 12h9L14 8.7V2.5" /><path d="M12 12v9.5" /></g></svg>
             </button>
         ) : null}
@@ -539,7 +539,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
           {todo ? renderNoteBox(item, mark) : null}
           <div className="inbox-card-actions">
-            {saved ? <button type="button" className="quiet strong" data-testid="inbox-read" onClick={() => onOpenBook?.(item.articleId!)}>Read article</button> : null}
             {!saved && onSaveArticle && item.readable !== false ? <button type="button" className="quiet" data-testid="inbox-card-article" onClick={() => void saveLinkAsArticle(item)}>{articleBusy === item.id ? "Saving…" : "Save as article"}</button> : null}
             {articleError[item.id] ? <span className="inbox-error" role="alert">{articleError[item.id]}</span> : null}
           </div>
