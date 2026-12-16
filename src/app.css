@@ -2056,3 +2056,23 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 
 /* Every Inbox card: the Write a note line always starts under the title. */
 .todo-card .inbox-card.link .yt-write { display: flex; width: fit-content; }
+
+/* Round 3 (Rohit, 16 Dec): slanted pushpin in the same top-right corner on every Inbox card. */
+.pin-btn svg, .pin-btn.corner svg { transform: none; stroke-linecap: round; }
+.pin-btn.on svg { fill: currentColor; }
+/* Video cards: the pin sits over the thumbnail's top-right corner, a bare white icon with a soft shadow. Only the pin itself takes taps. */
+.pin-btn.corner.on-video { top: 8px; right: 8px; color: #fff; }
+.pin-btn.corner.on-video svg { filter: drop-shadow(0 1px 2px rgba(0,0,0,.65)) drop-shadow(0 0 6px rgba(0,0,0,.35)); }
+.pin-btn.corner.on-video.on { color: #f2c14e; }
+.todo-card .inbox-card.video .inbox-card-title { padding-right: 0; }
+
+/* The note on an Inbox card looks like a text box. */
+.note-box {
+  display: block; width: 100%; margin: 10px 0 2px; padding: 9px 12px; text-align: left;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent); color: var(--muted);
+  font: inherit; font-size: 0.9375rem; line-height: 1.4; cursor: text;
+}
+.note-box.has-note { border-color: transparent; background: none; padding: 4px 0 0; color: var(--fg); cursor: pointer; }
+.note-box.has-note .item-note { margin: 0; }
+

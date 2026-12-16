@@ -984,6 +984,12 @@ export function ReaderPage({
           apply(frame, index);
           setReady(true);
           openedOnce.current = true;
+          // An article that loaded with readable text leaves the Inbox for Library > Unread (Rohit, 16 Dec).
+          if (article && !book.openedAt && plain.trim().length >= 200) {
+            const openedAt = Date.now();
+            onBook({ ...book, openedAt });
+            void patchBook(book.id, { openedAt });
+          }
           // A boundary turn reveals the frame itself, in the same frame as the peek leaves (see crossTo).
           if (!crossingRef.current) frame.style.visibility = "";
           window.__vellumPerf = { ...(window.__vellumPerf || {}), openMs: Math.round(performance.now() - started) };

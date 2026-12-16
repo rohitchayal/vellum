@@ -33,7 +33,7 @@ export const STARTED = 0.05;
 export const DONE = 1;
 export const BOOK_END = 0.99;
 
-type Item = Pick<VaultItem, "bookId" | "kind" | "url" | "note" | "deleted" | "progress" | "pinnedAt" | "createdAt" | "read">;
+type Item = Pick<VaultItem, "bookId" | "kind" | "url" | "note" | "deleted" | "progress" | "pinnedAt" | "createdAt" | "read" | "articleId">;
 
 export function progressOf(item: Item, articleProgress?: number): number {
   const own = typeof item.progress === "number" && Number.isFinite(item.progress) ? item.progress : 0;
@@ -45,9 +45,14 @@ export const isLink = (item: Item) => item.bookId === INBOX_ID && item.kind === 
 export const isVideo = (item: Item) => isLink(item) && Boolean(item.url && youtubeId(item.url));
 export const isStarted = (item: Item, articleProgress?: number) => item.read === true || progressOf(item, articleProgress) >= STARTED;
 
-/** In the Inbox: a shared link not yet started (under 5%). */
-export function isTodo(item: Item, articleProgress?: number): boolean {
-  return !item.deleted && isLink(item) && !isStarted(item, articleProgress);
+/**
+ * In the Inbox: a shared link not yet started. A video leaves at 5% watched. An article leaves as soon as it has been
+ * opened and loaded with readable text in Vellum (openedAt), or at 5%; a link that cannot be opened stays.
+ */
+export function isTodo(item: Item, articleProgress?: number, articleOpened?: boolean): boolean {
+  if (item.deleted || !isLink(item)) return false;
+  if (!isVideo(item) && articleOpened) return false;
+  return !isStarted(item, articleProgress);
 }
 
 export type Stage = "reading" | "watching" | "unread" | "finished";
@@ -62,14 +67,15 @@ export function videoStage(item: Item): "watching" | "finished" | null {
 
 export const isWatched = (item: Item) => videoStage(item) === "finished";
 
-type Shelved = { kind?: string; progress?: number; read?: boolean };
+type Shelved = { kind?: string; progress?: number; read?: boolean; openedAt?: number };
 
-/** A Library article is hidden (its card is in the Inbox) until it is 5% read or marked read. Books always show. */
+/** A Library article is hidden (its card is in the Inbox) until it is opened and loaded in Vellum, 5% read, or marked. Books always show. */
 export function articleInLibrary(book: Shelved): boolean {
   if (book.kind !== "article") return true;
   // Marked finished or unfinished from the Library: it was touched there, so it stays there.
-  return book.read !== undefined || (book.progress || 0) >= STARTED;
+  return Boolean(book.openedAt) || book.read !== undefined || (book.progress || 0) >= STARTED;
 }
+export const articleOpened = (book: Shelved | undefined) => Boolean(book?.openedAt);
 
 /** The Library stage of a book or article: Finished (at the end, or marked), Reading (started), Unread (books only). */
 export function shelfStage(book: Shelved): Exclude<Stage, "watching"> {
@@ -78,6 +84,7 @@ export function shelfStage(book: Shelved): Exclude<Stage, "watching"> {
   // A book marked unread is Unread again; an article marked unfinished goes back to Reading (Unread is books only).
   if (book.read === false) return article ? "reading" : "unread";
   if ((book.progress || 0) >= BOOK_END) return "finished";
+  if (article) return (book.progress || 0) >= STARTED ? "reading" : "unread";
   return (book.progress || 0) > 0 ? "reading" : "unread";
 }
 

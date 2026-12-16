@@ -49,7 +49,8 @@ export function ensureArticleCard(store: Store, articleId: string, meta: Article
   const book = rows.find((row) => row.kind === "book" && row.id === articleId);
   const progress = book ? Number(field(book, "progress") || 0) : 0;
   // A started article (5%+) or one marked read lives in the Library, not the Inbox: no card for it.
-  if (progress >= STARTED || (book && field(book, "read") === true)) return null;
+  // An article already opened in Vellum lives in the Library (Unread until 5%).
+  if (progress >= STARTED || (book && (field(book, "read") === true || Boolean(field(book, "openedAt"))))) return null;
   const id = todoCardId(articleId);
   const prior = rows.find((row) => row.kind === "highlight" && row.id === id);
   // A card the reader removed stays removed on a background pass; sharing the article again brings it back.

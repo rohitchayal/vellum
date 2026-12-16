@@ -36,6 +36,8 @@ export type BookRecord = {
   /** PDF added on the server (Share sheet): title/pages not yet checked by pdf.js on a device. */
   metaFrom?: "server" | "device";
   siteName?: string;
+  /** A Library article opened in Vellum and loaded with readable text (when, ms). From then on it lives in the Library (Unread until 5%), not the Inbox. */
+  openedAt?: number;
   /** Marked read (true) or unread (false) by hand; unset means "decided by how far you got". */
   read?: boolean;
   /** Tombstone: removed from the library. Kept (small) so the removal reaches the other devices; Vault passages stay. */

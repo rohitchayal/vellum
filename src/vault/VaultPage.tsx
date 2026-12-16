@@ -243,7 +243,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (kinds.length) list = list.filter((item) => kinds.every((kind) => matchesKind(item, kind, titles.get(item.bookId)?.kind)));
     // The Inbox holds shared links until they are 95% read or watched; the Vault holds what was captured.
     if (todo) {
-      list = list.filter((item) => isTodo(item, articleProgress(item)) || (playing.current.has(item.id) && !item.deleted));
+      list = list.filter((item) => isTodo(item, articleProgress(item), articleOpened(item)) || (playing.current.has(item.id) && !item.deleted));
       if (!parsed.text) list = inboxOrder(list);
     } else list = list.filter(inVault);
     window.__vellumPerf = { ...(window.__vellumPerf || {}), searchMs: Math.round((performance.now() - started) * 10) / 10, results: list.length };
@@ -340,6 +340,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (!item.articleId) return undefined;
     return books.find((book) => book.id === item.articleId)?.progress;
   }
+  /** The saved article was opened and loaded with readable text in Vellum: it lives in the Library now. */
+  function articleOpened(item: Highlight): boolean {
+    return Boolean(item.articleId && books.find((book) => book.id === item.articleId)?.openedAt);
+  }
   const itemsRef = useRef<Highlight[] | null>(null);
   itemsRef.current = items;
   /** The in-app player reports how far a video is; saved forward only, in small steps. At 95% it leaves the Inbox. */
@@ -392,11 +396,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   // The Vault counts what was captured (a shared link counts only once it has a note); the Inbox counts its to-dos.
-  const total = useMemo(() => (items || []).filter((item) => (todo ? isTodo(item, articleProgress(item)) : inVault(item))).length, [items, todo, books]);
+  const total = useMemo(() => (items || []).filter((item) => (todo ? isTodo(item, articleProgress(item), articleOpened(item)) : inVault(item))).length, [items, todo, books]);
   // The Inbox view is the Vault already narrowed to the Inbox: that kind alone is not a filter to announce.
   const extraKinds = kinds.filter((kind) => kind !== initialKind).length;
   const filtering = Boolean(query.trim() || sourceFilter || extraKinds);
-  const todoTotal = useMemo(() => (items || []).filter((item) => isTodo(item, articleProgress(item))).length, [items, books]);
+  const todoTotal = useMemo(() => (items || []).filter((item) => isTodo(item, articleProgress(item), articleOpened(item))).length, [items, books]);
 
   function renderItem(item: Highlight, position: number, withSource: boolean) {
     const terms = results.hits.get(item.id)?.terms || [];
@@ -408,9 +412,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         aria-current={split && selected === item.id ? "true" : undefined}
         onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
         onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
-        {todo && !(item.kind === "link" && item.url && youtubeId(item.url)) ? (
-            <button type="button" className={item.pinnedAt ? "pin-btn corner on" : "pin-btn corner"} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /><path d="M8.5 3h7l-1 6 3.5 3.5V15h-12v-2.5L9.5 9z" /></svg>
+        {todo ? (
+            <button type="button" className={[item.pinnedAt ? "pin-btn corner on" : "pin-btn corner", item.kind === "link" && item.url && youtubeId(item.url) ? "on-video" : ""].filter(Boolean).join(" ")} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(45 12 12)"><path d="M9 2.5h6" /><path d="M10 2.5v6.2L7.5 12h9L14 8.7V2.5" /><path d="M12 12v9.5" /></g></svg>
             </button>
         ) : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
@@ -421,15 +425,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {item.bookId !== INBOX_ID ? (
           <cite className="card-source" data-testid="card-source">— {mark(source?.title || item.sourceTitle || "Untitled")}{(source?.author || item.sourceAuthor) ? " · " + (source?.author || item.sourceAuthor) : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</cite>
         ) : null}
-        {todo ? renderProgress(item) : null}
+        {todo && !(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
         <div className="meta-line">
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
-          {todo && item.kind === "link" && item.url && !youtubeId(item.url) && !(item.articleId && books.some((book) => book.id === item.articleId)) ? (
-            <span className="opens-browser" data-testid="opens-browser" title="Opens in your browser" aria-label="Opens in your browser" role="img">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
-            </span>
-          ) : null}
-          <span className="meta-text">{[item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
+          <span className="meta-text">{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
           <span className="more-wrap card-more">
             <button type="button" className="more-btn" aria-label="More actions for this card" aria-expanded={menu === item.id} data-testid="card-more" onClick={() => setMenu((value) => (value === item.id ? "" : item.id))}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
@@ -503,27 +502,24 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     );
   }
 
+  /** The note on an Inbox card: a text-box-looking field ("Write a note"), or the written note; a tap edits it inline. */
+  function renderNoteBox(item: Highlight, mark: (text: string) => ReactNode) {
+    if (editing === item.id && !phoneSheet) return null;
+    return (
+      <button type="button" className={item.note ? "note-box has-note" : "note-box"} data-testid="note-box" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
+        {item.note ? <span data-testid="item-comment">{renderComment(item.note, mark)}</span> : "Write a note"}
+      </button>
+    );
+  }
+
   function renderInboxBody(item: Highlight, mark: (text: string) => ReactNode) {
     if (item.kind === "link" && item.url && youtubeId(item.url)) {
       // A YouTube link plays inside Vellum as a video block, with the note written right under it.
       return (
         <div className="inbox-card link video" data-testid="inbox-card" data-kind="link" data-video="">
           <VideoBlock url={item.url} onProgress={(fraction) => saveProgress(item.id, fraction)} />
-          {todo ? (
-            <div className="todo-title-row">
-              <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>
-              <button type="button" className={item.pinnedAt ? "pin-btn corner on" : "pin-btn corner"} data-testid="pin" aria-pressed={Boolean(item.pinnedAt)} aria-label={item.pinnedAt ? "Unpin" : "Pin to the top"} title={item.pinnedAt ? "Unpin" : "Pin to the top"} onClick={() => void patch(item, { pinnedAt: item.pinnedAt ? 0 : Date.now() })}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /><path d="M8.5 3h7l-1 6 3.5 3.5V15h-12v-2.5L9.5 9z" /></svg>
-            </button>
-            </div>
-          ) : <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>}
-          {editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
-          {editing === item.id && !phoneSheet ? null : (
-            <button type="button" className="yt-write" data-testid="video-write" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z" /><path d="M14 7l3 3" /></svg>
-              {item.note ? "Edit note" : "Write a note"}
-            </button>
-          )}
+          <span className="inbox-card-title" data-testid="inbox-card-link"><YouTubeIcon />{mark(linkLabel(item.text, item.url))}</span>
+          {todo ? renderNoteBox(item, mark) : editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
         </div>
       );
     }
@@ -531,24 +527,17 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       const saved = item.articleId && books.some((book) => book.id === item.articleId);
       return (
         <div className="inbox-card link" data-testid="inbox-card" data-kind="link">
-          {item.url ? (
+          {saved && onOpenBook ? (
+            // A saved article opens in Vellum; once it loads with readable text it moves to Library > Unread.
+            <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" onClick={() => onOpenBook(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
+          ) : item.url ? (
             <a className="inbox-card-title" href={item.url} target="_blank" rel="noopener noreferrer" data-testid="inbox-card-link" title={item.url}>{youtubeId(item.url) ? <YouTubeIcon /> : null}{mark(linkLabel(item.text, item.url))}</a>
           ) : (
             // A newsletter by email has no web address: its title opens the saved article.
             <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" disabled={!saved} onClick={() => onOpenBook?.(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
           )}
           {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
-          {todo ? (
-            <>
-              {editing === item.id ? null : item.note ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
-              {editing === item.id && !phoneSheet ? null : (
-                <button type="button" className="yt-write" data-testid="link-write" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z" /><path d="M14 7l3 3" /></svg>
-                  {item.note ? "Edit note" : "Write a note"}
-                </button>
-              )}
-            </>
-          ) : null}
+          {todo ? renderNoteBox(item, mark) : null}
           <div className="inbox-card-actions">
             {saved ? <button type="button" className="quiet strong" data-testid="inbox-read" onClick={() => onOpenBook?.(item.articleId!)}>Read article</button> : null}
             {!saved && onSaveArticle && item.readable !== false ? <button type="button" className="quiet" data-testid="inbox-card-article" onClick={() => void saveLinkAsArticle(item)}>{articleBusy === item.id ? "Saving…" : "Save as article"}</button> : null}

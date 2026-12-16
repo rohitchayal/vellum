@@ -30,7 +30,16 @@ describe("Inbox to-do pile: the 5% move rule", () => {
     expect(videoStage(video("v", { progress: 1, read: false }))).toBe("watching");
     expect(isTodo(video("v", { read: true }))).toBe(false);
   });
-  it("articles are hidden from the Library until 5% read, and Unread is books only", () => {
+  it("an article leaves the Inbox once opened and loaded in Vellum, and waits in Library > Unread until 5%", () => {
+    const article = link("a", { articleId: "a-1" });
+    expect(isTodo(article, 0.01, false)).toBe(true); // never opened: still in the Inbox
+    expect(isTodo(article, 0.01, true)).toBe(false); // opened and loaded: Library > Unread
+    expect(isTodo(video("v", { progress: 0.01 }), undefined, true)).toBe(true); // videos are unchanged
+    expect(articleInLibrary({ kind: "article", progress: 0.01, openedAt: 5 })).toBe(true);
+    expect(shelfStage({ kind: "article", progress: 0.01, openedAt: 5 })).toBe("unread");
+    expect(shelfStage({ kind: "article", progress: 0.05, openedAt: 5 })).toBe("reading");
+  });
+  it("articles never opened stay out of the Library until 5% read", () => {
     expect(articleInLibrary({ kind: "article", progress: 0 })).toBe(false);
     expect(articleInLibrary({ kind: "article", progress: 0.04 })).toBe(false);
     expect(articleInLibrary({ kind: "article", progress: 0.05 })).toBe(true);

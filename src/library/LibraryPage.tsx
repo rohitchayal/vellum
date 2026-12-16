@@ -147,23 +147,28 @@ export function LibraryPage({
 
   // An article sits in the Inbox, not here, until it is 5% read (Rohit, 16 Dec). Unread is books only.
   const shelved = books.filter((book) => articleInLibrary(book));
-  const byStage = (stage: Stage) => stage === "watching" ? [] : shelved.filter((book) => bookStatus(book) === stage && !(stage === "unread" && book.kind === "article"));
+  const byStage = (stage: Stage) => stage === "watching" ? [] : shelved.filter((book) => bookStatus(book) === stage);
   const videosIn = (stage: Stage) => stage === "watching" || stage === "finished" ? videos.filter((item) => videoStage(item) === stage).sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)) : [];
   const counts = Object.fromEntries(STAGES.map((stage) => [stage, byStage(stage).length + videosIn(stage).length])) as Record<Stage, number>;
   const current: Stage = tab ?? (STAGES.find((stage) => counts[stage]) || "reading");
   const videoShelf = (items: Highlight[]) => (
     <div className={view === "grid" ? "video-grid" : "shelf-list"} role="list" data-testid="video-shelf">
-      {items.map((item) => <VideoCard key={item.id} item={item} row={view !== "grid"} onOpen={() => setPlaying(item)} menu={menuId === item.id} onMenu={(on) => setMenuId(on ? item.id : "")} onMark={(finished) => void markVideo(item, finished)} onRemove={() => void removeVideo(item)} />)}
+      {items.map((item) => <VideoCard key={item.id} item={item} row={view !== "grid"} onOpen={() => setPlaying(item)} menu={menuId === item.id} onMenu={(on) => setMenuId(on ? item.id : "")} onMark={(finished) => void markVideo(item, finished)} onRemove={() => void removeVideo(item)} onCopy={() => void copyLink(item.url)} />)}
     </div>
   );
   const open = (book: BookRecord) => () => onOpen(book.id);
+  async function copyLink(url: string | undefined) {
+    setMenuId("");
+    if (!url) return;
+    setNotice((await copyText(url)) ? "Link copied" : "The link could not be copied.");
+  }
   const shelf = (items: BookRecord[]) => view === "grid" ? (
     <div className="grid">
-      {items.map((book) => <Cover key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
+      {items.map((book) => <Cover key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onCopy={() => void copyLink(book.url)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
     </div>
   ) : (
     <div className="shelf-list" role="list">
-      {items.map((book) => <Row key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
+      {items.map((book) => <Row key={book.id} book={book} cloud={cloud.has(book.id)} onOpen={open(book)} menu={menuId === book.id} onMenu={(on) => setMenuId(on ? book.id : "")} onRename={() => { setMenuId(""); setRenaming(book); }} onRemove={() => { setMenuId(""); setRemoving(book); }} onMark={(read) => void mark(book, read)} onCopy={() => void copyLink(book.url)} onAttach={() => { setMenuId(""); attachFor.current = book; attachInput.current?.click(); }} />)}
     </div>
   );
 
@@ -372,7 +377,28 @@ export function useCoverUrl(book: BookRecord): string | null {
   return url;
 }
 
-type CardProps = { book: BookRecord; cloud?: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onRename: () => void; onRemove: () => void; onMark: (read: boolean) => void; onAttach: () => void };
+/** Copy text; the clipboard API where it is allowed, else the old selection copy (iPhone Safari outside a secure gesture). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fall back */ }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+type CardProps = { book: BookRecord; cloud?: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onRename: () => void; onRemove: () => void; onMark: (read: boolean) => void; onAttach: () => void; onCopy?: () => void };
 
 /** "12%", "Done", or nothing. A book just begun reads 1%, never "New": it is in Reading, so it shows a place. */
 function progressLabel(book: BookRecord, status: ReadStatus): string {
@@ -422,7 +448,7 @@ function useMenuGestures(onMenu: (on: boolean) => void) {
   };
 }
 
-function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach, video }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean; /** A shared video: Mark as finished / unfinished and Remove only. */ video?: { finished: boolean } }) {
+function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach, onCopy, video }: Omit<CardProps, "cloud" | "onOpen" | "menu"> & { open: boolean; onCopy?: () => void; /** A shared video: Mark as finished / unfinished and Remove only. */ video?: { finished: boolean } }) {
   const status = video ? (video.finished ? "finished" : "reading") : bookStatus(book);
   // Articles and videos finish (like a book is read): the same read mark, their own words.
   const finishWords = Boolean(video) || book.kind === "article";
@@ -493,6 +519,7 @@ function BookMenu({ book, open, onMenu, onRename, onRemove, onMark, onAttach, vi
             {book.noFile ? null : status !== "finished" ? <button type="button" role="menuitem" data-testid="menu-read" onClick={() => onMark(true)}>Mark as read</button> : null}
             {book.noFile ? null : status !== "unread" ? <button type="button" role="menuitem" data-testid="menu-unread" onClick={() => onMark(false)}>Mark as unread</button> : null}
           </>)}
+          {onCopy && (video || book.kind === "article") ? <button type="button" role="menuitem" data-testid="menu-copy-link" onClick={onCopy}>Copy link</button> : null}
           <button type="button" role="menuitem" className="danger" data-testid="menu-delete" onClick={onRemove}>{video ? "Remove video…" : book.kind === "article" ? "Remove article…" : book.kind === "pdf" ? "Remove PDF…" : "Remove book…"}</button>
         </div>
       ) : null}
@@ -516,7 +543,7 @@ function Cover({ book, cloud, onOpen, menu, ...actions }: CardProps) {
         </div>
         <div className="meta"><b>{book.title}</b><span>{byline(book)}</span>{cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}</div>
       </button>
-      <div className="under"><span className="pct" data-done={status === "finished" ? "" : undefined}>{label}</span><BookMenu book={book} open={menu} {...actions} /></div>
+      <div className="under"><span className="pct" data-done={status === "finished" ? "" : undefined}>{label}</span><BookMenu book={book} open={menu} {...actions} onCopy={book.kind === "article" && book.url ? actions.onCopy : undefined} /></div>
     </div>
   );
 }
@@ -537,7 +564,7 @@ function Row({ book, cloud, onOpen, menu, ...actions }: CardProps) {
           {cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}
         </span>
       </button>
-      <BookMenu book={book} open={menu} {...actions} />
+      <BookMenu book={book} open={menu} {...actions} onCopy={book.kind === "article" && book.url ? actions.onCopy : undefined} />
     </div>
   );
 }
@@ -552,7 +579,7 @@ const EMPTY: Record<Stage, string> = {
 };
 
 /** A started YouTube video on the shelf: its thumbnail with the red play icon, the title, and how far it is watched. */
-function VideoCard({ item, row, onOpen, menu, onMenu, onMark, onRemove }: { item: Highlight; row: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onMark: (finished: boolean) => void; onRemove: () => void }) {
+function VideoCard({ item, row, onOpen, menu, onMenu, onMark, onRemove, onCopy }: { item: Highlight; row: boolean; onOpen: () => void; menu: boolean; onMenu: (on: boolean) => void; onMark: (finished: boolean) => void; onRemove: () => void; onCopy: () => void }) {
   const id = item.url ? youtubeId(item.url) : null;
   const stage = videoStage(item);
   const finished = stage === "finished";
@@ -571,7 +598,7 @@ function VideoCard({ item, row, onOpen, menu, onMenu, onMark, onRemove }: { item
         </span>
         <span className="video-meta"><b>{item.text}</b><span>{site}</span></span>
       </button>
-      <div className="under"><span className="pct" data-done={finished ? "" : undefined}>{label}</span><BookMenu book={asBook} open={menu} onMenu={onMenu} onRename={() => undefined} onRemove={onRemove} onMark={onMark} onAttach={() => undefined} video={{ finished }} /></div>
+      <div className="under"><span className="pct" data-done={finished ? "" : undefined}>{label}</span><BookMenu book={asBook} open={menu} onMenu={onMenu} onRename={() => undefined} onRemove={onRemove} onMark={onMark} onAttach={() => undefined} onCopy={item.url ? onCopy : undefined} video={{ finished }} /></div>
     </div>
   );
 }
