@@ -218,6 +218,8 @@ export function ReaderPage({
   const [chapterTitle, setChapterTitle] = useState(book.locator?.chapterTitle || book.spine[0]?.title || "");
   const [ready, setReady] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
+  /** A selection is being made or extended: the action box stays hidden until it settles. */
+  const [selHeld, setSelHeld] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
   // Voice notes on a kept passage. The bar floats over the reader, so the recording survives the pop closing;
@@ -303,7 +305,7 @@ export function ReaderPage({
   const dismissedAt = useRef(0);
   // The frame's listeners are attached once per chapter load; they call through this ref so
   // they always reach the current render's handlers (a stale \`turn\` saw ready=false: taps did not turn pages).
-  const live = useRef<{ turn: (delta: number) => Promise<void>; crossTo: (delta: number) => Promise<void>; touched: () => void; readyPeek: (dir: number) => HTMLIFrameElement | null; warmPeeks: () => Promise<void>; closeToc: () => boolean; showPeek: (el: HTMLIFrameElement | null) => void; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
+  const live = useRef<{ holdSelectionMenu: (on: boolean) => void; turn: (delta: number) => Promise<void>; crossTo: (delta: number) => Promise<void>; touched: () => void; readyPeek: (dir: number) => HTMLIFrameElement | null; warmPeeks: () => Promise<void>; closeToc: () => boolean; showPeek: (el: HTMLIFrameElement | null) => void; closeSelection: () => void; openKept: (item: Highlight, rects: DOMRect[]) => void; hasSelection: () => boolean; startInk: (item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"]) => void; toggleChrome: () => void; setChrome: (on: boolean) => void; scrolled: (top: number, delta: number) => void; overPop: (x: number, y: number) => boolean; follow: (href: string, label: string) => void; openFigure: (img: HTMLImageElement) => void }>(null!);
   // The appearance the frame shows now, and the passage to keep on screen across reflows.
   const prefsRef = useRef(prefs);
   const anchorRef = useRef<{ spine: number; chunk: number; offset: number; page: number } | null>(null);
@@ -687,7 +689,8 @@ export function ReaderPage({
     let below: boolean;
     if (popSide.current?.key === key) below = popSide.current.below;
     else {
-      below = roomBelow >= Math.min(want, 160) || roomBelow >= roomAbove;
+      // Prefer above the selection's first line; below its last line only when there is no room above.
+      below = roomAbove < Math.min(want, height) && roomBelow > roomAbove;
       popSide.current = { key, below };
     }
     const room = Math.max(96, below ? roomBelow : roomAbove);
@@ -1483,14 +1486,33 @@ export function ReaderPage({
       window.clearTimeout(collapse);
       if (coarse) collapse = window.setTimeout(collapseNative, 400);
     };
-    doc.addEventListener("mouseup", () => window.setTimeout(afterReport, 0));
-    doc.addEventListener("touchend", () => window.setTimeout(afterReport, 60));
+    // The action box shows only once the selection is finished: never while a finger or the mouse is down, and on
+    // iOS handle drags only after selectionchange has been quiet for a moment.
+    let down = 0;
+    let selectingNow = false;
+    const holdMenu = () => { selectingNow = true; window.clearTimeout(timer); live.current.holdSelectionMenu(true); };
+    const releaseMenu = () => { selectingNow = false; live.current.holdSelectionMenu(false); };
+    doc.addEventListener("pointerdown", () => { down++; holdMenu(); });
+    const lifted = () => {
+      down = Math.max(0, down - 1);
+      if (down === 0 && selectingNow && !doc.getSelection()?.toString().trim()) releaseMenu();
+    };
+    doc.addEventListener("pointerup", lifted);
+    doc.addEventListener("pointercancel", lifted);
+    doc.addEventListener("mouseup", () => window.setTimeout(() => { if (down === 0) { releaseMenu(); afterReport(); } }, 0));
+    doc.addEventListener("touchend", () => window.setTimeout(() => { if (down === 0) { releaseMenu(); afterReport(); } }, 60));
     // iOS adjusts the selection with handles after touchend; follow it quietly.
     doc.addEventListener("selectionchange", () => {
       window.clearTimeout(timer);
+      if (!doc.getSelection()?.toString().trim()) { if (down === 0) releaseMenu(); return; }
+      if (down > 0) { holdMenu(); return; }
+      // No pointer down: a handle drag (or the selection settling). Hide until it has been quiet.
+      holdMenu();
       timer = window.setTimeout(() => {
+        if (down > 0) return;
+        releaseMenu();
         if (doc.getSelection()?.toString().trim()) afterReport();
-      }, 320);
+      }, 360);
     });
     // Taps and swipes are handled from touch pointers directly: a tap inside the frame does
     // not reliably produce a click on every WebKit. Books: the page follows the finger
@@ -2682,7 +2704,7 @@ export function ReaderPage({
   );
   const noteSheet = Boolean(popPos?.sheet && saved && !menu);
   const doneNote = () => { if (saved && noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); };
-  const popover = selection && (chips.length || menu) ? (
+  const popover = selection && !selHeld && (chips.length || menu) ? (
     <div
       ref={popRef}
       data-sheet=""
@@ -2901,6 +2923,7 @@ export function ReaderPage({
   );
 
   live.current = {
+    holdSelectionMenu: (on: boolean) => setSelHeld(on),
     turn,
     crossTo,
     touched: () => { touchedAt.current = performance.now(); },
