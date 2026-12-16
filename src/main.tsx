@@ -1,4 +1,5 @@
 import { watchServiceWorkerUpdates } from "./swUpdate";
+import { watchStatusSurface } from "./display";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/newsreader/wght.css";
@@ -21,6 +22,7 @@ watchViewport();
 // updateViaCache "none": the browser always asks the server for sw.js itself (never its HTTP cache).
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
 watchServiceWorkerUpdates();
+watchStatusSurface();
 watchForUpdates();
 
 if ("PerformanceObserver" in window) {

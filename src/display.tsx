@@ -78,8 +78,61 @@ export function applyChromeTheme(name: ThemeName, grain = false) {
   if (grain) root.dataset.grain = "1"; else delete root.dataset.grain;
   for (const [key, value] of Object.entries(chromeVars(name))) root.style.setProperty(key, value);
   root.style.colorScheme = THEMES[name].night ? "dark" : "light";
-  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", THEMES[name].bg));
+  // Status bar (iOS home-screen app): drive every candidate together — one theme-color tag (replaced, not edited),
+  // the html/body background and the colour scheme. iOS 27 samples a fixed strip at the top of the page live (.status-frost).
+  // The surface under the clock: --status-surface (app background, or the reader page / PDF desk colour while reading).
+  const surface = resolveSurface() || THEMES[name].bg;
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
+  const meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = surface;
+  document.head.appendChild(meta);
+  root.style.backgroundColor = "var(--status-surface)";
+  document.body.style.backgroundColor = "var(--status-surface)";
+  syncStatusSurface();
   try { localStorage.setItem(THEME_KEY, name); } catch { /* private mode */ }
+}
+
+/** --status-surface as a real colour (custom properties come back unresolved from getPropertyValue). */
+function resolveSurface(): string {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;width:0;height:0;visibility:hidden;background:var(--status-surface)";
+  document.body.appendChild(probe);
+  const colour = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return colour;
+}
+
+/**
+ * Keep the theme-color tag equal to the current surface colour. Called on theme changes and when the reader or PDF reader
+ * opens or closes (those change --status-surface through :has()).
+ */
+export function syncStatusSurface() {
+  const root = document.documentElement;
+  const surface = resolveSurface();
+  if (!surface) return;
+  const current = document.querySelector('meta[name="theme-color"]');
+  if (current && current.getAttribute("content") === surface && !current.hasAttribute("media")) return;
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
+  const meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = surface;
+  document.head.appendChild(meta);
+}
+
+let watching = false;
+/** Watch the DOM for the reader opening/closing and theme attribute changes. */
+export function watchStatusSurface() {
+  if (watching || typeof MutationObserver === "undefined") return;
+  watching = true;
+  let queued = false;
+  const observer = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; syncStatusSurface(); });
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-theme", "class"] });
 }
 
 /** Before React renders: last theme (no light flash at night) and the reading fonts for panel previews. */

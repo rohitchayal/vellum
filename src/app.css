@@ -2115,5 +2115,8 @@ body { background: var(--status-surface); }
 .status-frost { display: none; }
 @supports (backdrop-filter: blur(1px)) {
   .status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); pointer-events: none;
-    background: color-mix(in srgb, var(--status-surface) 55%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+    background: var(--status-surface); }
 }
+
+/* iOS 27 home-screen app: the status bar follows the colour of a fixed element >= 12px tall at the top of the page, live. */
+.status-frost { display: block; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: max(12px, env(safe-area-inset-top)); pointer-events: none; background: var(--status-surface); }
