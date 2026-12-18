@@ -2126,3 +2126,10 @@ html.status-strip .status-frost { display: block; position: fixed; z-index: 90; 
 html.status-strip .app-shell, html.status-strip .app { padding-top: max(12px, env(safe-area-inset-top)); }
 html.status-strip .app-shell .app { padding-top: 0; }
 html.status-strip .safe-top { height: max(12px, env(safe-area-inset-top)); }
+
+/* Direct question box inside the selection popup. */
+.pop-ask { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 2px 2px 2px 12px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.pop-ask input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 0.9375rem; padding: 8px 0; outline: none; -webkit-user-select: text; user-select: text; }
+.pop-ask-send { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--fg); color: var(--bg); cursor: pointer; }
+.pop-ask-send:disabled { opacity: .35; }
+.pop-ask-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

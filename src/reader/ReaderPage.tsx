@@ -153,6 +153,7 @@ const curlOn = () => touchFirst() && turnStyle() === "curl" && !reducedMotion();
 const CURL_WAIT_MS = 900;
 /** A finger down this long before it moves is a long-press (text selection), not a swipe. */
 const HOLD_MS = 450;
+const WHO_QUESTION = "Who is this? Say who this person or character is in this book, using the passage and the story so far, or in real life if it is a real person.";
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 function chromeHold(): boolean {
   try { return localStorage.getItem("vellum:chrome-hold") === "1"; } catch { return false; }
@@ -220,6 +221,10 @@ export function ReaderPage({
   const [selection, setSelection] = useState<Selection | null>(null);
   /** A selection is being made or extended: the action box stays hidden until it settles. */
   const [selHeld, setSelHeld] = useState(false);
+  const [popAskDraft, setPopAskDraft] = useState("");
+  // A new selection starts with an empty question box.
+  const popAskKey = selection?.text;
+  useEffect(() => { setPopAskDraft(""); }, [popAskKey]);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
   // Voice notes on a kept passage. The bar floats over the reader, so the recording survives the pop closing;
@@ -1485,7 +1490,8 @@ export function ReaderPage({
       const live = selNow.getRangeAt(0).cloneRange();
       if (live.collapsed) return;
       paintSelection(frame, live);
-      selNow.removeAllRanges();
+      // Keep the native selection (and its iOS handles) so the reader can still adjust it, e.g. shrink a
+      // paragraph selection to two words. The iOS edit menu is suppressed by -webkit-touch-callout: none instead.
     };
     const afterReport = () => {
       report();
@@ -1494,28 +1500,38 @@ export function ReaderPage({
     };
     // The action box shows only once the selection is finished: never while a finger or the mouse is down, and on
     // iOS handle drags only after selectionchange has been quiet for a moment.
-    let down = 0;
+    // Pointers currently down, by id: a lost pointerup (iOS can swallow it when a selection or its handles take over)
+    // must never leave the menu hidden for good, so a new primary press or the end of all touches resets the set.
+    const downIds = new Set<number>();
+    const isDown = () => downIds.size > 0;
     let selectingNow = false;
     const holdMenu = () => { selectingNow = true; window.clearTimeout(timer); live.current.holdSelectionMenu(true); };
     const releaseMenu = () => { selectingNow = false; live.current.holdSelectionMenu(false); };
-    doc.addEventListener("pointerdown", () => { down++; holdMenu(); });
-    const lifted = () => {
-      down = Math.max(0, down - 1);
-      if (down === 0 && selectingNow && !doc.getSelection()?.toString().trim()) releaseMenu();
+    doc.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary) downIds.clear();
+      downIds.add(event.pointerId);
+      holdMenu();
+    });
+    const lifted = (event: PointerEvent) => {
+      downIds.delete(event.pointerId);
+      if (!isDown() && selectingNow && !doc.getSelection()?.toString().trim()) releaseMenu();
     };
     doc.addEventListener("pointerup", lifted);
     doc.addEventListener("pointercancel", lifted);
-    doc.addEventListener("mouseup", () => window.setTimeout(() => { if (down === 0) { releaseMenu(); afterReport(); } }, 0));
-    doc.addEventListener("touchend", () => window.setTimeout(() => { if (down === 0) { releaseMenu(); afterReport(); } }, 60));
+    const allLifted = () => { if (downIds.size) { downIds.clear(); if (selectingNow && !doc.getSelection()?.toString().trim()) releaseMenu(); } };
+    doc.addEventListener("touchend", (event) => { if (event.touches.length === 0) allLifted(); });
+    doc.addEventListener("touchcancel", (event) => { if (event.touches.length === 0) allLifted(); });
+    doc.addEventListener("mouseup", () => window.setTimeout(() => { if (!isDown()) { releaseMenu(); afterReport(); } }, 0));
+    doc.addEventListener("touchend", () => window.setTimeout(() => { if (!isDown()) { releaseMenu(); afterReport(); } }, 60));
     // iOS adjusts the selection with handles after touchend; follow it quietly.
     doc.addEventListener("selectionchange", () => {
       window.clearTimeout(timer);
-      if (!doc.getSelection()?.toString().trim()) { if (down === 0) releaseMenu(); return; }
-      if (down > 0) { holdMenu(); return; }
+      if (!doc.getSelection()?.toString().trim()) { if (!isDown()) releaseMenu(); return; }
+      if (isDown()) { holdMenu(); return; }
       // No pointer down: a handle drag (or the selection settling). Hide until it has been quiet.
       holdMenu();
       timer = window.setTimeout(() => {
-        if (down > 0) return;
+        if (isDown()) return;
         releaseMenu();
         if (doc.getSelection()?.toString().trim()) afterReport();
       }, 360);
@@ -2769,7 +2785,7 @@ export function ReaderPage({
             className={`chip${chipAsk?.intent === chip.id ? " on" : ""}${chipAsk?.intent === chip.id && chipAsk.streaming ? " thinking" : ""}`}
             data-intent={chip.id}
             // Tapping the chip that is already answering (or answered) keeps that answer: no blank-and-refill flicker.
-            {...activate(() => { if (chipAsk?.intent === chip.id && !chipAsk.error && (chipAsk.streaming || chipAsk.answer || chipAsk.local)) return; void runAsk("chip", chip.id, chip.label, selection.text); })}
+            {...activate(() => { if (chipAsk?.intent === chip.id && !chipAsk.error && (chipAsk.streaming || chipAsk.answer || chipAsk.local)) return; void runAsk("chip", chip.id, chip.label, selection.text, chip.id === "freeform" ? WHO_QUESTION : undefined); })}
           >{chip.label}</button>
         ))}
         {saved ? null : (
@@ -2783,6 +2799,22 @@ export function ReaderPage({
         </span>
       ) : null}
       </div>
+      {menu || noteSheet ? null : (
+        <form className="pop-ask" data-testid="pop-ask" onSubmit={(event) => { event.preventDefault(); const q = popAskDraft.trim(); if (!q || !selection) return; setPopAskDraft(""); void runAsk("chip", "freeform", q, selection.text, q); }}>
+          <input
+            data-testid="pop-ask-input"
+            value={popAskDraft}
+            onChange={(event) => setPopAskDraft(event.target.value)}
+            placeholder="Ask about this…"
+            aria-label="Ask about this selection"
+            enterKeyHint="send"
+            autoComplete="off"
+          />
+          <button type="submit" className="pop-ask-send" aria-label="Send question" data-testid="pop-ask-send" disabled={!popAskDraft.trim()}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
+          </button>
+        </form>
+      )}
       {chipAsk ? (
         <div className="pop-answer" data-testid="inline-answer" aria-live="polite">
           <div

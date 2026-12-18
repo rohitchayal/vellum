@@ -1,3 +1,4 @@
+import { selectionKind } from "./selectionKind";
 export type Intent =
   | "meaning"
   | "sentence"
@@ -31,8 +32,22 @@ export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
+const PERSON: Chip[] = [
+  { id: "freeform", label: "Who is this?" },
+  { id: "meaning", label: "Meaning" },
+];
+
+const PHRASE: Chip[] = [
+  { id: "meaning", label: "Meaning" },
+  { id: "explain", label: "Explain" },
+];
+
 export function chipsFor(text: string): Chip[] {
-  return wordCount(text) <= 1 ? WORD : PASSAGE;
+  const kind = selectionKind(text);
+  if (kind === "person") return PERSON;
+  if (kind === "word") return WORD;
+  if (kind === "phrase") return PHRASE;
+  return PASSAGE;
 }
 
 export function isLocalIntent(intent: Intent): boolean {

@@ -18,6 +18,7 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     #scroller{height:100%;overflow:hidden;}
     #flow{height:100%;box-sizing:border-box;padding-top:8px;padding-bottom:12px;overflow-wrap:break-word;}
     p{margin:0 0 .9em;}
+    html,body,#flow{-webkit-touch-callout:none;}
     h1,h2,h3{font-weight:560;line-height:1.2;margin:.2em 0 .6em;text-align:start;hyphens:manual;-webkit-hyphens:manual;}
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}

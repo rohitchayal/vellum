@@ -48,7 +48,7 @@ describe("companion", () => {
   it("offers word chips or passage chips", () => {
     expect(wordCount("acknowledged")).toBe(1);
     expect(chipsFor("acknowledged").map((chip) => chip.label)).toEqual(["Meaning", "Synonyms"]);
-    expect(chipsFor("a truth universally acknowledged").map((chip) => chip.id)).toContain("author-intent");
+    expect(chipsFor("it is a truth universally acknowledged").map((chip) => chip.id)).toContain("author-intent");
   });
 
   it("builds a grounded prompt", () => {
