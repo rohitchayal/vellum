@@ -560,7 +560,7 @@ p, h1, h2 { margin: 0; }
 .reader-bar .chapter { flex: 1; min-width: 0; order: 0; font-size: 1rem; text-align: center; color: var(--muted); font-family: Newsreader, Georgia, serif; font-style: italic; }
 .reader-actions { display: flex; align-items: center; gap: 2px; flex: none; font-size: 1.0625rem; }
 .reader-body { margin-top: var(--bar-h); }
-.running-head { position: absolute; z-index: 1; left: 0; right: 0; top: env(safe-area-inset-top); height: var(--bar-h); display: flex; align-items: center; justify-content: center; padding: 0 64px; font-family: Newsreader, Georgia, serif; font-style: italic; font-size: 0.875rem; color: var(--muted); opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.running-head { position: absolute; z-index: 1; left: 0; right: 0; top: env(safe-area-inset-top); height: var(--bar-h); display: block; line-height: var(--bar-h); text-align: center; padding: 0 64px; box-sizing: border-box; font-family: Newsreader, Georgia, serif; font-style: italic; font-size: 0.875rem; color: var(--muted); opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 /* The footer progress line is gone (Rohit, 2026-12-15): only the reading-time text and the page number stay. */
 .reader-foot .page-label { margin-left: auto; }
 .reader-foot:not(.shown) .page-label { opacity: .55; }

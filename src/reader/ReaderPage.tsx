@@ -14,7 +14,7 @@ import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
 import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
-import { findPattern } from "../formats/epub/toc";
+import { displayTitle, findPattern } from "../formats/epub/toc";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
@@ -3024,12 +3024,12 @@ export function ReaderPage({
       {rec.state !== "idle" ? <div className="reader-rec" onPointerDown={(event) => event.stopPropagation()}><RecordingBar rec={rec} bind={activate} /></div> : null}
       {!highlightsOpen ? <Dimmer /> : null}
       <div className="safe-top" aria-hidden="true" />
-      {!chrome && !article ? <div className="running-head" aria-hidden="true">{chapterTitle}</div> : null}
+      {!chrome && !article ? <div className="running-head" aria-hidden="true">{displayTitle(chapterTitle)}</div> : null}
       <header className={`reader-bar${chrome ? " shown" : ""}`} data-testid="reader-bar" aria-hidden={chrome ? undefined : true}>
         <button className="bar-back" onClick={onBack} aria-label="Library" tabIndex={chrome ? undefined : -1}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4L6.5 10l6 6" /></svg><span>Library</span>
         </button>
-        <div className="chapter">{chapterTitle}</div>
+        <div className="chapter">{displayTitle(chapterTitle)}</div>
         <div className="reader-actions">
           <SyncStatus dotOnly />
           {!article ? (
@@ -3176,7 +3176,7 @@ export function ReaderPage({
         <nav className="drawer" data-testid="toc" ref={tocRef}>
           <div className="kicker">Contents</div>
           {tocItems().map((item, index) => (
-            <button key={`${item.spineIndex}-${item.title}-${index}`} className={index === tocNow ? "on" : ""} aria-current={index === tocNow ? "location" : undefined} data-current={index === tocNow ? "true" : undefined} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{item.title}</button>
+            <button key={`${item.spineIndex}-${item.title}-${index}`} className={index === tocNow ? "on" : ""} aria-current={index === tocNow ? "location" : undefined} data-current={index === tocNow ? "true" : undefined} onClick={() => { setTocOpen(false); const at = item as { anchor?: string; find?: string; nth?: number }; void goToAnchor(item.spineIndex, at.anchor || "", at.anchor ? "" : at.find || "", at.nth || 0, true); }}>{displayTitle(item.title)}</button>
           ))}
         </nav>
       ) : null}

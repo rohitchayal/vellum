@@ -16,10 +16,51 @@ function hasBlockChild(el: Element): boolean {
   return !!el.querySelector(BLOCKS);
 }
 
+
+const URL_TEXT = /^(?:https?:\/\/)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:\/\S*)?$/i;
+const KICKER_CLASS = /(?:^|[\s_-])(?:num|number|kicker|label|eyebrow)(?:$|[\s_-])|num$/i;
+const SUB_CLASS = /author|subtitle|sub-title|byline/i;
+
+/**
+ * Publisher chapter openings often pack several lines into one heading, each a span the publisher's
+ * stylesheet made a block: a chapter number, a link, the title, an author. That stylesheet is not loaded,
+ * so without this they all run together at the heading's size. Each part is marked with its role and the
+ * reader's stylesheet gives it its own size. Only classes are added.
+ */
+function markHeadingParts(flow: Element): void {
+  for (const head of flow.querySelectorAll("h1,h2,h3,h4,h5,h6,header")) {
+    const parts = [...head.children].filter((child) => /^(SPAN|DIV|P|A|SMALL)$/.test(child.tagName) && clean(child.textContent || ""));
+    if (parts.length < 2) continue;
+    const loose = [...head.childNodes].some((node) => node.nodeType === 3 && clean(node.textContent || ""));
+    if (loose) continue;
+    head.classList.add("vhead");
+    const texts = parts.map((part) => clean(part.textContent || ""));
+    const isUrl = parts.map((part, i) => URL_TEXT.test(texts[i]) || !!part.querySelector("a[href^='http']") && URL_TEXT.test(texts[i]));
+    const isSub = parts.map((part, i) => SUB_CLASS.test(part.getAttribute("class") || "") || /^by\b/i.test(texts[i]));
+    const titleAt = texts.reduce((best, text, i) => (!isUrl[i] && !isSub[i] && (best < 0 || text.length > texts[best].length) ? i : best), -1);
+    parts.forEach((part, i) => {
+      const cls = part.getAttribute("class") || "";
+      let role = "vpart-sub";
+      if (isUrl[i]) role = "vpart-link";
+      else if (i === titleAt) role = "vpart-title";
+      else if (i < titleAt && (KICKER_CLASS.test(cls) || texts[i].length <= 40)) role = "vpart-kicker";
+      else if (SUB_CLASS.test(cls) || /^by\b/i.test(texts[i])) role = "vpart-sub";
+      part.classList.add("vpart", role);
+    });
+  }
+  // A section label right under a chapter title ("from Charles T. Munger Jr.") is a small subheading.
+  for (const head of flow.querySelectorAll("h1")) {
+    const next = head.nextElementSibling;
+    if (next && /^H[2-4]$/.test(next.tagName) && /(?:^|\s)(?:LevelA|SubTitle|subtitle)(?:\s|$)/.test(next.getAttribute("class") || "") ) next.classList.add("vsub");
+    else if (next && /^H[2-4]$/.test(next.tagName) && /^\s*(from|by)\b/i.test(next.textContent || "") && clean(next.textContent || "").length <= 60) next.classList.add("vsub");
+  }
+}
+
 export function tidyDocument(doc: Document, options: { first: boolean; title: string; article: boolean }): void {
   const flow = doc.getElementById("flow");
   if (!flow) return;
   if (options.article) return;
+  markHeadingParts(flow);
 
   // Blank paragraphs used for spacing collapse (the reader's paragraph spacing stays).
   for (const el of flow.querySelectorAll("p,div")) {

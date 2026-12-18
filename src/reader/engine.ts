@@ -23,6 +23,15 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     img,svg{max-width:100%;height:auto;}
     blockquote{margin:0 0 .9em;padding-left:1em;}
     a{color:inherit;-webkit-touch-callout:none;}
+    /* Publisher chapter openings split into their parts (see tidy.ts markHeadingParts). */
+    .vhead{font-size:1em;font-weight:inherit;line-height:1.2;margin:.6em 0 1.8em;}
+    .vpart{display:block;}
+    .vpart-kicker{font-size:.8em;font-weight:450;text-transform:uppercase;letter-spacing:.06em;line-height:1.3;margin:0 0 .35em;}
+    .vpart-link{font-size:.8em;font-weight:400;line-height:1.3;margin:0 0 1.4em;opacity:.8;}
+    .vpart-link a{text-decoration:underline;text-underline-offset:2px;}
+    .vpart-title{font-size:2.05em;font-weight:450;line-height:1.12;margin:.1em 0 .6em;}
+    .vpart-sub{font-size:.8em;font-weight:450;text-transform:uppercase;letter-spacing:.05em;line-height:1.3;margin:.2em 0 .8em;}
+    h2.vsub,h3.vsub,h4.vsub{font-size:.85em;font-weight:450;text-transform:uppercase;letter-spacing:.05em;margin:1.2em 0 1.2em;}
     img,svg,video,iframe,table,pre{max-width:100%;height:auto;} pre,code{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto;}
     table{display:block;overflow-x:auto;}
     ${scroll

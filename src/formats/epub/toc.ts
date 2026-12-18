@@ -248,3 +248,9 @@ function spineTitles(docs: Doc[], page: Page): DerivedItem[] | null {
   });
   return out.length >= 3 ? out : null;
 }
+
+/** A chapter label for display: a web address printed in the heading (stripe.press/pca-3) is not part of the title. */
+export function displayTitle(title: string): string {
+  const cleaned = title.replace(/(?:^|\s)(?:https?:\/\/)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/\S*/gi, " ").replace(/\s+/g, " ").trim();
+  return cleaned || title;
+}
