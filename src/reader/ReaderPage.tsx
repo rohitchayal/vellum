@@ -15,6 +15,7 @@ import { lookup, synonymsFor } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
 import { displayTitle, findPattern } from "../formats/epub/toc";
+import { EDGE_HOLD_MS, focusEdge, pageForX, pointerEdge } from "../../shared/crossPage";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
 import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
@@ -1558,6 +1559,96 @@ export function ReaderPage({
     let tapHandled = 0;
     const width = () => doc.documentElement.clientWidth;
     const step = () => layout.current.column + layout.current.gap;
+    // Cross-page selection: while a selection is being extended and its moving end (or the pointer) stays at the
+    // edge of the page, turn to the next or previous page of this window without clearing the selection.
+    if (!scrolling) {
+      let edgeTimer = 0;
+      let edgeDir: -1 | 0 | 1 = 0;
+      let pointer: { x: number; y: number } | null = null;
+      let turnedAt = 0;
+      const viewW = () => doc.documentElement.clientWidth;
+      const viewH = () => doc.documentElement.clientHeight;
+      const active = () => { const sel = doc.getSelection(); return !!sel && sel.rangeCount > 0 && !sel.isCollapsed && !!sel.toString().trim(); };
+      const focusBox = (): { left: number; right: number; top: number; bottom: number } | null => {
+        const sel = doc.getSelection();
+        if (!sel || !sel.focusNode) return null;
+        try {
+          const caret = doc.createRange();
+          caret.setStart(sel.focusNode, sel.focusOffset);
+          caret.collapse(true);
+          const rects = [...caret.getClientRects()].filter((rect) => rect.height > 0);
+          const rect = rects[0] || caret.getBoundingClientRect();
+          if (rect && (rect.height > 0 || rect.top !== 0)) return { left: rect.left, right: Math.max(rect.right, rect.left + 1), top: rect.top, bottom: rect.bottom };
+        } catch { /* detached node */ }
+        const all = [...sel.getRangeAt(0).getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+        const last = all[all.length - 1];
+        return last ? { left: last.left, right: last.right, top: last.top, bottom: last.bottom } : null;
+      };
+      const turnForSelection = (dir: -1 | 1) => {
+        const next = pageRef.current + dir;
+        if (next < 0 || next >= pagesRef.current) return;
+        showPage(frame, next, layout.current.column, layout.current.gap);
+        pageRef.current = next;
+        setPage(next);
+        turnedAt = performance.now();
+        void remember(spineIndexRef.current, offsetAt(next, pagesRef.current), book.spine[spineIndexRef.current]?.title || "", layout.current.chars, { auto: true });
+        report();
+      };
+      // Focus-edge turns only while the selection is being adjusted: a pointer/mouse is down, or iOS handle drags,
+      // which change the selection repeatedly with no pointer events. A selection that merely ends near the edge never turns.
+      let changes = 0;
+      let changedAt = 0;
+      doc.addEventListener("selectionchange", () => {
+        const now = performance.now();
+        changes = now - changedAt < 1500 ? changes + 1 : 1;
+        changedAt = now;
+      });
+      doc.addEventListener("pointerdown", () => { changes = 0; }, { passive: true });
+      const adjusting = () => isDown() || (changes >= 2 && performance.now() - changedAt < 1500);
+      const wanted = (): -1 | 0 | 1 => {
+        if (!active()) return 0;
+        const focus = focusBox();
+        const byFocus = focusEdge(focus, 0, viewW(), 0, viewH());
+        // A selection that ran into the next or previous column: go straight to the page holding its moving end.
+        if (focus && (focus.left >= viewW() || focus.right <= 0)) {
+          const target = pageForX(focus.left >= viewW() ? focus.left : focus.right - 1, scroller.scrollLeft, step(), viewW());
+          if (target !== pageRef.current && target < pagesRef.current) return target > pageRef.current ? 1 : -1;
+        }
+        if (pointer && isDown()) {
+          const byPointer = pointerEdge(pointer.x, pointer.y, viewW(), viewH());
+          if (byPointer) return byPointer;
+        }
+        return adjusting() ? byFocus : 0;
+      };
+      const check = () => {
+        const dir = wanted();
+        if (!dir) { window.clearTimeout(edgeTimer); edgeTimer = 0; edgeDir = 0; return; }
+        if (dir === edgeDir && edgeTimer) return;
+        window.clearTimeout(edgeTimer);
+        edgeDir = dir;
+        edgeTimer = window.setTimeout(() => {
+          edgeTimer = 0;
+          if (wanted() !== dir) { edgeDir = 0; return; }
+          edgeDir = 0;
+          turnForSelection(dir);
+          // Still held at the edge after the turn: keep going, one page per hold.
+          check();
+        }, Math.max(EDGE_HOLD_MS, EDGE_HOLD_MS - (performance.now() - turnedAt) + 150));
+      };
+      const track = (event: PointerEvent | TouchEvent) => {
+        const point = "touches" in event ? event.touches[0] : event;
+        if (point) pointer = { x: point.clientX, y: point.clientY };
+        check();
+      };
+      doc.addEventListener("pointermove", track, { passive: true });
+      doc.addEventListener("touchmove", track, { passive: true });
+      doc.addEventListener("pointerdown", track, { passive: true });
+      doc.addEventListener("selectionchange", () => window.setTimeout(check, 0));
+      const stop = () => { pointer = null; window.clearTimeout(edgeTimer); edgeTimer = 0; edgeDir = 0; window.setTimeout(() => { if (active()) report(); }, 80); };
+      doc.addEventListener("pointerup", stop, { passive: true });
+      doc.addEventListener("touchend", stop, { passive: true });
+      doc.addEventListener("mouseup", stop, { passive: true });
+    }
     // The page moves with a compositor transform on the flow (never scrollLeft while the finger is down), so a drag
     // repaints nothing. scrollLeft is changed once, when a turn is committed, in the same frame the transform goes.
     let offset = 0;
