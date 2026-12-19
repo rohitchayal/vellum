@@ -1,7 +1,8 @@
 import { SyncStatus } from "../sync/SyncStatus";
 import { saveQuestionToVault } from "../questions/queue";
 import { putQuestion } from "../storage/db";
-import { QuestionsSheet, useQuestions } from "../questions/QuestionsSheet";
+import { QuestionCards, QuestionsSheet, useQuestions } from "../questions/QuestionsSheet";
+import { Sheet, SheetHeader, closeIcon } from "../shell/sheet";
 import type { AiQuestion, QuestionAction } from "../../shared/questions";
 import { dragToDismiss, isScrollLocked, useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -2529,11 +2530,19 @@ export function ReaderPage({
   }
 
   /** Offline (or the network failed): keep the question, mark the passage with a dotted underline, and say so briefly. */
-  async function queueQuestion(kind: Intent, label: string, text: string, freeform?: string) {
-    const sel = selectionRef.current;
-    if (!sel) return;
+  async function queueQuestion(kind: Intent, label: string, text: string, freeform?: string, pageLevel = false) {
     const parts = await chapterParts(spineIndex).catch(() => null);
-    const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
+    let sel = selectionRef.current as { start: number; end: number; text: string } | null;
+    if (!sel && !pageLevel) return;
+    if (!sel) {
+      // A question about the whole page: anchor it to the text of the page being read.
+      const here = parts?.chunks.find((entry) => entry.textStart === chunk.current.textStart);
+      const length = here?.textLength || 0;
+      const start = chunk.current.textStart;
+      const end = Math.min(parts?.fullText.length ?? start + length, start + length) || start + 1;
+      sel = { start, end, text: (parts?.fullText.slice(start, end) || "").replace(/\s+/g, " ").trim().slice(0, 600) || chapterTitle };
+    }
+    const context = parts && !pageLevel ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
     const action = questionAction(kind, label);
     const item: AiQuestion = {
       id: crypto.randomUUID(),
@@ -2550,7 +2559,7 @@ export function ReaderPage({
       prefix: context.prefix,
       suffix: context.suffix,
       cfi: cfiFor(spineIndex, sel.start, sel.end),
-      passage: text || sel.text,
+      passage: pageLevel ? sel.text : text || sel.text,
       action,
       question: action === "who_is_this" ? "Who is this?" : label,
       prompt: freeform,
@@ -2559,7 +2568,7 @@ export function ReaderPage({
       createdAt: Date.now(),
     };
     await putQuestion(item);
-    closeSelection();
+    if (!pageLevel) closeSelection();
     window.clearTimeout(toastTimer.current);
     const id = Date.now();
     setToast({ id, text: "Queued · will answer when online" });
@@ -2568,6 +2577,11 @@ export function ReaderPage({
 
   async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string, allowLater = false) {
     const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (origin === "panel" && isOffline) {
+      await queueQuestion(kind, freeform || label, "", freeform, true);
+      setAsk(null);
+      return;
+    }
     if (origin === "chip" && isOffline && kind !== "meaning" && kind !== "synonyms") {
       await queueQuestion(kind, label, text, freeform);
       return;
@@ -2642,6 +2656,11 @@ export function ReaderPage({
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
       const networkFail = error instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false);
+      if (origin === "panel" && networkFail && live()) {
+        void queueQuestion(kind, freeform || label, "", freeform, true);
+        setAsk(null);
+        return;
+      }
       if (origin === "chip" && networkFail && selectionRef.current && !(kind === "meaning" || kind === "synonyms") && live()) {
         void queueQuestion(kind, label, text, freeform);
         return;
@@ -3142,6 +3161,11 @@ export function ReaderPage({
   ) : null;
 
   const closePanel = () => { setPanel(false); setQuestion(""); };
+  /** The Ask box grows with what is typed (up to about six lines), then scrolls. */
+  function growAsk(el: HTMLTextAreaElement, reset = false) {
+    el.style.height = "auto";
+    if (!reset) el.style.height = `${el.scrollHeight}px`;
+  }
   const companion = (
     <>
       <div className="companion-head" onPointerDown={(event) => startSheetDrag(event, closePanel)}>
@@ -3160,8 +3184,28 @@ export function ReaderPage({
         <p className="companion-empty">Highlight a passage, or type a question.</p>
       )}
       {notice ? <p className="note">{notice}</p> : null}
+      {questions.length ? (
+        <section className="ask-questions" data-testid="ask-questions">
+          <div className="kicker">Questions</div>
+          <QuestionCards rows={questions} itemId={book.id} onSave={async (q) => {
+            const ok = await saveQuestionToVault(q);
+            const rows = await listHighlights(book.id).catch(() => null);
+            if (rows) { highlightsRef.current = rows; setHighlights(rows); repaint(frameRef.current, spineIndexRef.current, rows); }
+            return ok;
+          }} />
+        </section>
+      ) : null}
       <form className="composer" onSubmit={(event) => { event.preventDefault(); if (!question.trim()) return; void runAsk("panel", "freeform", "Question", selection?.text || "", question); setQuestion(""); }}>
-        <input value={question} enterKeyHint="send" placeholder="Ask…" aria-label="Ask about this page" data-testid="companion-input" onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePanel(); } }} />
+        <textarea rows={1} value={question} enterKeyHint="send" placeholder="Ask…" aria-label="Ask about this page" data-testid="companion-input" onChange={(event) => { setQuestion(event.target.value); growAsk(event.target); }} onKeyDown={(event) => {
+          if (event.key === "Escape") { event.stopPropagation(); closePanel(); return; }
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            if (!question.trim()) return;
+            void runAsk("panel", "freeform", "Question", selection?.text || "", question);
+            setQuestion("");
+            growAsk(event.currentTarget, true);
+          }
+        }} />
         <button type="submit" disabled={!question.trim()}>Ask</button>
       </form>
     </>
@@ -3268,7 +3312,7 @@ export function ReaderPage({
           ) : null}
           <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setBrightOpen(false); setTocOpen(false); }}>Aa</button>
           {aiReady !== false || questions.length ? (
-            <button className={`questions-btn${panel || questionsOpen ? " on" : ""}`} aria-label={questions.length ? `Questions, ${questions.length}` : "Questions"} title="Questions" data-testid="questions-button" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); closeSelection(); setPanel(false); setQuestionsOpen(true); }}>
+            <button className={`questions-btn${panel || questionsOpen ? " on" : ""}`} aria-label={questions.length ? `Questions, ${questions.length}` : "Questions"} title="Questions" data-testid="questions-button" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); closeSelection(); if (narrow) { setPanel(false); setQuestionsOpen(true); } else { setQuestionsOpen(false); setPanel((value) => !value); } }}>
               <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4.5 5.5h13a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H4.5A1.5 1.5 0 0 1 3 14V7a1.5 1.5 0 0 1 1.5-1.5z" /></svg>
               {questions.length ? <i className="questions-badge" data-testid="questions-badge" aria-hidden="true">{questions.length}</i> : null}
             </button>
@@ -3399,12 +3443,58 @@ export function ReaderPage({
       ) : null}
       {settingsOpen ? <Boundary name="settings" onError={() => setSettingsOpen(false)}><SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /></Boundary> : null}
       {questionsOpen ? (
-        <QuestionsSheet itemId={book.id} title={book.title} onClose={() => setQuestionsOpen(false)} onSave={async (q) => {
-          const ok = await saveQuestionToVault(q);
-          const rows = await listHighlights(book.id).catch(() => null);
-          if (rows) { highlightsRef.current = rows; setHighlights(rows); repaint(frameRef.current, spineIndexRef.current, rows); }
-          return ok;
-        }} />
+        <Sheet onClose={() => setQuestionsOpen(false)} label={article ? "Ask about this article" : "Ask about this page"} testId="questions-sheet" className="questions-sheet ask-sheet">
+          <SheetHeader title={article ? "Ask about this article" : "Ask about this page"} sub={questions.length ? `${questions.length} question${questions.length === 1 ? "" : "s"} · ${book.title}` : book.title}>
+            <button type="button" className="vsheet-round" aria-label="Close" data-testid="questions-close" onClick={() => setQuestionsOpen(false)}>{closeIcon}</button>
+          </SheetHeader>
+          <div className="ask-sheet-body" data-testid="ask-sheet-body">
+            {panelAsk?.needsLater ? (
+              <div className="answer" data-testid="panel-answer">
+                <SpoilerWarning onShow={() => void runAsk("panel", "freeform", "Question", panelAsk.text ?? "", panelAsk.freeform, true)} onSkip={() => setAsk(null)} />
+              </div>
+            ) : panelAsk ? (
+              <div className="ask-thread">
+                {panelAsk.freeform ? <p className="question-q typed">“{panelAsk.freeform}”</p> : null}
+                <div className="answer" data-testid="panel-answer">{panelAsk.later && panelAsk.answer ? <SpoilerTag /> : null}{panelAsk.error || (panelAsk.answer ? plainAnswer(panelAsk.answer) : "")}{panelAsk.streaming ? <span className="caret" /> : null}</div>
+              </div>
+            ) : !questions.length ? (
+              <p className="companion-empty">Ask about this {article ? "article" : "page"}, in your own words if you like. Questions you ask offline wait here until they are answered.</p>
+            ) : null}
+            {questions.length ? (
+              <section className="ask-questions" data-testid="ask-questions">
+                <div className="kicker">Questions</div>
+                <QuestionCards rows={questions} itemId={book.id} onSave={async (q) => {
+                  const ok = await saveQuestionToVault(q);
+                  const rows = await listHighlights(book.id).catch(() => null);
+                  if (rows) { highlightsRef.current = rows; setHighlights(rows); repaint(frameRef.current, spineIndexRef.current, rows); }
+                  return ok;
+                }} />
+              </section>
+            ) : null}
+          </div>
+          <form className="composer ask-composer" onSubmit={(event) => { event.preventDefault(); if (!question.trim()) return; void runAsk("panel", "freeform", "Question", "", question); setQuestion(""); }}>
+            <textarea
+              rows={1}
+              value={question}
+              enterKeyHint="send"
+              placeholder={article ? "Ask about this article…" : "Ask about this page…"}
+              aria-label={article ? "Ask about this article" : "Ask about this page"}
+              data-testid="companion-input"
+              onChange={(event) => { setQuestion(event.target.value); growAsk(event.target); }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") { event.stopPropagation(); setQuestionsOpen(false); return; }
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  if (!question.trim()) return;
+                  void runAsk("panel", "freeform", "Question", "", question);
+                  setQuestion("");
+                  growAsk(event.currentTarget, true);
+                }
+              }}
+            />
+            <button type="submit" disabled={!question.trim()}>Ask</button>
+          </form>
+        </Sheet>
       ) : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>

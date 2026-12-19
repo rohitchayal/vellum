@@ -56,3 +56,25 @@ export function QuestionsSheet({ itemId, title, onClose, onSave }: {
     </Sheet>
   );
 }
+
+/** The question cards of one book/article (or all), for use inside the Ask drawer. */
+export function QuestionCards({ rows, itemId, onSave }: { rows: AiQuestion[]; itemId?: string; onSave: (q: AiQuestion) => Promise<boolean> }) {
+  return (
+    <>
+      {rows.map((q) => (
+        <article className="question-card" key={q.id} data-testid="question-card" data-status={q.status}>
+          <blockquote className="question-quote">{q.passage}</blockquote>
+          <p className={`question-q${q.action === "ask" ? " typed" : ""}`}>{q.action === "ask" ? `“${q.question}”` : q.question}</p>
+          {q.status === "answered" ? <p className="question-a">{q.answer}</p>
+            : q.status === "error" ? <p className="question-wait">{q.answer || "Could not answer."}</p>
+            : <p className="question-wait">{q.status === "answering" ? "Answering…" : "Waiting for connection…"}</p>}
+          <div className="question-acts">
+            {q.status === "answered" ? <button type="button" className="question-save" data-testid="question-save" onClick={() => void onSave(q).then((ok) => { if (ok) return deleteQuestion(q.id); })}>Save to Vault</button> : null}
+            <button type="button" className="question-dismiss" data-testid="question-dismiss" onClick={() => void deleteQuestion(q.id)}>Dismiss</button>
+            <span className="question-src">{itemId ? (q.chapterTitle || "").split(" stripe.press")[0] : sourceLabel(q)}</span>
+          </div>
+        </article>
+      ))}
+    </>
+  );
+}

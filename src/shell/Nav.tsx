@@ -4,12 +4,12 @@ import { isIPad } from "../device";
 import { InboxComposer } from "../vault/Inbox";
 import type { Highlight } from "../storage/db";
 
-/** Which navigation the iPad gets: a full sidebar in landscape, a slim rail (icons and labels) in portrait. */
+/** Which navigation the iPad gets: always the slim rail (icons and labels), never the wide sidebar. */
 export type PadNav = "sidebar" | "rail" | null;
 
 function navFor(width: number): PadNav {
   if (!isIPad() || width < 700) return null; // iPhone, laptop, and a narrow Split View window keep their own layout
-  return width >= 1000 ? "sidebar" : "rail";
+  return "rail"; // iPad always gets the slim rail, portrait or landscape (Rohit, 19 Dec)
 }
 
 export function usePadNav(): PadNav {
