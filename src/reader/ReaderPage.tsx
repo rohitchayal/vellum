@@ -11,7 +11,7 @@ import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
 import { swallowGhostClick } from "../ghostClick";
 import { contextWindow, LATER_AFTER, LATER_BEFORE, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
-import { lookup, synonymsFor } from "../dict/lookup";
+import { lookup, synonymsFor, warmDictionary } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
 import { displayTitle, findPattern } from "../formats/epub/toc";
@@ -72,7 +72,7 @@ function rememberSelRect(rect: SelRect | null) {
 /** A live selection. start/end are offsets in the whole chapter's text. */
 type Selection = { text: string; start: number; end: number; left: number; right: number; top: number; bottom: number };
 type Turn = { q: string; a: string; streaming: boolean; error: string; needsLater?: boolean; later?: boolean };
-type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; thread?: Turn[];
+type Ask = { origin: "chip" | "panel"; intent: Intent; label: string; answer: string; streaming: boolean; error: string; local?: string; offline?: boolean; thread?: Turn[];
   /** The earlier text could not answer: waiting for the reader's "Show anyway" (spoiler warning). */
   needsLater?: boolean;
   /** Answered with text after the reader's position, because they chose Show anyway. */
@@ -225,6 +225,7 @@ export function ReaderPage({
   const [popAskDraft, setPopAskDraft] = useState("");
   // A new selection starts with an empty question box.
   const popAskKey = selection?.text;
+  useEffect(() => { warmDictionary(); }, []);
   useEffect(() => { setPopAskDraft(""); }, [popAskKey]);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
@@ -2467,14 +2468,16 @@ export function ReaderPage({
 
   async function answerLocal(kind: Intent, text: string): Promise<string | null> {
     const word = text.trim().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
+    if (/\s/.test(word)) return null;
     if (kind === "synonyms") {
-      const list = synonymsFor(word);
+      const list = await synonymsFor(word);
       return list.length ? list.join(", ") : null;
     }
     if (kind === "meaning") {
       const entry = await lookup(word);
-      // The offline dictionary has one sense per word; the part of speech helps when it is not this one.
-      return entry ? `${entry.p ? `${entry.p} · ` : ""}${entry.d}` : null;
+      if (!entry) return null;
+      const senses = entry.senses?.length ? entry.senses : [[entry.p || "", entry.d] as [string, string]];
+      return senses.map(([pos, d], i) => (senses.length > 1 ? (i + 1) + ". " : "") + (pos ? pos + " · " : "") + d).join("\n");
     }
     return null;
   }
@@ -2493,6 +2496,13 @@ export function ReaderPage({
       const local = await answerLocal(kind, text);
       if (!live()) return;
       // Synonyms stay offline. Meaning shows the dictionary at once, then streams the nuance in this passage.
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      if (offline && (local || kind === "synonyms" || kind === "meaning")) {
+        // No connection: the built-in dictionary answers at once.
+        if (local) setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", offline: true, text, freeform });
+        else setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "Not in the offline dictionary — try again when online.", text, freeform });
+        return;
+      }
       if (local && (kind === "synonyms" || aiReady === false)) {
         setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", text, freeform });
         return;
@@ -2541,7 +2551,13 @@ export function ReaderPage({
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, needsLater: needsLater || undefined, answer: needsLater ? "" : prev.answer } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
-      if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, error: message } : prev));
+      if (live()) setAsk((prev) => {
+        if (!prev) return prev;
+        // The network failed: keep the dictionary definition that is already shown, or say the word is not in it.
+        if (prev.local) return { ...prev, streaming: false, error: "", answer: "", offline: true };
+        if ((kind === "meaning" || kind === "synonyms") && typeof navigator !== "undefined" && navigator.onLine === false) return { ...prev, streaming: false, error: "Not in the offline dictionary — try again when online." };
+        return { ...prev, streaming: false, error: message };
+      });
     }
     // Make the next tap richer without making this one wait.
     void backfillSummaries(book, spineIndex, async (index) => (await chapterParts(index)).fullText);
@@ -2926,6 +2942,7 @@ export function ReaderPage({
           ) : (
             <>
               {chipAsk.local ? <p className="pop-dict" data-testid="dictionary">{chipAsk.local}</p> : null}
+              {chipAsk.offline ? <p className="pop-offline" data-testid="offline-dictionary">Offline dictionary</p> : null}
               {chipAsk.needsLater ? (
                 <SpoilerWarning onShow={() => void runAsk("chip", chipAsk.intent, chipAsk.label, chipAsk.text ?? selection.text, chipAsk.freeform, true)} onSkip={() => setAsk(null)} />
               ) : chipAsk.later && (chipAsk.answer || chipAsk.streaming) ? <SpoilerTag /> : null}

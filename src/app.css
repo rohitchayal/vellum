@@ -242,7 +242,7 @@ p, h1, h2 { margin: 0; }
 .pop-answer .thinking-label { font-family: Outfit, sans-serif; font-size: 0.8125rem; letter-spacing: .02em; color: var(--muted); margin-right: 8px; }
 .pop-answer-title { font-family: Outfit, sans-serif; font-size: 0.8125rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .pop-answer-bar .icon-close { width: 32px; height: 32px; }
-.pop-answer p { font-family: Newsreader, Georgia, serif; font-size: 1.0625rem; line-height: 1.45; -webkit-user-select: text; user-select: text; }
+.pop-answer p { font-family: Newsreader, Georgia, serif; font-size: 1.0625rem; line-height: 1.45; white-space: pre-line; -webkit-user-select: text; user-select: text; }
 .pop-answer .pop-error { font-family: Outfit, sans-serif; font-size: 0.8125rem; color: var(--muted); letter-spacing: .02em; }
 .pop-foot { display: flex; align-items: center; gap: 14px; margin-top: 10px; font-size: 0.8125rem; }
 .pop-save { color: var(--read); font-weight: 540; cursor: pointer; padding: 4px 0; }
@@ -341,7 +341,8 @@ p, h1, h2 { margin: 0; }
 .typing i:nth-child(3) { animation-delay: .32s; }
 @keyframes typing { 0%, 80%, 100% { opacity: .25; transform: none; } 40% { opacity: .8; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .typing i { animation: none; opacity: .5; } }
-.pop-answer .pop-dict { font-size: 1rem; }
+.pop-answer .pop-dict { font-size: 1rem; white-space: pre-line; }
+  .pop-answer .pop-offline { margin-top: 8px; font-size: 0.75rem; color: var(--muted); letter-spacing: .02em; }
 .pop-answer .pop-dict + p { margin-top: 8px; }
 .pop-answer .pop-nuance { color: color-mix(in srgb, var(--read) 82%, transparent); }
 .pop-label { font-family: Outfit, sans-serif; font-size: 0.8125rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
