@@ -1,4 +1,5 @@
 import { DataSection } from "../sync/DataSection";
+import { QuestionsBanner } from "../questions/QuestionsBanner";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -858,6 +859,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       <div className="vault-body" data-query={deferredQuery}>
         <div className={three ? "vault-grid split triple" : split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
+        {todo ? <QuestionsBanner /> : null}
         <div className="vault-search">
           <div className="search-row">
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />

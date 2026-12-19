@@ -303,6 +303,16 @@ export function paintHighlights(frame: HTMLIFrameElement, ranges: Range[]): void
   forceHighlightPaint(doc);
 }
 
+/** Queued/answered AI questions: a subtle dotted underline, never the yellow kept colour. */
+export function paintQuestions(frame: HTMLIFrameElement, ranges: Range[]): void {
+  const doc = frame.contentDocument;
+  const view = doc?.defaultView as (Window & { Highlight?: typeof Highlight; CSS?: { highlights: { set: (name: string, value: Highlight) => void; delete: (name: string) => void } } }) | null;
+  if (!doc || !view?.Highlight || !view.CSS?.highlights) return;
+  view.CSS.highlights.delete("vellum-question");
+  if (ranges.length) view.CSS.highlights.set("vellum-question", new view.Highlight(...ranges));
+  forceHighlightPaint(doc);
+}
+
 /** Nudge WebKit to apply CSS Highlight changes immediately. */
 function forceHighlightPaint(doc: Document) {
   const flow = doc.getElementById("flow") || doc.body;

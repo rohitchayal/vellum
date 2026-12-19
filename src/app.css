@@ -2134,3 +2134,31 @@ html.status-strip .safe-top { height: max(12px, env(safe-area-inset-top)); }
 .pop-ask-send { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--fg); color: var(--bg); cursor: pointer; }
 .pop-ask-send:disabled { opacity: .35; }
 .pop-ask-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Offline AI questions: dotted marks are never yellow (yellow = saved to the Vault). */
+.questions-btn { position: relative; }
+.questions-badge { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: #c08a2e; color: #fff; font: 600 10px/15px Outfit, sans-serif; font-style: normal; text-align: center; box-shadow: 0 0 0 2px var(--paper); }
+.questions-sheet { max-height: min(86dvh, 760px); }
+.questions-list { overflow: auto; overscroll-behavior: contain; padding: 0 0 24px; min-height: 0; }
+.questions-empty { color: var(--muted); font-size: 0.9375rem; padding: 18px 0; }
+.question-card { margin-top: 12px; background: color-mix(in srgb, var(--fg) 4%, transparent); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px 10px; }
+.question-quote { border-left: 2px dotted color-mix(in srgb, var(--muted) 80%, transparent); padding-left: 12px; color: var(--muted); font-family: Newsreader, serif; font-size: 15.5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
+.question-q { margin-top: 11px; font-size: 15px; font-weight: 560; }
+.question-q.typed { font-family: Newsreader, serif; font-style: italic; font-weight: 500; font-size: 16.5px; }
+.question-a { margin-top: 6px; font-family: Newsreader, serif; font-size: 16px; line-height: 1.45; white-space: pre-wrap; }
+.question-wait { margin-top: 6px; color: var(--muted); font-size: 14.5px; }
+.question-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.question-save { padding: 8px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
+.question-dismiss { padding: 8px 12px; color: var(--muted); font-size: 14px; cursor: pointer; }
+.question-src { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.questions-banner { margin: 0 0 14px; width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: left; cursor: pointer; color: var(--fg); }
+.questions-banner .qb-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, #c08a2e 16%, transparent); flex: none; }
+.questions-banner .qb-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.questions-banner .qb-text { flex: 1; min-width: 0; }
+.questions-banner .qb-title { display: block; font-size: 15.5px; font-weight: 560; }
+.questions-banner .qb-sub { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.questions-banner .qb-chev { color: var(--muted); font-size: 24px; line-height: 1; flex: none; }
+.toast.toast-queued { white-space: nowrap; background: var(--panel, #262523); color: var(--read); border: 1px solid var(--line); padding: 10px 18px; }
+.questions-sheet .vsheet-title { flex-direction: column; align-items: flex-start; gap: 2px; }
+.questions-sheet .vsheet-title h2 { font-family: Newsreader, serif; font-size: 1.75rem; font-weight: 520; }
+.questions-sheet .vsheet-head { align-items: flex-start; }

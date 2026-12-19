@@ -9,6 +9,8 @@ import { AppFallback, Boundary } from "./Boundary";
 import { startSync } from "./sync/engine";
 import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
+import { migrateQuestionHighlights } from "./storage/db";
+import { processQueue, startQuestionQueue } from "./questions/queue";
 import { getBook, getSettings, listBooks, migrateOneField, migrateTagsField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
 import { WaitingBook } from "./library/WaitingBook";
@@ -56,13 +58,14 @@ function Screens() {
       window.__vellumPerf = { ...(window.__vellumPerf || {}), shellMs: Math.round(nav?.domContentLoadedEventEnd || performance.now() - started) };
     }).catch(() => setError("The library could not be opened."));
     startSync();
+    startQuestionQueue();
     startPersistence();
     // One-field notes: merge old separate comments into the body, now and whenever sync brings cards in.
     let migrating = false;
     const migrate = () => {
       if (migrating) return;
       migrating = true;
-      const run = () => migrateOneField().then((n) => migrateTagsField().then((m) => n + m))
+      const run = () => migrateOneField().then((n) => migrateTagsField().then((m) => n + m)).then((n) => migrateQuestionHighlights().then((q) => { if (q) void processQueue().catch(() => undefined); return n + q; }))
         .then((n) => { if (n) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } })); })
         .catch(() => undefined)
         .finally(() => { migrating = false; });

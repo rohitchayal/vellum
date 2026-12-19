@@ -6,6 +6,7 @@ import type { PageRecord } from "../../shared/tagPages";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
+import { migratedId, migratable, questionFromHighlight, type AiQuestion } from "../../shared/questions";
 
 export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string; at?: number; device?: string; deviceId?: string };
 
@@ -69,13 +70,14 @@ interface Schema extends DBSchema {
   figures: { key: string; value: FigureInk; indexes: { bookId: string } };
   margins: { key: string; value: MarginInk; indexes: { bookId: string } };
   pages: { key: string; value: PageRecord };
+  questions: { key: string; value: AiQuestion; indexes: { itemId: string } };
 }
 
 let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<Schema>("vellum", 6, {
+    dbPromise = openDB<Schema>("vellum", 7, {
       upgrade(database, oldVersion) {
         if (oldVersion < 1) {
           database.createObjectStore("books");
@@ -101,6 +103,10 @@ function db() {
           margins.createIndex("bookId", "bookId");
         }
         if (oldVersion < 6) database.createObjectStore("pages");
+        if (oldVersion < 7) {
+          const questions = database.createObjectStore("questions");
+          questions.createIndex("itemId", "itemId");
+        }
       },
     });
   }
@@ -128,8 +134,8 @@ function wrote() {
   for (const listener of writeListeners) listener();
 }
 
-type Stores = "books" | "highlights" | "kv" | "figures" | "margins" | "pages";
-const RECORD_STORE: Record<Kind, Stores> = { book: "books", highlight: "highlights", settings: "kv", "figure-ink": "figures", "margin-ink": "margins", page: "pages" };
+type Stores = "books" | "highlights" | "kv" | "figures" | "margins" | "pages" | "questions";
+const RECORD_STORE: Record<Kind, Stores> = { book: "books", highlight: "highlights", settings: "kv", "figure-ink": "figures", "margin-ink": "margins", page: "pages", question: "questions" };
 
 /** Merge field writes into the outbox entry for a record (newer write per field wins). Run inside a transaction that includes "outbox". */
 async function queueFields(outbox: IDBPObjectStore<Schema, ["outbox"] | ["outbox", ...Stores[]], "outbox", "readwrite">, kind: Kind, id: string, f: Fields) {
@@ -186,11 +192,11 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 }
 
 /** Apply records pulled from the server. A field with a newer pending local write is kept; everything else takes the server's value. */
-export async function applyRemote(records: SyncRecord[]): Promise<{ books: boolean; highlights: boolean; settings: boolean; figures: boolean; margins: boolean; pages: boolean }> {
-  const touched = { books: false, highlights: false, settings: false, figures: false, margins: false, pages: false };
+export async function applyRemote(records: SyncRecord[]): Promise<{ books: boolean; highlights: boolean; settings: boolean; figures: boolean; margins: boolean; pages: boolean; questions: boolean }> {
+  const touched = { books: false, highlights: false, settings: false, figures: false, margins: false, pages: false, questions: false };
   if (!records.length) return touched;
   const database = await db();
-  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "pages", "outbox"], "readwrite");
+  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "pages", "questions", "outbox"], "readwrite");
   for (const record of records) {
     const store = RECORD_STORE[record.kind];
     if (!store) continue;
@@ -210,12 +216,13 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
       }
     }
     if (!changed) continue;
-    await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "margins", "pages", "outbox"], Stores, "readwrite">).put(row as never, key as never);
+    await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "margins", "pages", "questions", "outbox"], Stores, "readwrite">).put(row as never, key as never);
     if (record.kind === "book") touched.books = true;
     else if (record.kind === "highlight") touched.highlights = true;
     else if (record.kind === "figure-ink") touched.figures = true;
     else if (record.kind === "margin-ink") touched.margins = true;
     else if (record.kind === "page") touched.pages = true;
+    else if (record.kind === "question") touched.questions = true;
     else touched.settings = true;
   }
   await tx.done;
@@ -226,7 +233,7 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
 export async function enqueueEverything(): Promise<number> {
   const database = await db();
   let count = 0;
-  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "pages", "outbox"], "readwrite");
+  const tx = database.transaction(["books", "highlights", "kv", "figures", "margins", "pages", "questions", "outbox"], "readwrite");
   const outbox = tx.objectStore("outbox");
   const queueAll = async (kind: Kind, id: string, row: Record<string, unknown>, t: number) => {
     await queueFields(outbox as never, kind, id, diffFields(undefined, row, t));
@@ -237,6 +244,7 @@ export async function enqueueEverything(): Promise<number> {
   for (const item of await tx.objectStore("figures").getAll()) await queueAll("figure-ink", item.id, item as never, item.updatedAt || item.createdAt || 1);
   for (const item of await tx.objectStore("margins").getAll()) await queueAll("margin-ink", item.id, item as never, item.updatedAt || item.createdAt || 1);
   for (const item of await tx.objectStore("pages").getAll()) await queueAll("page", item.id, item as never, item.updatedAt || item.createdAt || 1);
+  for (const item of await tx.objectStore("questions").getAll()) await queueAll("question", item.id, item as never, item.updatedAt || item.createdAt || 1);
   const settings = await tx.objectStore("kv").get("settings");
   if (settings) await queueAll("settings", "settings", settings as never, 1);
   await tx.done;
@@ -590,4 +598,62 @@ export async function putPage(page: PageRecord): Promise<void> {
   await queueFields(tx.objectStore("outbox") as never, "page", page.id, diffFields(before, page as never, stamp()));
   await tx.done;
   wrote();
+}
+
+// ---- AI questions (offline queue) ----
+
+function announceQuestions() {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:questions"));
+}
+
+/** Every AI question not dismissed or saved, oldest first. */
+export async function listQuestions(): Promise<AiQuestion[]> {
+  const rows = await (await db()).getAll("questions");
+  return rows.filter((row) => !row.deleted).sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function getQuestionRaw(id: string): Promise<AiQuestion | undefined> {
+  return (await db()).get("questions", id);
+}
+
+/** Save an AI question (a new one, an answer, or a tombstone); only changed fields are queued for sync. */
+export async function putQuestion(question: AiQuestion): Promise<void> {
+  const database = await db();
+  const tx = database.transaction(["questions", "outbox"], "readwrite");
+  const before = (await tx.objectStore("questions").get(question.id)) as AiQuestion | undefined;
+  const row = { ...question, updatedAt: Date.now() };
+  await tx.objectStore("questions").put(row, row.id);
+  await queueFields(tx.objectStore("outbox") as never, "question", row.id, diffFields(before as never, row as never, stamp()));
+  await tx.done;
+  wrote();
+  announceQuestions();
+}
+
+/** Dismiss (or finish saving) an AI question: a tombstone, so it leaves every device. */
+export async function deleteQuestion(id: string): Promise<void> {
+  const before = await (await db()).get("questions", id);
+  if (!before || before.deleted) return;
+  await putQuestion({ ...before, deleted: true, deletedAt: Date.now() });
+}
+
+/**
+ * #question highlights move into the AI queue. Each gets a queued question with the id `migrated-q-<highlight id>`,
+ * so every device makes the same record and it is never duplicated; only once that record is stored is the
+ * highlight tombstoned through the normal delete path. Safe to run again at any time.
+ */
+export async function migrateQuestionHighlights(): Promise<number> {
+  const database = await db();
+  const rows = ((await database.getAll("highlights")) as Highlight[]).filter(migratable);
+  let moved = 0;
+  for (const h of rows) {
+    const id = migratedId(h.id);
+    const existing = await database.get("questions", id);
+    // Already moved (here or on another device): never bring back one that was answered and saved or dismissed.
+    if (!existing) await putQuestion(questionFromHighlight(h));
+    if (!(await database.get("questions", id))) continue;
+    await deleteHighlight(h.id, { silent: true });
+    moved++;
+  }
+  if (moved && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
+  return moved;
 }

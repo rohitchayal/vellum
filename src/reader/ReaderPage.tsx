@@ -1,4 +1,8 @@
 import { SyncStatus } from "../sync/SyncStatus";
+import { saveQuestionToVault } from "../questions/queue";
+import { putQuestion } from "../storage/db";
+import { QuestionsSheet, useQuestions } from "../questions/QuestionsSheet";
+import type { AiQuestion, QuestionAction } from "../../shared/questions";
 import { dragToDismiss, isScrollLocked, useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
@@ -51,6 +55,7 @@ import {
   pageOfRange,
   paintFlash,
   paintHighlights,
+  paintQuestions,
   paintSelection,
   rangeFromOffsets,
   readerDocument,
@@ -274,6 +279,10 @@ export function ReaderPage({
   const display = useDisplay();
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [highlightsOpen, setHighlightsOpen] = useState(false);
+  const [questionsOpen, setQuestionsOpen] = useState(false);
+  const questions = useQuestions(book.id);
+  const questionsRef = useRef<AiQuestion[]>([]);
+  questionsRef.current = questions;
   const [question, setQuestion] = useState("");
   const [notice, setNotice] = useState("");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
@@ -1363,7 +1372,18 @@ export function ReaderPage({
       .map((item) => rangeFromOffsets(root, item.start - base, item.end - base))
       .filter((range): range is Range => Boolean(range) && !range!.collapsed);
     paintHighlights(frame, ranges);
+    const marks = questionsRef.current
+      .filter((item) => item.spineIndex === index)
+      .map((item) => rangeFromOffsets(root, item.start - base, item.end - base))
+      .filter((range): range is Range => Boolean(range) && !range!.collapsed);
+    paintQuestions(frame, marks);
   }
+
+  // Questions changed (queued, answered, dismissed, or synced from another device): repaint the dotted underlines.
+  useEffect(() => {
+    repaint(frameRef.current, spineIndexRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [questions]);
 
   /**
    * Mark the pictures on this page that can be drawn on, and show any ink on them. Ink is drawn into the picture itself
@@ -2024,6 +2044,10 @@ export function ReaderPage({
         live.current.openKept(hit.item, hit.rects);
         return;
       }
+      if (questionAt(doc, root, x, y)) {
+        setQuestionsOpen(true);
+        return;
+      }
       // A figure opens to be drawn on; the screen's outer edges still turn the page.
       const pic = figureAt(doc, x, y);
       if (pic && (scrolling || (x >= width() * 0.12 && x <= width() * 0.88))) {
@@ -2119,6 +2143,19 @@ export function ReaderPage({
     };
     doc.addEventListener("pointerup", penUp);
     doc.addEventListener("pointercancel", penUp);
+  }
+
+  /** A queued/answered question's passage under a point (frame coordinates). */
+  function questionAt(doc: Document, root: HTMLElement, x: number, y: number): boolean {
+    const base = chunk.current.textStart;
+    for (const item of questionsRef.current) {
+      if (item.spineIndex !== spineIndexRef.current) continue;
+      const range = rangeFromOffsets(root, item.start - base, item.end - base);
+      if (!range) continue;
+      if ([...range.getClientRects()].some((rect) => rect.width > 1 && x >= rect.left && x <= rect.right && y >= rect.top - 2 && y <= rect.bottom + 4)) return true;
+    }
+    void doc;
+    return false;
   }
 
   /** The kept passage under a point (frame coordinates), with its rects on this page. */
@@ -2482,7 +2519,59 @@ export function ReaderPage({
     return null;
   }
 
+  function questionAction(kind: Intent, label: string): QuestionAction {
+    if (label === "Who is this?") return "who_is_this";
+    if (kind === "example") return "example";
+    if (kind === "learn") return "learn_more";
+    if (kind === "freeform") return "ask";
+    if (kind === "meaning" || kind === "synonyms") return kind;
+    return "explain";
+  }
+
+  /** Offline (or the network failed): keep the question, mark the passage with a dotted underline, and say so briefly. */
+  async function queueQuestion(kind: Intent, label: string, text: string, freeform?: string) {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const parts = await chapterParts(spineIndex).catch(() => null);
+    const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
+    const action = questionAction(kind, label);
+    const item: AiQuestion = {
+      id: crypto.randomUUID(),
+      itemId: book.id,
+      itemTitle: book.title,
+      itemAuthor: book.author,
+      sourceKind: article ? "article" : "book",
+      url: book.url,
+      spineIndex,
+      start: sel.start,
+      end: sel.end,
+      chapterTitle,
+      href: book.spine[spineIndex]?.href,
+      prefix: context.prefix,
+      suffix: context.suffix,
+      cfi: cfiFor(spineIndex, sel.start, sel.end),
+      passage: text || sel.text,
+      action,
+      question: action === "who_is_this" ? "Who is this?" : label,
+      prompt: freeform,
+      intent: kind,
+      status: "queued",
+      createdAt: Date.now(),
+    };
+    await putQuestion(item);
+    closeSelection();
+    window.clearTimeout(toastTimer.current);
+    const id = Date.now();
+    setToast({ id, text: "Queued · will answer when online" });
+    toastTimer.current = window.setTimeout(() => setToast((prev) => (prev?.id === id ? null : prev)), 2500);
+  }
+
   async function runAsk(origin: Ask["origin"], kind: Intent, label: string, text: string, freeform?: string, allowLater = false) {
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (origin === "chip" && isOffline && kind !== "meaning" && kind !== "synonyms") {
+      await queueQuestion(kind, label, text, freeform);
+      return;
+    }
     const token = ++askToken.current;
     const live = () => token === askToken.current;
     const tapped = performance.now();
@@ -2500,6 +2589,7 @@ export function ReaderPage({
       if (offline && (local || kind === "synonyms" || kind === "meaning")) {
         // No connection: the built-in dictionary answers at once.
         if (local) setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", offline: true, text, freeform });
+        else if (origin === "chip" && selectionRef.current) await queueQuestion(kind, label, text, freeform);
         else setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "Not in the offline dictionary — try again when online.", text, freeform });
         return;
       }
@@ -2551,6 +2641,15 @@ export function ReaderPage({
       if (live()) setAsk((prev) => (prev ? { ...prev, streaming: false, needsLater: needsLater || undefined, answer: needsLater ? "" : prev.answer } : prev));
     } catch (error) {
       const message = error instanceof Error ? error.message : "The companion could not answer.";
+      const networkFail = error instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false);
+      if (origin === "chip" && networkFail && selectionRef.current && !(kind === "meaning" || kind === "synonyms") && live()) {
+        void queueQuestion(kind, label, text, freeform);
+        return;
+      }
+      if (origin === "chip" && networkFail && selectionRef.current && (kind === "meaning" || kind === "synonyms") && live()) {
+        const local = await answerLocal(kind, text).catch(() => null);
+        if (!local) { void queueQuestion(kind, label, text, freeform); return; }
+      }
       if (live()) setAsk((prev) => {
         if (!prev) return prev;
         // The network failed: keep the dictionary definition that is already shown, or say the word is not in it.
@@ -3168,9 +3267,10 @@ export function ReaderPage({
             </button>
           ) : null}
           <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setBrightOpen(false); setTocOpen(false); }}>Aa</button>
-          {aiReady !== false ? (
-            <button className={panel ? "on" : ""} aria-label="Companion" title="Ask about this page" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); setPanel((value) => !value); }}>
+          {aiReady !== false || questions.length ? (
+            <button className={`questions-btn${panel || questionsOpen ? " on" : ""}`} aria-label={questions.length ? `Questions, ${questions.length}` : "Questions"} title="Questions" data-testid="questions-button" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); closeSelection(); setPanel(false); setQuestionsOpen(true); }}>
               <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4.5 5.5h13a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H4.5A1.5 1.5 0 0 1 3 14V7a1.5 1.5 0 0 1 1.5-1.5z" /></svg>
+              {questions.length ? <i className="questions-badge" data-testid="questions-badge" aria-hidden="true">{questions.length}</i> : null}
             </button>
           ) : null}
           <button aria-label="Highlights" title="Highlights" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); setHighlightsOpen(true); }}>
@@ -3243,7 +3343,7 @@ export function ReaderPage({
       ) : null}
       {toast && !inkTarget && !popPos?.sheet ? (
         <div
-          className="toast"
+          className={`toast${toast.text.startsWith("Queued") ? " toast-queued" : ""}`}
           role="status"
           data-testid="toast"
           key={toast.id}
@@ -3298,6 +3398,14 @@ export function ReaderPage({
         />
       ) : null}
       {settingsOpen ? <Boundary name="settings" onError={() => setSettingsOpen(false)}><SettingsPanel settings={settings} prefs={prefs} onChange={onSettings} onClose={() => setSettingsOpen(false)} /></Boundary> : null}
+      {questionsOpen ? (
+        <QuestionsSheet itemId={book.id} title={book.title} onClose={() => setQuestionsOpen(false)} onSave={async (q) => {
+          const ok = await saveQuestionToVault(q);
+          const rows = await listHighlights(book.id).catch(() => null);
+          if (rows) { highlightsRef.current = rows; setHighlights(rows); repaint(frameRef.current, spineIndexRef.current, rows); }
+          return ok;
+        }} />
+      ) : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
           <header className="bar">

@@ -157,7 +157,7 @@ async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
 
 async function pull() {
   let since = (await getMeta<number>("cursor")) || 0;
-  const touched = { books: false, highlights: false, settings: false, pages: false };
+  const touched = { books: false, highlights: false, settings: false, pages: false, questions: false };
   for (;;) {
     const page = await post({ since, limit: 500, changes: [] });
     const records = page.records || [];
@@ -166,6 +166,7 @@ async function pull() {
     touched.highlights ||= result.highlights;
     touched.settings ||= result.settings;
     touched.pages ||= result.pages;
+    touched.questions ||= result.questions;
     if (result.figures) window.dispatchEvent(new CustomEvent("vellum:figures"));
     if (result.margins) window.dispatchEvent(new CustomEvent("vellum:margins"));
     since = page.seq ?? since;
@@ -173,7 +174,7 @@ async function pull() {
     if (!page.more) break;
   }
   if (touched.highlights) notesMoved = true;
-  if (touched.books || touched.highlights || touched.settings || touched.pages) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: touched }));
+  if (touched.books || touched.highlights || touched.settings || touched.pages || touched.questions) window.dispatchEvent(new CustomEvent("vellum:synced", { detail: touched }));
 }
 
 async function cycle() {

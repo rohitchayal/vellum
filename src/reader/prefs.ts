@@ -194,6 +194,7 @@ export function frameCss(prefs: ReadingPrefs): string {
     p,blockquote,figure{margin-bottom:${spacing.paragraph}em;}
     ::highlight(vellum){background:${theme.hl};color:inherit;}
     ::highlight(vellum-flash){background:${theme.flash};color:inherit;}
+    ::highlight(vellum-question){text-decoration:underline dotted;text-decoration-color:${theme.night || theme.dim ? "rgba(227,221,210,.7)" : "rgba(40,34,28,.55)"};text-decoration-thickness:1.5px;text-underline-offset:4px;}
     /* The live selection (a word looked up, a passage being asked about) is a passing system-blue tint, never the
        kept colour: yellow means saved to the Vault, and the tint goes when the popup closes. */
     ::highlight(vellum-sel){background:${theme.night ? "rgba(10,132,255,.34)" : "rgba(0,122,255,.2)"};color:inherit;}
