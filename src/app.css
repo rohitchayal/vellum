@@ -1096,11 +1096,11 @@ html[data-theme="dark"] .reader-bar .margin-btn.on, html[data-theme="black"] .re
 .capture-choice:hover { border-color: color-mix(in srgb, #c08a2e 55%, transparent); }
 .capture-choice svg { width: 28px; height: 28px; fill: none; stroke: var(--tag); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .capture-choices .inbox-flash { grid-column: 1 / -1; margin: 2px 4px 0; }
-.home-capture { flex: none; padding: 6px 36px 12px; }
-.home-capture .inbox { margin: 0; max-width: 760px; }
+.home-capture { flex: none; padding: 6px clamp(16px, 3vw, 56px) 12px; }
+.home-capture .inbox { margin: 0; }
 .home-capture .capture-choice { min-height: 56px; flex-direction: row; gap: 10px; background: var(--card); }
 .home-capture .capture-choice svg { width: 24px; height: 24px; }
-@media (max-width: 560px) { .home-capture { padding: 4px 16px 10px; } .home-capture .capture-choice { flex-direction: column; gap: 4px; min-height: 70px; font-size: 0.9375rem; } }
+@media (max-width: 560px) { .home-capture { padding-top: 4px; padding-bottom: 10px; } .home-capture .capture-choice { flex-direction: column; gap: 4px; min-height: 70px; font-size: 0.9375rem; } }
 .capture-toast { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom)); margin: 0; padding: 12px 20px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 0.9375rem; font-weight: 540; box-shadow: 0 6px 20px var(--shadow); white-space: nowrap; }
 /* Room under the last row for the floating + (58 pt, 18 pt above the home indicator). */
 .app-shell:not(.nav-sidebar):not(.nav-rail) .stage { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
@@ -1189,7 +1189,7 @@ html[data-theme="grey"] .more-menu .danger, html[data-theme="dark"] .more-menu .
 /* iPad portrait: the Library title and its tools fit on one row beside the rail. */
 .nav-rail .app:not(.vault) > .bar { flex-wrap: nowrap; }
 .nav-rail .app:not(.vault) > .bar .tools { flex: none; }
-.nav-rail .home-capture, .nav-sidebar .home-capture { padding-left: 36px; padding-right: 36px; }
+.nav-rail .home-capture, .nav-sidebar .home-capture { padding-left: clamp(16px, 3vw, 56px); padding-right: clamp(16px, 3vw, 56px); }
 .nav-sidebar .app-mark { display: none; }
 .item-answer summary::before { content: "AI\00a0·\00a0"; }
 
@@ -1989,7 +1989,7 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 /* Four even segments: Reading · Watching · Unread · Finished, one row on the narrowest iPhone (no wrap, no scroll). */
 .shelf-tabs.stages {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
-  margin: 6px clamp(16px, 3vw, 56px) 6px; padding: 3px; max-width: 520px; overflow: visible;
+  margin: 6px clamp(16px, 3vw, 56px) 6px; padding: 3px; overflow: visible;
   border-radius: 12px; background: color-mix(in srgb, var(--fg) 6%, transparent);
 }
 .shelf-tabs.stages button {
