@@ -11,6 +11,7 @@ import { startPersistence } from "./sync/persist";
 import { useSyncInfo } from "./sync/SyncStatus";
 import { migrateQuestionHighlights } from "./storage/db";
 import { processQueue, startQuestionQueue } from "./questions/queue";
+import { startMarginOcrQueue } from "./margins/convert";
 import { getBook, getSettings, listBooks, migrateOneField, migrateTagsField, putSettings, type BookRecord, type Settings } from "./storage/db";
 import { importArticle } from "./library/importArticle";
 import { WaitingBook } from "./library/WaitingBook";
@@ -59,6 +60,7 @@ function Screens() {
     }).catch(() => setError("The library could not be opened."));
     startSync();
     startQuestionQueue();
+    startMarginOcrQueue();
     startPersistence();
     // One-field notes: merge old separate comments into the body, now and whenever sync brings cards in.
     let migrating = false;

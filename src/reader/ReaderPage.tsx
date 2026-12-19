@@ -37,6 +37,7 @@ import { MAX_TURNS } from "../../shared/prompts";
 import { THEMES, marginPrefs, reflows, type ReadingPrefs } from "./prefs";
 import { SettingsPanel } from "./SettingsPanel";
 import { MarginInkController, type MarginTools } from "../margins/controller";
+import { convertMarginInkToVault } from "../margins/convert";
 import { MarginToolbar } from "../margins/MarginToolbar";
 import { MarginSetup } from "../margins/MarginSetup";
 import { MARGIN_TEXT, lockedMarginText, marginLayoutId, marginMarkup, type MarginInk, type MarginText } from "../../shared/margins";
@@ -804,8 +805,40 @@ export function ReaderPage({
     setMarginTick((value) => value + 1);
   }, [ready, layoutVersion, marginOn, prefs.theme, spineIndex]);
 
-  function toggleMargin() {
+  /** Convert Margin Mode ink in this chapter into real Vault highlights before leaving Margin Mode. */
+  async function convertCurrentMarginInk() {
+    const c = marginInk.current.context();
+    const placed = marginInk.current.placedNotes();
+    if (!c || !placed.length) return { created: 0, updated: 0, queuedOcr: 0 };
+    const idx = spineIndexRef.current;
+    const parts = await chapterParts(idx).catch(() => null);
+    const res = await convertMarginInkToVault({
+      book,
+      spineIndex: idx,
+      chapterTitle,
+      chunkTextStart: chunk.current.textStart,
+      fullText: parts?.fullText || c.root.textContent || "",
+      doc: c.doc,
+      root: c.root,
+      scroller: c.scroller,
+      geo: c.geo,
+      box: c.box,
+      placed,
+    }).catch(() => ({ created: 0, updated: 0, queuedOcr: 0 }));
+    if (res.created || res.updated) {
+      const rows = await listHighlights(book.id).catch(() => null);
+      if (rows) {
+        highlightsRef.current = rows;
+        setHighlights(rows);
+      }
+    }
+    return res;
+  }
+
+  async function toggleMargin() {
     const next = !marginOn;
+    let converted = { created: 0, updated: 0, queuedOcr: 0 };
+    if (!next) converted = await convertCurrentMarginInk();
     writeMarginMode(next);
     closeSelection();
     setSettingsOpen(false);
@@ -817,9 +850,13 @@ export function ReaderPage({
     if (next && !marginLock && !marginChosen?.confirmed) setMarginSetupOpen(true);
     if (!next) { setMarginSetupOpen(false); setMarginPreview(null); }
     const notes = marginInk.current.countIn(spineIndexRef.current);
+    const savedCount = converted.created + converted.updated;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     showToast(next
       ? (penSeen() ? "Margin mode: write anywhere with the Pencil" : coarse ? "Margin mode: write with the Pencil, or tap the hand to use a finger" : "Margin mode: click Draw to write with the mouse")
-      : notes ? "Margin mode off. Your notes come back when you turn it on" : "Margin mode off");
+      : savedCount
+        ? (offline && converted.queuedOcr ? "Margin mode off · saved to Vault (handwriting queued)" : "Margin mode off · saved to Vault")
+        : notes ? "Margin mode off. Your notes come back when you turn it on" : "Margin mode off");
   }
 
   // Ink on figures: loaded once, refreshed when another device draws.
@@ -3277,7 +3314,7 @@ export function ReaderPage({
       <div className="safe-top" aria-hidden="true" />
       {!chrome && !article ? <div className="running-head" aria-hidden="true">{displayTitle(chapterTitle)}</div> : null}
       <header className={`reader-bar${chrome ? " shown" : ""}`} data-testid="reader-bar" aria-hidden={chrome ? undefined : true}>
-        <button className="bar-back" onClick={onBack} aria-label="Library" tabIndex={chrome ? undefined : -1}>
+        <button className="bar-back" onClick={() => { if (marginOn) void convertCurrentMarginInk().finally(onBack); else onBack(); }} aria-label="Library" tabIndex={chrome ? undefined : -1}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4L6.5 10l6 6" /></svg><span>Library</span>
         </button>
         <div className="chapter">{displayTitle(chapterTitle)}</div>

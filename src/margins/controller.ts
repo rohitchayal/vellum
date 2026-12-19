@@ -165,6 +165,19 @@ export class MarginInkController {
   }
 
   /** Notes laid out on the page on screen now. */
+  /** Current margin-mode frame context (null when not in margin mode). */
+  context(): Ctx | null { return this.ctx(); }
+
+  /** Placed notes currently in this chunk with their content-space origin and page. */
+  placedNotes(): { note: MarginInk; at: Placed }[] {
+    const out: { note: MarginInk; at: Placed }[] = [];
+    for (const [id, at] of this.placed) {
+      const note = this.notes.get(id);
+      if (note && !note.deleted && note.strokes.length) out.push({ note, at });
+    }
+    return out;
+  }
+
   onPage(): MarginInk[] {
     const page = this.host.page();
     return [...this.placed.entries()].filter(([, at]) => at.page === page).map(([id]) => this.notes.get(id)!).filter((note) => note && !note.deleted && note.strokes.length);

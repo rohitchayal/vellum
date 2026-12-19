@@ -1,0 +1,528 @@
+/**
+ * Convert Margin Mode ink strokes into real Vault highlights, #hashtags, and transcribed comments.
+ *
+ * - Runs synchronously against the margin-mode DOM right before Margin Mode turns off (or on page/chapter
+ *   exit) so underlines & circled #hashtags become real Vault highlights immediately, even offline.
+ * - Margin handwriting strokes are rendered to a crisp small PNG crop and transcribed via /api/ocr
+ *   (Gemini vision). If offline or the network fails, the transcription job is queued in IndexedDB and
+ *   automatically runs when back online, appending the comment to the highlight.
+ * - 100% idempotent: deterministic highlight IDs + persisted stroke-group signatures ensure toggling
+ *   Margin Mode on/off never duplicates highlights or re-transcribes already-transcribed ink.
+ */
+import { strokePath, strokeWidth, type InkPoint } from "../../shared/ink";
+import { MARGIN_FONT, type MarginInk } from "../../shared/margins";
+import {
+  composeMarginNote,
+  extractPageStrokes,
+  marginHighlightId,
+  markSignature,
+  pairPageMarks,
+  type Box,
+  type HandwritingCluster,
+  type PageStroke,
+  type PairedMark,
+} from "../../shared/marginConvert";
+import { cfiFor, quoteContext } from "../../shared/vault";
+import { getHighlight, getHighlightRaw, getMeta, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import type { marginLayout } from "../reader/engine";
+type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
+
+export type PlacedNote = { note: MarginInk; at: { x: number; y: number; page: number } };
+
+export type ConvertContext = {
+  book: BookRecord;
+  spineIndex: number;
+  chapterTitle: string;
+  chunkTextStart: number;
+  fullText: string;
+  doc: Document;
+  root: HTMLElement;
+  scroller: HTMLElement;
+  geo: MarginLayout;
+  box: DOMRect;
+  placed: PlacedNote[];
+};
+
+export type MarginOcrJob = {
+  id: string;
+  highlightId: string;
+  bookId: string;
+  image: string;
+  clusterSig: string;
+  createdAt: number;
+};
+
+const OCR_QUEUE_KEY = "margin-ocr-queue";
+
+type WordBox = {
+  start: number; // local offset in root.textContent
+  end: number;
+  text: string;
+  page: number;
+  // in page-space margin units
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  cx: number;
+  cy: number;
+};
+
+/**
+ * Measure every word in #flow in page-space margin units (fast: one TreeWalker pass over text nodes,
+ * only for pages that actually have ink!).
+ */
+function measureWordsOnPages(
+  doc: Document,
+  root: HTMLElement,
+  scroller: HTMLElement,
+  geo: MarginLayout,
+  scrollerBox: DOMRect,
+  targetPages: Set<number>,
+): WordBox[] {
+  const words: WordBox[] = [];
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  let offset = 0;
+  let node = walker.nextNode() as Text | null;
+
+  const toContentX = (vx: number) => vx - scrollerBox.left + scroller.scrollLeft;
+  const toContentY = (vy: number) => vy - scrollerBox.top + scroller.scrollTop;
+
+  while (node) {
+    const data = node.data;
+    const len = data.length;
+    if (len && /\S/.test(data)) {
+      // Quick coarse check: does this text node touch any target page?
+      range.selectNodeContents(node);
+      const nodeRects = range.getClientRects();
+      let relevant = false;
+      for (let i = 0; i < nodeRects.length; i++) {
+        const r = nodeRects[i];
+        if (r.width < 0.5 || r.height < 0.5) continue;
+        const p = Math.max(0, Math.floor(toContentX(r.left + r.width / 2) / geo.step));
+        if (targetPages.has(p)) { relevant = true; break; }
+      }
+      if (relevant) {
+        const re = /\S+/g;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(data)) !== null) {
+          const ws = m.index;
+          const we = ws + m[0].length;
+          range.setStart(node, ws);
+          range.setEnd(node, we);
+          const rects = range.getClientRects();
+          for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            if (r.width < 0.5 || r.height < 0.5) continue;
+            const cxPx = toContentX(r.left + r.width / 2);
+            const page = Math.max(0, Math.floor(cxPx / geo.step));
+            if (!targetPages.has(page)) continue;
+            const pageLeftPx = page * geo.step + geo.side;
+            const x0 = (toContentX(r.left) - pageLeftPx) / geo.scale;
+            const x1 = (toContentX(r.right) - pageLeftPx) / geo.scale;
+            const y0 = toContentY(r.top) / geo.scale;
+            const y1 = toContentY(r.bottom) / geo.scale;
+            words.push({
+              start: offset + ws,
+              end: offset + we,
+              text: m[0],
+              page,
+              x0,
+              y0,
+              x1,
+              y1,
+              cx: (x0 + x1) / 2,
+              cy: (y0 + y1) / 2,
+            });
+            break;
+          }
+        }
+      }
+    }
+    offset += len;
+    node = walker.nextNode() as Text | null;
+  }
+
+  return words;
+}
+
+/** Find the words underlined by a single horizontal underline line segment. */
+function wordsForUnderlineLine(words: WordBox[], line: { x0: number; x1: number; y0: number; y1: number; cy: number }, lineHeight: number): WordBox[] {
+  // An underline sits directly under a line of text (y1 <= cy + 6) or through its lower half.
+  // Find the vertical band of words whose baseline/bottom is closest to line.cy.
+  const candidates = words.filter((w) => {
+    const dyBottom = line.cy - w.y1; // positive when stroke is below word bottom
+    const verticallyAligned = dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7;
+    const horizontallyOverlaps = w.x1 >= line.x0 - 4 && w.x0 <= line.x1 + 4;
+    return verticallyAligned && horizontallyOverlaps;
+  });
+  if (!candidates.length) return [];
+
+  // Pick the closest single text line (words within ~0.45 * lineHeight of the best word's cy).
+  let bestWord = candidates[0];
+  let bestDist = Infinity;
+  for (const w of candidates) {
+    // Prefer words sitting right above or slightly overlapping the underline.
+    const d = Math.abs(line.cy - (w.y1 + 2));
+    if (d < bestDist) { bestDist = d; bestWord = w; }
+  }
+  return candidates
+    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Find the word(s) inside a circled stroke box. */
+function wordsForCircle(words: WordBox[], box: Box): WordBox[] {
+  const inside = words.filter((w) => {
+    const ox = Math.min(w.x1, box.x1) - Math.max(w.x0, box.x0);
+    const oy = Math.min(w.y1, box.y1 + 2) - Math.max(w.y0, box.y0 - 2);
+    if (ox <= 0 || oy <= 0) return false;
+    const wordW = Math.max(1, w.x1 - w.x0);
+    const wordH = Math.max(1, w.y1 - w.y0);
+    return ox / wordW >= 0.55 && oy / wordH >= 0.35;
+  });
+  if (inside.length) return inside.sort((a, b) => a.start - b.start);
+
+  // Fallback: single word whose center is closest to the circle's center.
+  let best: WordBox | null = null;
+  let bestDist = Infinity;
+  for (const w of words) {
+    const d = Math.hypot(w.cx - box.cx, w.cy - box.cy);
+    if (d < bestDist && d <= Math.max(box.w, box.h) * 0.9 + 16) { bestDist = d; best = w; }
+  }
+  return best ? [best] : [];
+}
+
+/** Find a clean sentence/line anchor near a standalone margin note's vertical center. */
+function wordsForMarginAnchor(words: WordBox[], cy: number, lineHeight: number): WordBox[] {
+  if (!words.length) return [];
+  let closest = words[0];
+  let bestDist = Infinity;
+  for (const w of words) {
+    const d = Math.abs(w.cy - cy);
+    if (d < bestDist) { bestDist = d; closest = w; }
+  }
+  return words.filter((w) => Math.abs(w.cy - closest.cy) <= lineHeight * 0.5).sort((a, b) => a.start - b.start);
+}
+
+/** Render handwriting strokes from one or more clusters onto a crisp white PNG (base64, no prefix) for /api/ocr. */
+export function renderHandwritingPng(clusters: HandwritingCluster[]): string {
+  const allStrokes: PageStroke[] = clusters.flatMap((c) => c.strokes);
+  if (!allStrokes.length || typeof document === "undefined") return "";
+
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of allStrokes) {
+    if (s.box.x0 < x0) x0 = s.box.x0;
+    if (s.box.y0 < y0) y0 = s.box.y0;
+    if (s.box.x1 > x1) x1 = s.box.x1;
+    if (s.box.y1 > y1) y1 = s.box.y1;
+  }
+  if (!Number.isFinite(x0)) return "";
+
+  const pad = 16;
+  const wUnits = Math.max(24, x1 - x0) + pad * 2;
+  const hUnits = Math.max(20, y1 - y0) + pad * 2;
+  // Scale so handwriting is crisp for Gemini vision, capped at 900px on the longest side.
+  const scale = Math.min(3, 900 / Math.max(wUnits, hUnits));
+  const width = Math.max(64, Math.round(wUnits * scale));
+  const height = Math.max(48, Math.round(hUnits * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = "#000000";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.setTransform(scale, 0, 0, scale, (pad - x0) * scale, (pad - y0) * scale);
+
+  for (const s of allStrokes) {
+    const pts: InkPoint[] = s.points.map(([x, y]) => [x, y, 0.5]);
+    const d = strokePath(pts);
+    if (!d) continue;
+    ctx.lineWidth = Math.max(1.8, strokeWidth(pts, 2.3)) * 1.15;
+    ctx.stroke(new Path2D(d));
+  }
+  return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+}
+
+type ConvertedRecord = {
+  /** Maps deterministic highlightId -> last converted markSignature. */
+  marks: Record<string, string>;
+  /** Maps handwriting cluster signature -> transcribed text (so we never re-OCR the same strokes). */
+  ocr: Record<string, string>;
+};
+
+const convertedMetaKey = (bookId: string, spineIndex: number) => `margin-converted:${bookId}:${spineIndex}`;
+
+export type ConversionResult = {
+  created: number;
+  updated: number;
+  queuedOcr: number;
+};
+
+/**
+ * Convert all Margin Mode strokes placed in the current chapter into Vault highlights + #hashtags
+ * and queue any new margin handwriting for transcription.
+ */
+export async function convertMarginInkToVault(ctx: ConvertContext): Promise<ConversionResult> {
+  if (!ctx.placed.length) return { created: 0, updated: 0, queuedOcr: 0 };
+
+  // Group placed notes by page.
+  const byPage = new Map<number, { note: MarginInk; originYUnits: number }[]>();
+  for (const item of ctx.placed) {
+    if (item.note.deleted || !item.note.strokes.length) continue;
+    const list = byPage.get(item.at.page) || [];
+    list.push({ note: item.note, originYUnits: item.at.y / ctx.geo.scale });
+    byPage.set(item.at.page, list);
+  }
+  if (!byPage.size) return { created: 0, updated: 0, queuedOcr: 0 };
+
+  const targetPages = new Set(byPage.keys());
+  const allWords = measureWordsOnPages(ctx.doc, ctx.root, ctx.scroller, ctx.geo, ctx.box, targetPages);
+  const wordsByPage = new Map<number, WordBox[]>();
+  for (const w of allWords) {
+    const list = wordsByPage.get(w.page) || [];
+    list.push(w);
+    wordsByPage.set(w.page, list);
+  }
+
+  // Estimate line height in margin units from measured words if available, else default.
+  const lineHeight = allWords.length
+    ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
+    : MARGIN_FONT * 1.6;
+
+  const metaKey = convertedMetaKey(ctx.book.id, ctx.spineIndex);
+  const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
+  const rootText = ctx.root.textContent || "";
+
+  let created = 0;
+  let updated = 0;
+  let queuedOcr = 0;
+  const newJobs: MarginOcrJob[] = [];
+
+  for (const [page, placedNotes] of byPage) {
+    const pageWords = wordsByPage.get(page) || [];
+    if (!pageWords.length) continue;
+    const strokes = extractPageStrokes(placedNotes);
+    const marks: PairedMark[] = pairPageMarks(strokes, lineHeight);
+
+    for (const mark of marks) {
+      let spanStart = -1;
+      let spanEnd = -1;
+      const circledWords: string[] = [];
+      let clusters: HandwritingCluster[] = [];
+
+      if (mark.kind === "underline") {
+        const matched: WordBox[] = [];
+        for (const line of mark.group.lines) {
+          matched.push(...wordsForUnderlineLine(pageWords, line, lineHeight));
+        }
+        if (!matched.length) continue;
+        spanStart = Math.min(...matched.map((w) => w.start));
+        spanEnd = Math.max(...matched.map((w) => w.end));
+        for (const circle of mark.group.circles) {
+          const cw = wordsForCircle(pageWords, circle.box);
+          if (cw.length) circledWords.push(cw.map((w) => w.text).join(" "));
+        }
+        clusters = mark.group.handwriting;
+      } else if (mark.kind === "circle") {
+        const cw = wordsForCircle(pageWords, mark.circle.box);
+        if (!cw.length) continue;
+        spanStart = Math.min(...cw.map((w) => w.start));
+        spanEnd = Math.max(...cw.map((w) => w.end));
+        circledWords.push(cw.map((w) => w.text).join(" "));
+        clusters = mark.handwriting;
+      } else {
+        const mw = wordsForMarginAnchor(pageWords, mark.cluster.box.cy, lineHeight);
+        if (!mw.length) continue;
+        spanStart = Math.min(...mw.map((w) => w.start));
+        spanEnd = Math.max(...mw.map((w) => w.end));
+        clusters = [mark.cluster];
+      }
+
+      if (spanStart < 0 || spanEnd <= spanStart) continue;
+      const absStart = ctx.chunkTextStart + spanStart;
+      const absEnd = ctx.chunkTextStart + spanEnd;
+      const passage = rootText.slice(spanStart, spanEnd).replace(/\s+/g, " ").trim();
+      if (!passage) continue;
+
+      const highlightId = marginHighlightId(ctx.book.id, ctx.spineIndex, absStart, absEnd);
+      const sig = markSignature(mark);
+      const existingRaw = await getHighlightRaw(highlightId);
+
+      // Idempotency: if this exact stroke group was already converted (and highlight exists or was deliberately deleted), skip!
+      if (state.marks[highlightId] === sig && existingRaw) continue;
+      // If user explicitly deleted this highlight and hasn't added any new strokes, don't resurrect it.
+      if (existingRaw?.deleted && state.marks[highlightId] === sig) continue;
+
+      // Check if we already have cached OCR text for these handwriting clusters.
+      const clusterSig = clusters.map((c) => c.id).sort().join("||");
+      const cachedComment = clusterSig ? state.ocr[clusterSig] : undefined;
+
+      const note = composeMarginNote({
+        existing: existingRaw && !existingRaw.deleted ? existingRaw.note : undefined,
+        comment: cachedComment,
+        tags: circledWords,
+      });
+
+      const context = quoteContext(ctx.fullText, absStart, absEnd);
+      const now = Date.now();
+      const highlight: Highlight = existingRaw && !existingRaw.deleted
+        ? { ...existingRaw, note, updatedAt: now }
+        : {
+            id: highlightId,
+            bookId: ctx.book.id,
+            spineIndex: ctx.spineIndex,
+            start: absStart,
+            end: absEnd,
+            text: passage,
+            chapterTitle: ctx.chapterTitle,
+            createdAt: now,
+            updatedAt: now,
+            href: ctx.book.spine[ctx.spineIndex]?.href,
+            prefix: context.prefix,
+            suffix: context.suffix,
+            cfi: cfiFor(ctx.spineIndex, absStart, absEnd),
+            sourceTitle: ctx.book.title,
+            sourceAuthor: ctx.book.author,
+            sourceKind: ctx.book.kind === "article" ? "article" : "book",
+            url: ctx.book.url,
+            note,
+          };
+
+      await putHighlight(highlight, { silent: true });
+      state.marks[highlightId] = sig;
+      if (existingRaw && !existingRaw.deleted) updated++;
+      else created++;
+
+      // Queue handwriting OCR if there are handwriting strokes not yet transcribed.
+      if (clusters.length && clusterSig && cachedComment === undefined) {
+        const image = renderHandwritingPng(clusters);
+        if (image) {
+          newJobs.push({
+            id: `ocr-${highlightId}-${clusterSig.slice(0, 24)}`,
+            highlightId,
+            bookId: ctx.book.id,
+            image,
+            clusterSig,
+            createdAt: now,
+          });
+          queuedOcr++;
+        }
+      }
+    }
+  }
+
+  await setMeta(metaKey, state);
+
+  if (newJobs.length) {
+    await enqueueMarginOcrJobs(newJobs, ctx.book.id, ctx.spineIndex);
+    void processMarginOcrQueue().catch(() => undefined);
+  }
+
+  if (created || updated) {
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
+  }
+
+  return { created, updated, queuedOcr };
+}
+
+type StoredJob = MarginOcrJob & { spineIndex: number };
+
+export async function enqueueMarginOcrJobs(jobs: MarginOcrJob[], bookId: string, spineIndex: number): Promise<void> {
+  const queue = (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
+  const byId = new Map(queue.map((j) => [j.id, j]));
+  for (const job of jobs) byId.set(job.id, { ...job, bookId, spineIndex });
+  await setMeta(OCR_QUEUE_KEY, [...byId.values()]);
+}
+
+export async function listMarginOcrJobs(): Promise<StoredJob[]> {
+  return (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
+}
+
+let ocrRunning = false;
+
+/**
+ * Drain queued margin handwriting OCR jobs via /api/ocr.
+ * Works online immediately and automatically resumes when back online if offline/network fails.
+ */
+export async function processMarginOcrQueue(
+  transcribe: (image: string) => Promise<{ text: string; networkError?: boolean }> = defaultTranscribe,
+): Promise<number> {
+  if (ocrRunning) return 0;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
+  ocrRunning = true;
+  let done = 0;
+  try {
+    const queue = (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
+    if (!queue.length) return 0;
+    const remaining: StoredJob[] = [];
+    for (let i = 0; i < queue.length; i++) {
+      const job = queue[i];
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        remaining.push(...queue.slice(i));
+        break;
+      }
+      const res = await transcribe(job.image);
+      if (res.networkError) {
+        remaining.push(...queue.slice(i));
+        break;
+      }
+      const text = res.text.trim();
+      // Cache the transcription (even empty) so we never re-OCR the same strokes.
+      const metaKey = convertedMetaKey(job.bookId, job.spineIndex);
+      const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
+      state.ocr[job.clusterSig] = text;
+      await setMeta(metaKey, state);
+
+      if (text) {
+        const hl = await getHighlight(job.highlightId);
+        if (hl) {
+          const nextNote = composeMarginNote({ existing: hl.note, comment: text });
+          if (nextNote !== hl.note) {
+            await putHighlight({ ...hl, note: nextNote, updatedAt: Date.now() }, { silent: true });
+            if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
+          }
+        }
+      }
+      done++;
+    }
+    await setMeta(OCR_QUEUE_KEY, remaining);
+  } finally {
+    ocrRunning = false;
+  }
+  return done;
+}
+
+async function defaultTranscribe(image: string): Promise<{ text: string; networkError?: boolean }> {
+  try {
+    const response = await fetch("/api/ocr", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ image }),
+    });
+    if (!response.ok) {
+      if (response.status >= 500) return { text: "", networkError: true };
+      return { text: "" };
+    }
+    const data = (await response.json()) as { text?: string };
+    return { text: (data.text || "").trim() };
+  } catch {
+    return { text: "", networkError: true };
+  }
+}
+
+let queueStarted = false;
+export function startMarginOcrQueue(): void {
+  if (queueStarted || typeof window === "undefined") return;
+  queueStarted = true;
+  const kick = () => { void processMarginOcrQueue().catch(() => undefined); };
+  window.addEventListener("online", kick);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
+  window.setTimeout(kick, 2000);
+}
