@@ -1,21 +1,23 @@
 import { deleteQuestion, listQuestions, putHighlight, putQuestion, type Highlight } from "../storage/db";
-import type { AiQuestion } from "../../shared/questions";
+import { followUpHistory, type AiQuestion, type FollowUp } from "../../shared/questions";
+import { plainAnswer } from "../../shared/prompts";
 
 /** Asks the companion and returns the whole answer (same endpoint and fields as the reader popup). */
-export async function askCompanion(q: AiQuestion, allowLater = false): Promise<string> {
+export async function askCompanion(q: AiQuestion, allowLater = false, followUp?: { question: string; index: number }): Promise<string> {
   const response = await fetch("/api/companion", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       canAskLater: true,
       allowLater,
-      intent: q.intent || (q.action === "ask" || q.action === "who_is_this" ? "freeform" : q.action === "learn_more" ? "learn" : q.action),
+      intent: followUp ? "followup" : q.intent || (q.action === "ask" || q.action === "who_is_this" ? "freeform" : q.action === "learn_more" ? "learn" : q.action),
       bookTitle: q.itemTitle,
       bookAuthor: q.itemAuthor || "",
       chapterTitle: q.chapterTitle || "",
       selectedText: q.passage,
       surroundingText: [q.prefix || "", q.passage, q.suffix || ""].join(""),
-      question: q.prompt || (q.action === "ask" ? q.question : undefined),
+      question: followUp ? followUp.question : q.prompt || (q.action === "ask" ? q.question : undefined),
+      history: followUp ? followUpHistory(q, followUp.index) : undefined,
       bookId: q.itemId,
       contextMode: "window",
     }),
@@ -46,17 +48,61 @@ export async function askCompanion(q: AiQuestion, allowLater = false): Promise<s
 
 let running = false;
 
+const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+const isNetwork = (error: unknown) => {
+  const status = (error as { status?: number }).status;
+  return error instanceof TypeError || isOffline() || (status !== undefined && status >= 500);
+};
+
+/** Update one follow-up turn (found by its timestamp) on the stored card, leaving the other turns as they are. */
+async function patchFollowUp(id: string, at: number, patch: Partial<FollowUp>): Promise<void> {
+  const fresh = (await listQuestions()).find((q) => q.id === id);
+  if (!fresh?.followUps) return;
+  await putQuestion({ ...fresh, followUps: fresh.followUps.map((f) => (f.at === at ? { ...f, ...patch } : f)) });
+}
+
+/** Answer the first waiting follow-up on an answered card. Returns false on a network failure (retry later). */
+async function processFollowUp(id: string, tried: Set<string>): Promise<boolean> {
+  const row = (await listQuestions()).find((q) => q.id === id);
+  const index = (row?.followUps || []).findIndex((f) => f.status === "queued" || f.status === "answering");
+  if (!row || index < 0) return true;
+  const turn = row.followUps![index];
+  const key = id + "@" + turn.at;
+  if (tried.has(key)) return true;
+  tried.add(key);
+  await patchFollowUp(id, turn.at, { status: "answering" });
+  const ask = (allowLater: boolean) => askCompanion(row, allowLater, { question: turn.q, index });
+  try {
+    let answer: string;
+    try {
+      answer = await ask(false);
+    } catch (error) {
+      if (!(error as { needsLater?: boolean }).needsLater) throw error;
+      answer = "May contain spoilers. " + (await ask(true));
+    }
+    await patchFollowUp(id, turn.at, { status: "answered", a: answer, answeredAt: Date.now() });
+    return true;
+  } catch (error) {
+    if (isNetwork(error)) {
+      await patchFollowUp(id, turn.at, { status: "queued" });
+      return false;
+    }
+    await patchFollowUp(id, turn.at, { status: "error", a: error instanceof Error ? error.message : "The companion could not answer." });
+    return true;
+  }
+}
+
 /**
- * Answer queued questions one at a time. A network failure leaves the item queued for the next reconnect;
- * an answer from the server that fails is marked "error" so it is not retried forever.
+ * Answer queued questions one at a time, then waiting follow-ups. A network failure leaves the item queued for the
+ * next reconnect; an answer from the server that fails is marked "error" so it is not retried forever.
  */
 export async function processQueue(): Promise<void> {
-  if (running || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+  if (running || isOffline()) return;
   running = true;
   try {
     const tried = new Set<string>();
     for (;;) {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) break;
+      if (isOffline()) break;
       const next = (await listQuestions()).find((q) => (q.status === "queued" || q.status === "answering") && !tried.has(q.id));
       if (!next) break;
       tried.add(next.id);
@@ -75,18 +121,42 @@ export async function processQueue(): Promise<void> {
       } catch (error) {
         const fresh = (await listQuestions()).find((q) => q.id === next.id);
         if (!fresh) continue;
-        const status = (error as { status?: number }).status;
-        const network = error instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false) || (status !== undefined && status >= 500);
-        if (network) {
+        if (isNetwork(error)) {
           await putQuestion({ ...fresh, status: "queued" });
-          break;
+          return;
         }
         await putQuestion({ ...fresh, status: "error", answer: error instanceof Error ? error.message : "The companion could not answer." });
       }
     }
+    for (;;) {
+      if (isOffline()) break;
+      const host = (await listQuestions()).find((q) => q.status === "answered" && (q.followUps || []).some((f) => f.status === "queued" || f.status === "answering"));
+      if (!host) break;
+      const before = tried.size;
+      if (!(await processFollowUp(host.id, tried))) return;
+      if (tried.size === before) break;
+    }
   } finally {
     running = false;
   }
+}
+
+/**
+ * Ask a follow-up on an answered card: saved (and synced) right away, then answered now if online, or left queued
+ * for the next reconnect. Returns "offline" when it is still waiting for an answer.
+ */
+export async function askFollowUp(id: string, text: string): Promise<"sent" | "offline" | "ignored"> {
+  const q = text.replace(/\s+/g, " ").trim().slice(0, 500);
+  const row = (await listQuestions()).find((item) => item.id === id);
+  if (!q || !row || row.status !== "answered") return "ignored";
+  // Distinct timestamps keep each turn addressable even when two are asked in the same millisecond.
+  const last = (row.followUps || []).reduce((max, f) => Math.max(max, f.at), 0);
+  const at = Math.max(Date.now(), last + 1);
+  await putQuestion({ ...row, followUps: [...(row.followUps || []), { q, status: "queued", at }] });
+  if (isOffline()) return "offline";
+  await processQueue().catch(() => undefined);
+  const after = (await listQuestions()).find((item) => item.id === id)?.followUps?.find((f) => f.at === at);
+  return after && (after.status === "queued" || after.status === "answering") ? "offline" : "sent";
 }
 
 export { deleteQuestion };
@@ -101,6 +171,14 @@ export function startQuestionQueue(): void {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
   window.addEventListener("vellum:questions", () => { if (navigator.onLine !== false) window.setTimeout(kick, 300); });
   window.setTimeout(kick, 1500);
+}
+
+/** The Vault note: the question and answer, then every answered follow-up exchange. */
+export function followUpNote(q: AiQuestion, label = q.question): string {
+  const turns = (q.followUps || [])
+    .filter((f) => f.status === "answered" && (f.a || "").trim())
+    .map((f) => "Follow-up: " + f.q + "\n" + plainAnswer(f.a || "").trim());
+  return [`${label}\n\n${q.answer || ""}`.trim(), ...turns].join("\n\n");
 }
 
 /** Save to Vault: a real Vault highlight at the question's passage, with the question and answer as its note. */
@@ -123,7 +201,7 @@ export function highlightFromQuestion(q: AiQuestion): Highlight {
     sourceAuthor: q.itemAuthor,
     sourceKind: q.sourceKind || "book",
     url: q.url,
-    note: `${label}\n\n${q.answer || ""}`.trim(),
+    note: followUpNote(q, label),
   };
 }
 

@@ -4,6 +4,15 @@ import { INBOX_ID, type VaultItem } from "./vault";
 export type QuestionAction = "explain" | "example" | "learn_more" | "who_is_this" | "ask" | "meaning" | "synonyms";
 export type QuestionStatus = "queued" | "answering" | "answered" | "error";
 
+/** A follow-up asked on an answered question card, answered with the earlier Q&A as context. */
+export type FollowUp = {
+  q: string;
+  a?: string;
+  status: QuestionStatus;
+  at: number;
+  answeredAt?: number;
+};
+
 export type AiQuestion = {
   id: string;
   /** The book or article it was asked in (the highlight's bookId). */
@@ -38,7 +47,19 @@ export type AiQuestion = {
   deletedAt?: number;
   /** Set when it came from a #question highlight. */
   migratedFrom?: string;
+  /** Follow-up questions asked on this card, in order (synced with the question record). */
+  followUps?: FollowUp[];
 };
+
+/** The conversation so far on a card (original question + answered follow-ups), as companion history. */
+export function followUpHistory(q: AiQuestion, before: number): { q: string; a: string }[] {
+  const first = { q: q.prompt || q.question, a: (q.answer || "").trim() };
+  const earlier = (q.followUps || []).slice(0, before)
+    .filter((f) => f.status === "answered" && (f.a || "").trim())
+    .map((f) => ({ q: f.q, a: (f.a || "").trim() }));
+  return [first, ...earlier].filter((turn) => turn.q && turn.a).slice(-6);
+}
+
 
 const TAG = /#question\b/gi;
 

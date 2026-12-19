@@ -2147,9 +2147,10 @@ html.status-strip .safe-top { height: max(12px, env(safe-area-inset-top)); }
 .question-q.typed { font-family: Newsreader, serif; font-style: italic; font-weight: 500; font-size: 16.5px; }
 .question-a { margin-top: 6px; font-family: Newsreader, serif; font-size: 16px; line-height: 1.45; white-space: pre-wrap; }
 .question-wait { margin-top: 6px; color: var(--muted); font-size: 14.5px; }
-.question-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.question-save { padding: 8px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
-.question-dismiss { padding: 8px 12px; color: var(--muted); font-size: 14px; cursor: pointer; }
+.question-acts { display: flex; align-items: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; row-gap: 6px; }
+.question-acts button { white-space: nowrap; }
+.question-save { padding: 8px 14px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
+.question-dismiss { padding: 8px 8px; color: var(--muted); font-size: 14px; cursor: pointer; }
 .question-src { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 .questions-banner { margin: 0 0 14px; width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: left; cursor: pointer; color: var(--fg); }
 .questions-banner .qb-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, #c08a2e 16%, transparent); flex: none; }
@@ -2178,3 +2179,14 @@ html.keyboard-open .ask-composer { margin-bottom: 10px; }
   .sheet { bottom: var(--kb, 0px); max-height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 16px); }
 }
 @media (pointer: coarse) { .panel { padding-bottom: calc(14px + var(--kb, 0px)); } }
+
+/* Follow-ups on answered question cards. */
+.question-followup { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.question-followup .question-q { margin-top: 0; }
+.question-followup-btn { padding: 8px 10px; color: var(--fg); font-size: 14px; cursor: pointer; border-radius: 999px; }
+.question-followup-btn.on { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.question-followup-form { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 3px 4px 3px 14px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--paper) 70%, transparent); }
+.question-followup-form input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; min-height: 38px; font-size: 1rem; color: var(--read, var(--fg)); }
+.question-followup-ask { padding: 7px 14px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 600; cursor: pointer; }
+.question-followup-ask:disabled { opacity: .4; cursor: default; }
+.questions-toast { position: sticky; width: fit-content; margin: 8px auto 0; bottom: calc(18px + env(safe-area-inset-bottom)); white-space: nowrap; background: var(--panel, #262523); color: var(--read, var(--fg)); border: 1px solid var(--line); padding: 10px 18px; border-radius: 999px; font-size: 14px; z-index: 3; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
