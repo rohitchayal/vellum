@@ -7,8 +7,8 @@ import type { Highlight } from "../storage/db";
 /** Which navigation the iPad gets: always the slim rail (icons and labels), never the wide sidebar. */
 export type PadNav = "sidebar" | "rail" | null;
 
-function navFor(width: number): PadNav {
-  if (!isIPad() || width < 700) return null; // iPhone, laptop, and a narrow Split View window keep their own layout
+export function navFor(width: number, ipad = isIPad()): PadNav {
+  if (!ipad || width < 700) return null; // iPhone, laptop, and a narrow Split View window keep their own layout
   return "rail"; // iPad always gets the slim rail, portrait or landscape (Rohit, 19 Dec)
 }
 

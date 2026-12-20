@@ -52,7 +52,16 @@ export function isEpub(bytes: Uint8Array, name = "", mime = ""): boolean {
   if (head.includes("application/epub+zip") || /epub/i.test(mime) || /\.epub$/i.test(name)) return true;
   // The EPUB rule: the first entry is a file called "mimetype" (other zips, like a .docx, start with something else).
   const nameLength = (bytes[26] ?? 0) | ((bytes[27] ?? 0) << 8);
-  return head.slice(30, 30 + nameLength) === "mimetype" && !/vnd\.|opendocument/i.test(head);
+  if (head.slice(30, 30 + nameLength) === "mimetype" && !/vnd\.|opendocument/i.test(head)) return true;
+  // Some iOS/macOS/Calibre EPUBs pack __MACOSX/ or META-INF/ before mimetype, and Shortcuts may send name="file" + octet-stream.
+  // Check the leading bytes and the ZIP central directory at the end for META-INF/container.xml or application/epub+zip.
+  const lead = new TextDecoder("latin1").decode(bytes.slice(0, Math.min(bytes.length, 8192)));
+  if (lead.includes("META-INF/container.xml") || lead.includes("application/epub+zip")) return true;
+  if (bytes.length > 8192) {
+    const tail = new TextDecoder("latin1").decode(bytes.slice(Math.max(0, bytes.length - 16384)));
+    if (tail.includes("META-INF/container.xml")) return true;
+  }
+  return false;
 }
 export const isPdf = (bytes: Uint8Array) => bytes.length > 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
 

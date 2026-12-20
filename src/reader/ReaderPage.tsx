@@ -63,6 +63,7 @@ import {
   readerDocument,
   applyPrefs,
   fontsSettled,
+  loadFrameDocument,
   firstOffsetOnPage,
   showPage,
   isScrolling,
@@ -317,6 +318,7 @@ export function ReaderPage({
   const placingJump = useRef(false);
   const [visitBack, setVisitBack] = useState<number | null>(null);
   const opening = useRef(true);
+  const showSeq = useRef(0);
   const placedAt = useRef(0);
   const userScrolled = useRef(false);
   const [elsewhere, setElsewhere] = useState<{ locator: Locator; progress: number } | null>(null);
@@ -988,19 +990,40 @@ export function ReaderPage({
     setChapterTitle(title);
     setSpineIndex(index);
     anchorRef.current = null;
+    const seq = ++showSeq.current;
+    const stale = () => showSeq.current !== seq;
     // Books: the frame stays out of sight until its pages are measured and placed (no flash of unpaged text).
     if (!article) frame.style.visibility = "hidden";
-    frame.srcdoc = readerDocument(part.html, prefsRef.current, !article, "en", article, slideMode);
     setReady(false);
+    const loadResult = await loadFrameDocument(
+      frame,
+      readerDocument(part.html, prefsRef.current, !article, "en", article, slideMode),
+      { timeoutMs: 2500, isStale: stale },
+    );
+    if (stale() || loadResult === "stale") return;
+    if (frame.contentDocument) tidyDocument(frame.contentDocument, { first: partIndex === 0, title, article });
+    applyPrefs(frame, prefsRef.current);
+    await fontsSettled(frame, prefsRef.current, 1500);
+    if (stale()) return;
     await new Promise<void>((resolve) => {
       let tries = 0;
-      frame.onload = () => {
-        const place = () => {
-          const measured = layoutFrame(frame);
-          if (measured.column < 40 && tries++ < 40) {
-            requestAnimationFrame(place);
-            return;
-          }
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      const guard = window.setTimeout(() => {
+        if (!done && !stale()) {
+          setReady(true);
+          if (!crossingRef.current) frame.style.visibility = "";
+        }
+        finish();
+      }, 2000);
+      const place = () => {
+        if (done || stale()) { window.clearTimeout(guard); finish(); return; }
+        const measured = layoutFrame(frame);
+        if (measured.column < 40 && tries++ < 40) {
+          requestAnimationFrame(place);
+          return;
+        }
+        window.clearTimeout(guard);
           layout.current = { column: measured.column, gap: measured.gap, chars: Math.max(1, plain.length) };
           const localPages = measured.pages;
           const within = (pos - part.textStart) / Math.max(1, part.textLength);
@@ -1051,13 +1074,9 @@ export function ReaderPage({
           placedAt.current = performance.now();
         userScrolled.current = false;
           void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length, { auto: opening.current });
-          resolve();
-        };
-        // Measure with the final fonts (a swap after measuring would shift every page).
-        if (frame.contentDocument) tidyDocument(frame.contentDocument, { first: partIndex === 0, title, article });
-        applyPrefs(frame, prefsRef.current);
-        void fontsSettled(frame, prefsRef.current, 1500).then(place);
+          finish();
       };
+      place();
     });
   }
 

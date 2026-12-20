@@ -162,8 +162,9 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
     };
     // A file part: a picture, or a file that holds a link or some text (a Shortcut "File" field sends Shortcut Input this way).
     // An `html` file part is the page the phone already loaded, not a shared book or photo.
-    const file = ["image", "file", "photo", "input", "attachment"].map((name) => form[name]).find((value) => value instanceof File) as File | undefined
-      || Object.entries(form).find(([name, value]) => value instanceof File && name !== "html" && name !== "page")?.[1] as File | undefined;
+    const asFile = (value: unknown): File | undefined => (value instanceof File ? value : Array.isArray(value) ? value.find((v): v is File => v instanceof File) : undefined);
+    const file = ["image", "file", "photo", "input", "attachment"].map((name) => asFile(form[name])).find(Boolean)
+      || Object.entries(form).filter(([name]) => name !== "html" && name !== "page").map(([, value]) => asFile(value)).find(Boolean);
     if (file) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const mime = (file.type || "").toLowerCase();
@@ -186,7 +187,11 @@ async function readIncoming(c: Context): Promise<Incoming | null> {
   }
   // A raw body (what "Get Contents of URL" sends with a File or Text body): text, a link file, or a picture with no honest type.
   const bytes = new Uint8Array(await c.req.arrayBuffer().catch(() => new ArrayBuffer(0)));
-  return merge(await incomingFromBytes(bytes, type.split(";")[0] || "", {}, q("filename") || q("name") || ""));
+  const disp = c.req.header("content-disposition") || "";
+  const dispName = /filename\*=UTF-8''([^;\s]+)/i.exec(disp)?.[1] || /filename="([^"]+)"/i.exec(disp)?.[1] || /filename=([^;\s]+)/i.exec(disp)?.[1] || "";
+  let decodedDisp = dispName;
+  try { decodedDisp = decodeURIComponent(dispName); } catch { /* keep raw */ }
+  return merge(await incomingFromBytes(bytes, type.split(";")[0] || "", {}, q("filename") || q("name") || decodedDisp));
 }
 
 export const MIME_OF: Record<string, string> = { jpg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif" };
@@ -217,6 +222,7 @@ export function looksLikeTitle(text: string): boolean {
 export function looksLikeSharedFilename(text: string): boolean {
   const t = text.trim();
   if (!t || /\r|\n/.test(t) || t.length > 180) return false;
+  if (/^file:\/\//i.test(t)) return true;
   const base = t.replace(/^.*[\\/]/, "");
   if (!base) return false;
   if (/\.(epub|pdf|mobi|azw3?|ibooks|cbz|cbr|txt|md|docx?|rtf|png|jpe?g|heic|heif|gif|webp|zip|pages|mp3|m4a)$/i.test(base)) return true;

@@ -79,6 +79,44 @@ export function applyPrefs(frame: HTMLIFrameElement, prefs: ReadingPrefs): void 
 }
 
 /** Wait until the frame's fonts for the current text are loaded (bounded), so measuring is final. */
+
+/**
+ * Load HTML into an iframe and wait for it to become ready for layout without ever stalling forever.
+ * Attaches onload BEFORE setting srcdoc (avoiding the sync-load race), and falls back after timeoutMs
+ * if a slow/broken external subresource delays iframe.onload while #flow is already in the DOM.
+ */
+export function loadFrameDocument(
+  frame: HTMLIFrameElement,
+  html: string,
+  options: { timeoutMs?: number; isStale?: () => boolean } = {},
+): Promise<"load" | "timeout" | "stale"> {
+  const timeoutMs = options.timeoutMs ?? 2500;
+  const isStale = options.isStale ?? (() => false);
+  return new Promise((resolve) => {
+    let settled = false;
+    let poll = 0;
+    const finish = (reason: "load" | "timeout" | "stale") => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+      if (frame.onload === onLoad) frame.onload = null;
+      resolve(reason);
+    };
+    const onLoad = () => finish(isStale() ? "stale" : "load");
+    // Attach listener BEFORE assigning srcdoc so a fast/synchronous load is never missed.
+    frame.onload = onLoad;
+    const timer = window.setTimeout(() => finish(isStale() ? "stale" : "timeout"), timeoutMs);
+    // Also check periodically for staleness or a ready #flow if onload was dropped (e.g. iOS PWA resume).
+    poll = window.setInterval(() => {
+      if (isStale()) { finish("stale"); return; }
+      const doc = frame.contentDocument;
+      if (doc && doc.readyState === "complete" && doc.getElementById("flow")) finish("load");
+    }, 120);
+    frame.srcdoc = html;
+  });
+}
+
 export async function fontsSettled(frame: HTMLIFrameElement, prefs: ReadingPrefs, timeout = 2500): Promise<void> {
   const doc = frame.contentDocument;
   const fonts = (doc as Document & { fonts?: FontFaceSet } | null)?.fonts;

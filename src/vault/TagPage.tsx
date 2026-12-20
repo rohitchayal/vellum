@@ -4,7 +4,8 @@ import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
-import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTag, removePageTag, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTag, removePageTag, tagPageFileName, tagPageMarkdown, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { saveFile } from "./exportVault";
 import { useMeaning } from "./meaning";
 import { linkWorldChanged } from "./LinkSuggest";
 import { SyncStatus } from "../sync/SyncStatus";
@@ -35,6 +36,9 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   /** Cards unlinked here this visit: they stay in Unlinked (to link back) even if nothing else matches them. */
   const [released, setReleased] = useState<string[]>([]);
   const [showHidden, setShowHidden] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportToast, setExportToast] = useState("");
+  const exportMenuRef = useRef<HTMLDivElement>(null);
   const dirty = useRef<PageRecord | null>(null);
   const timer = useRef(0);
 
@@ -73,6 +77,22 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   // A page with no writing yet still opens on an empty first block (stored only once something is typed).
   const firstId = useRef(blockId()).current;
   const shown: PageEntry[] = useMemo(() => (entries.some((entry) => entry.t === "b") ? entries : [{ t: "b" as const, id: firstId, text: "" }, ...entries]), [entries]);
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!exportMenuRef.current?.contains(event.target as Node)) setExportOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setExportOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); };
+  }, [exportOpen]);
+  useEffect(() => {
+    if (!exportToast) return;
+    const t = window.setTimeout(() => setExportToast(""), 2400);
+    return () => window.clearTimeout(t);
+  }, [exportToast]);
+
   // An explicit link wins: a dismissed note that got tagged or chain-linked drops out of dismissed.
   useEffect(() => {
     if (!page || !items || !page.dismissed?.length) return;
@@ -238,6 +258,50 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     ...mentions.map((id) => ({ id, mode: "mention" as const })),
     ...aiMatches.map((row) => ({ id: row.id, mode: "ai" as const })),
   ].filter((row) => !gone.has(row.id));
+  const buildExport = () => tagPageMarkdown({
+    name: title,
+    entries: shown,
+    unlinkedIds: unlinkedRows.map((row) => row.id),
+    byId,
+    titles,
+  });
+
+  const copyExport = async () => {
+    const md = buildExport();
+    setExportOpen(false);
+    try {
+      await navigator.clipboard.writeText(md);
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = md;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    setExportToast("Copied #" + title);
+  };
+
+  const shareOrDownloadExport = async () => {
+    const md = buildExport();
+    const fname = tagPageFileName(title);
+    setExportOpen(false);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    try {
+      const file = new File([blob], fname, { type: "text/markdown" });
+      if (typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+        await navigator.share({ title: "#" + title, files: [file] });
+        return;
+      }
+    } catch (error) {
+      if ((error as { name?: string })?.name === "AbortError") return;
+    }
+    saveFile(fname, blob);
+    setExportToast("Exported " + fname);
+  };
+
   return (
     <div className="app tag-page" data-testid="tag-page">
       <header className="bar">
@@ -246,7 +310,17 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
           <h1 className="brand tp-title"><span className="tp-hash" aria-hidden="true">#</span>{title}</h1>
           <div className="count">{linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
         </div>
+        <div className="tools tp-tools" ref={exportMenuRef}>
+          <button type="button" className="tool-link tp-export-btn" data-testid="tag-export" aria-haspopup="menu" aria-expanded={exportOpen} onClick={() => setExportOpen((v) => !v)}>Export</button>
+          {exportOpen ? (
+            <div className="tp-export-menu" role="menu" data-testid="tag-export-menu">
+              <button type="button" role="menuitem" data-testid="tag-export-copy" onClick={() => void copyExport()}>Copy Markdown</button>
+              <button type="button" role="menuitem" data-testid="tag-export-download" onClick={() => void shareOrDownloadExport()}>Share / Download .md</button>
+            </div>
+          ) : null}
+        </div>
       </header>
+      {exportToast ? <div className="tp-toast" role="status" data-testid="tag-export-toast">{exportToast}</div> : null}
       <main className="tp-main">
         {page && items ? (
           <>

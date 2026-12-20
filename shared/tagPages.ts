@@ -319,3 +319,95 @@ export function migrateTagsField<T extends Written & { deleted?: boolean }>(item
   }
   return { ...item, [field]: text || item[field], tags: undefined };
 }
+
+/** Minimal shape of a Vault highlight/card for single-tag-page Markdown export. */
+export type TagExportItem = {
+  id: string;
+  bookId: string;
+  text: string;
+  note?: string;
+  chapterTitle?: string;
+  sourceTitle?: string;
+  sourceAuthor?: string;
+  work?: string;
+  attribution?: string;
+  kind?: string;
+  url?: string;
+  ink?: { text?: string };
+  voice?: { transcript?: string };
+};
+
+export function tagPageFileName(name: string): string {
+  const slug = pageKey(name).replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "page";
+  return slug + ".md";
+}
+
+function formatCardMarkdown(item: TagExportItem, titles: Map<string, string>): string {
+  const parts: string[] = [];
+  const source = item.bookId === "inbox"
+    ? [item.work || item.sourceTitle, item.attribution || item.sourceAuthor].filter(Boolean).join(" · ")
+    : [titles.get(item.bookId) || item.sourceTitle, item.sourceAuthor, item.chapterTitle?.split(" stripe.press")[0]].filter(Boolean).join(" · ");
+  const isOneFieldNote = item.bookId === "inbox" && (!item.kind || item.kind === "idea" || item.kind === "note") && !item.work && !item.attribution && !item.url;
+  const text = (item.text || "").trim();
+  const note = (item.note || "").trim();
+  const voice = (item.voice?.transcript || "").trim();
+  const inkText = (item.ink?.text || "").trim();
+
+  if (isOneFieldNote) {
+    if (text) parts.push(text);
+    if (note && note !== text) parts.push(note);
+  } else {
+    if (text) {
+      const quoted = text.split(/\r?\n/).map((line) => "> " + line).join("\n");
+      parts.push(quoted);
+    }
+    if (item.url) parts.push(item.url);
+    if (source) parts.push("— " + source);
+    if (note) parts.push(note);
+  }
+  if (voice && voice !== text && voice !== note) parts.push(voice);
+  if (inkText && inkText !== note) parts.push(inkText);
+  return parts.join("\n\n");
+}
+
+/**
+ * Clean, structured Markdown for a single #hashtag page: title, page notes, linked cards in page order,
+ * and visible unlinked matches under "## Unlinked" (excluding dismissed cards and cards from other tags).
+ */
+export function tagPageMarkdown(input: {
+  name: string;
+  entries: PageEntry[];
+  unlinkedIds: string[];
+  byId: Map<string, TagExportItem>;
+  titles: Map<string, string>;
+}): string {
+  const title = input.name.replace(/^#/, "").trim() || "page";
+  const sections: string[] = ["# #" + title];
+  const bodyParts: string[] = [];
+
+  for (const entry of input.entries) {
+    if (entry.t === "b") {
+      const t = entry.text.trim();
+      if (t) bodyParts.push(t);
+    } else {
+      const item = input.byId.get(entry.id);
+      if (!item) continue;
+      const md = formatCardMarkdown(item, input.titles);
+      if (md) bodyParts.push(md);
+    }
+  }
+  if (bodyParts.length) sections.push(bodyParts.join("\n\n---\n\n"));
+
+  const unlinkedParts: string[] = [];
+  for (const id of input.unlinkedIds) {
+    const item = input.byId.get(id);
+    if (!item) continue;
+    const md = formatCardMarkdown(item, input.titles);
+    if (md) unlinkedParts.push(md);
+  }
+  if (unlinkedParts.length) {
+    sections.push("## Unlinked\n\n" + unlinkedParts.join("\n\n---\n\n"));
+  }
+
+  return sections.join("\n\n") + "\n";
+}
