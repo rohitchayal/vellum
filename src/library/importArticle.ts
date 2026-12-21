@@ -1,3 +1,4 @@
+import { DEMO } from "../demo/demo";
 import { hashColor } from "../spine/color";
 import { getBookRaw, patchBook, putBook, sha256, type BookRecord } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
@@ -97,10 +98,18 @@ export async function refetchArticle(book: BookRecord): Promise<ArrayBuffer> {
 export async function ensureBookBytes(book: BookRecord): Promise<ArrayBuffer | null> {
   const name = mainFile(book);
   const existing = await loadBytes(book.id, name);
-  if (existing) return existing;
+  if (existing && existing.byteLength > 0) return existing;
   if (book.kind === "article" && book.url) {
     try {
       return await refetchArticle(book);
+    } catch {
+      return null;
+    }
+  }
+  if (DEMO && book.kind !== "article") {
+    try {
+      const { recoverDemoBookBytes } = await import("../demo/seed");
+      return await recoverDemoBookBytes(book.id);
     } catch {
       return null;
     }

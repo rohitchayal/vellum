@@ -1,7 +1,7 @@
 import { importBook } from "../library/importBook";
 import { openBuffer, readText } from "../session";
 import { loadBytes, saveBytes } from "../storage/files";
-import { getMeta, getSettings, listBooks, putBook, putHighlight, putPage, putQuestion, putSettings, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { patchBook, getMeta, getSettings, listBooks, putBook, putHighlight, putPage, putQuestion, putSettings, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import { ARTICLE_FILE, buildArticleHtml } from "../../shared/articleDoc";
 import { hashColor } from "../spine/color";
 import { pageId } from "../../shared/tagPages";
@@ -136,6 +136,36 @@ export async function seedDemoFast(): Promise<string> {
   return DEMO_GUIDE_ID;
 }
 
+let cachedDemoEpub: ArrayBuffer | null = null;
+let epubFetchJob: Promise<ArrayBuffer | null> | null = null;
+
+/** Fetch Pride and Prejudice EPUB from demoRoot and verify it is a real ZIP/EPUB (>10KB, starts with PK). */
+export async function fetchDemoEpub(): Promise<ArrayBuffer | null> {
+  if (cachedDemoEpub && cachedDemoEpub.byteLength > 10_000) return cachedDemoEpub.slice(0);
+  if (!epubFetchJob) {
+    epubFetchJob = (async () => {
+      const url = new URL("demo/pride-and-prejudice.epub", location.origin + demoRoot).href;
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength <= 10_000) return null;
+      const head = new Uint8Array(bytes, 0, 2);
+      if (head[0] !== 0x50 || head[1] !== 0x4b) return null;
+      cachedDemoEpub = bytes;
+      return bytes.slice(0);
+    })().catch(() => null).finally(() => { epubFetchJob = null; });
+  }
+  return epubFetchJob;
+}
+
+/** On-demand self-healing in Demo Mode: re-fetch Pride and Prejudice and persist book.epub under bookId. */
+export async function recoverDemoBookBytes(bookId: string): Promise<ArrayBuffer | null> {
+  const bytes = await fetchDemoEpub();
+  if (!bytes) return null;
+  await saveBytes(bookId, "book.epub", bytes).catch(() => undefined);
+  return bytes;
+}
+
 let bookJob: Promise<string | null> | null = null;
 
 /** Phase 2 (background): fetch and import Pride and Prejudice + its highlights, #ideas links, and answered question. */
@@ -146,15 +176,26 @@ export function seedDemoBook(): Promise<string | null> {
 
 async function runSeedDemoBook(): Promise<string | null> {
   const existingId = await getMeta<string>(BOOK_ID_KEY);
-  if (await getMeta(BOOK_SEEDED) && existingId) return existingId;
+  if (await getMeta(BOOK_SEEDED) && existingId) {
+    const existingBytes = await loadBytes(existingId, "book.epub").catch(() => null);
+    if (existingBytes && existingBytes.byteLength > 10_000) return existingId;
+    const recovered = await recoverDemoBookBytes(existingId);
+    if (recovered) {
+      await openBuffer(existingId, recovered).catch(() => undefined);
+      return existingId;
+    }
+  }
   const now = Date.now();
-  const url = new URL("demo/pride-and-prejudice.epub", location.origin + demoRoot).href;
-  const response = await fetch(url);
-  if (!response.ok) return null;
-  const bytes = await response.arrayBuffer();
+  const bytes = await fetchDemoEpub();
+  if (!bytes) return null;
   const book = await importBook(new File([bytes], "pride-and-prejudice.epub", { type: "application/epub+zip" }));
-  const file = await loadBytes(book.id, "book.epub");
-  if (file) await openBuffer(book.id, file);
+  // Guard against stale sessions where BookRecord already existed in IndexedDB without book.epub bytes.
+  let file = await loadBytes(book.id, "book.epub").catch(() => null);
+  if (!file || file.byteLength <= 10_000) {
+    await saveBytes(book.id, "book.epub", bytes);
+    file = bytes;
+  }
+  await openBuffer(book.id, file);
 
   const samples = [
     { passage: "is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife.", note: "Austen opens with irony: the sentence states a belief everyone repeats, not a truth. #ideas" },
@@ -173,6 +214,12 @@ async function runSeedDemoBook(): Promise<string | null> {
     };
     await putHighlight(h, { silent: true });
     made.push(h);
+  }
+
+  if (!book.locator && made[0]) {
+    await patchBook(book.id, {
+      locator: { spineIndex: made[0].spineIndex, charOffset: made[0].start, chapterTitle: made[0].chapterTitle },
+    }).catch(() => undefined);
   }
 
   const ppMention = await findInBook(book, "that would not give one an unfavourable idea of his heart.");
@@ -215,18 +262,41 @@ async function runSeedDemoBook(): Promise<string | null> {
   return book.id;
 }
 
-/** Resolve Pride and Prejudice's book id (waiting for the background import if it is still running). */
-export async function getDemoBookId(): Promise<string | null> {
-  const saved = await getMeta<string>(BOOK_ID_KEY);
-  if (saved) return saved;
-  const rows = await listBooks().catch(() => []);
-  const found = rows.find((b) => b.kind !== "article");
-  if (found) return found.id;
-  return seedDemoBook().catch(() => null);
+let ensureJob: Promise<string | null> | null = null;
+
+/**
+ * Guarantee Pride and Prejudice AND its book.epub bytes are ready locally before opening it.
+ * Self-heals stale sessions where the BookRecord or SEEDED flag exists without book.epub bytes.
+ */
+export function ensureDemoBook(): Promise<string | null> {
+  if (!ensureJob) {
+    ensureJob = (async () => {
+      let id = await getMeta<string>(BOOK_ID_KEY).catch(() => undefined);
+      if (!id) {
+        const rows = await listBooks().catch(() => []);
+        id = rows.find((b) => b.kind !== "article")?.id;
+      }
+      if (id) {
+        const existing = await loadBytes(id, "book.epub").catch(() => null);
+        if (existing && existing.byteLength > 10_000) return id;
+        const recovered = await recoverDemoBookBytes(id);
+        if (recovered) {
+          await openBuffer(id, recovered).catch(() => undefined);
+          await setMeta(BOOK_ID_KEY, id).catch(() => undefined);
+          return id;
+        }
+      }
+      return seedDemoBook().catch(() => null);
+    })().finally(() => { ensureJob = null; });
+  }
+  return ensureJob;
 }
+
+export const getDemoBookId = ensureDemoBook;
 
 /** Start over: clear the demo database, session landing flag and files, then return to the demo root. */
 export async function resetDemo(): Promise<void> {
+  cachedDemoEpub = null;
   try { sessionStorage.removeItem("vellum-demo-landed"); sessionStorage.removeItem("vellum-demo-bar"); } catch { /* ignore */ }
   try {
     const root = await navigator.storage?.getDirectory?.();

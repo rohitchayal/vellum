@@ -228,7 +228,14 @@ export function ReaderPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [marginOn, marginAllowed, basePrefs, marginTextKey]);
   const popRef = useRef<HTMLDivElement>(null);
-  const [spineIndex, setSpineIndex] = useState(() => (DEMO && demoAction === "margin" && !article && book.spine.length > 1 && !book.locator?.spineIndex ? 1 : book.locator?.spineIndex || 0));
+  const [spineIndex, setSpineIndex] = useState(() => {
+    if (book.locator?.spineIndex) return book.locator.spineIndex;
+    if (DEMO && demoAction === "margin" && !article && book.spine.length > 1) {
+      const ch1 = book.toc.find((t) => /chapter\s+(1|i)\b/i.test(t.title));
+      return ch1 ? ch1.spineIndex : 1;
+    }
+    return 0;
+  });
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const [chapterTitle, setChapterTitle] = useState(book.locator?.chapterTitle || book.spine[0]?.title || "");

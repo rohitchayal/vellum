@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DEMO_GUIDE_ID, getDemoBookId, resetDemo } from "./seed";
+import { DEMO_GUIDE_ID, ensureDemoBook, resetDemo } from "./seed";
 
 type Props = {
   pathname: string;
@@ -13,6 +13,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
     try { return sessionStorage.getItem("vellum-demo-bar") === "collapsed"; } catch { return false; }
   });
   const [busy, setBusy] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
 
   const toggle = (next: boolean) => {
     try { sessionStorage.setItem("vellum-demo-bar", next ? "collapsed" : "open"); } catch { /* ignore */ }
@@ -20,26 +21,32 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
   };
 
   const openMargin = async () => {
-    if (busy) return;
-    setBusy("margin");
+    if (working) return;
+    setWorking(true);
+    const timer = window.setTimeout(() => setBusy("margin"), 100);
     try {
-      const id = await getDemoBookId();
+      const id = await ensureDemoBook();
       if (id) go(`/read/${encodeURIComponent(id)}?demo=margin`);
     } finally {
+      window.clearTimeout(timer);
       setBusy(null);
+      setWorking(false);
     }
   };
 
   const openAsk = async () => {
-    if (busy) return;
-    setBusy("ask");
+    if (working) return;
+    setWorking(true);
+    const timer = window.setTimeout(() => setBusy("ask"), 100);
     try {
-      // If already reading a book or the guide, open Ask AI right here; otherwise open the guide with Ask AI open.
+      // If already reading a book or the guide, open Ask AI right here; otherwise open Pride and Prejudice (or guide) with Ask AI open.
       const m = pathname.match(/^\/read\/([^/]+)/);
-      const id = m ? decodeURIComponent(m[1]) : (await getDemoBookId()) || DEMO_GUIDE_ID;
+      const id = m ? decodeURIComponent(m[1]) : (await ensureDemoBook()) || DEMO_GUIDE_ID;
       go(`/read/${encodeURIComponent(id)}?demo=ask&t=${Date.now()}`);
     } finally {
+      window.clearTimeout(timer);
       setBusy(null);
+      setWorking(false);
     }
   };
 
@@ -66,7 +73,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
         type="button"
         className={`demo-btn${pathname.startsWith("/read/") && !pathname.includes(DEMO_GUIDE_ID) ? " on" : ""}`}
         data-testid="demo-btn-margin"
-        disabled={busy !== null}
+        disabled={working}
         onClick={() => void openMargin()}
       >
         {busy === "margin" ? "Opening…" : "Margin"}
@@ -75,10 +82,10 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
         type="button"
         className="demo-btn"
         data-testid="demo-btn-ask"
-        disabled={busy !== null}
+        disabled={working}
         onClick={() => void openAsk()}
       >
-        Ask AI
+        {busy === "ask" ? "Opening…" : "Ask AI"}
       </button>
       <button
         type="button"

@@ -65,6 +65,10 @@ function installApiStub() {
     if (path === "/api/mail/status") return json({ enabled: false });
     if (path === "/api/vectors/status") return json({ enabled: false });
     if (path === "/api/capture/tokens") return json({ tokens: [] });
+    if (path.startsWith("/api/files/")) {
+      if (path.endsWith("/book.epub")) return original(withRoot("/demo/pride-and-prejudice.epub") as string, init);
+      return new Response(null, { status: 404 });
+    }
     if (path === "/api/article" || path === "/api/add" || path === "/api/peek") {
       return json({ message: "Demo mode: saving web links needs a self-hosted Vellum server. The sample article is already in the Library." }, 400);
     }

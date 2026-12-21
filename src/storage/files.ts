@@ -9,6 +9,10 @@ const canWriteOpfs =
   typeof FileSystemFileHandle !== "undefined" &&
   typeof FileSystemFileHandle.prototype.createWritable === "function";
 
+// In Demo Mode, keep an in-memory copy of saved files so iOS Safari Private Browsing or
+// IndexedDB eviction can never leave a seeded demo book unreadable in the active session.
+const demoMemory = new Map<string, ArrayBuffer>();
+
 async function directory() {
   if (!navigator.storage?.getDirectory) throw new Error("no opfs");
   const root = await navigator.storage.getDirectory();
@@ -16,6 +20,8 @@ async function directory() {
 }
 
 async function writeLocal(id: string, name: string, data: ArrayBuffer): Promise<void> {
+  const key = `${id}/${name}`;
+  if (DEMO && data.byteLength > 0) demoMemory.set(key, data.slice(0));
   if (canWriteOpfs) {
     try {
       const dir = await directory();
@@ -27,10 +33,15 @@ async function writeLocal(id: string, name: string, data: ArrayBuffer): Promise<
       return;
     } catch { /* fall through to IndexedDB blob store */ }
   }
-  await putBlob(`${id}/${name}`, data);
+  try {
+    await putBlob(key, data);
+  } catch (err) {
+    if (!DEMO) throw err;
+  }
 }
 
 async function readLocal(id: string, name: string): Promise<ArrayBuffer | null> {
+  const key = `${id}/${name}`;
   if (canWriteOpfs) {
     try {
       const dir = await directory();
@@ -41,7 +52,15 @@ async function readLocal(id: string, name: string): Promise<ArrayBuffer | null> 
       if (buf.byteLength > 0) return buf;
     } catch { /* fall through to IndexedDB blob store */ }
   }
-  return (await getBlob(`${id}/${name}`)) || null;
+  try {
+    const blob = await getBlob(key);
+    if (blob && blob.byteLength > 0) return blob;
+  } catch { /* fall through to demo memory */ }
+  if (DEMO) {
+    const mem = demoMemory.get(key);
+    if (mem && mem.byteLength > 0) return mem.slice(0);
+  }
+  return null;
 }
 
 /** Keep a file on this device and queue it for the server. */
@@ -66,6 +85,7 @@ export async function loadLocalBytes(id: string, name: string): Promise<ArrayBuf
 }
 
 export async function hasLocalBytes(id: string, name: string): Promise<boolean> {
+  const key = `${id}/${name}`;
   if (canWriteOpfs) {
     try {
       const dir = await directory();
@@ -75,14 +95,20 @@ export async function hasLocalBytes(id: string, name: string): Promise<boolean> 
       if (file.size > 0) return true;
     } catch { /* fall through to IndexedDB blob store */ }
   }
-  const blob = await getBlob(`${id}/${name}`);
-  return Boolean(blob && blob.byteLength > 0);
+  try {
+    const blob = await getBlob(key);
+    if (blob && blob.byteLength > 0) return true;
+  } catch { /* ignore */ }
+  return Boolean(DEMO && (demoMemory.get(key)?.byteLength || 0) > 0);
 }
 
 export { remoteEnabled };
 
 /** Delete a book's files from this device (not the server). Quiet when there is nothing to delete. */
 export async function removeLocalFiles(id: string): Promise<void> {
+  for (const key of [...demoMemory.keys()]) {
+    if (key.startsWith(`${id}/`)) demoMemory.delete(key);
+  }
   try {
     const dir = await directory();
     await dir.removeEntry(id, { recursive: true });
