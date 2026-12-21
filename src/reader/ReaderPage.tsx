@@ -206,7 +206,8 @@ export function ReaderPage({
   const article = book.kind === "article";
   // Only on an iPad, and only in books: phones and laptops never widen the margins or lock the text size,
   // even if margin mode was stored on here (the stored value is simply ignored; notes stay in the data).
-  const marginAllowed = !article && isIPad();
+  // The demo lets visitors try Margin Mode on phones and in the guide article too.
+  const marginAllowed = DEMO || (!article && isIPad());
   const [marginOn, setMarginOn] = useState(() => marginAllowed && readMarginMode());
   // Margin mode's text for this book: locked to its notes' layout once it has any; until then the size and spacing
   // chosen for it here (or the original layout), with a choice being tried shown live.

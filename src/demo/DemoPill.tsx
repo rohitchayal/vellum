@@ -11,8 +11,8 @@ export function DemoPill() {
   if (hidden) return null;
   return (
     <div className="demo-pill" role="status" data-testid="demo-pill">
-      <span>Demo mode · data stays in your browser</span>
-      <button type="button" data-testid="demo-reset" onClick={() => { if (confirm("Reset the demo? Sample books and notes come back, and anything you added here is cleared.")) void resetDemo(); }}>Reset demo</button>
+      <span>Demo · stays in your browser</span>
+      <button type="button" data-testid="demo-reset" onClick={() => { if (confirm("Reset the demo? Sample books and notes come back, and anything you added here is cleared.")) void resetDemo(); }}>Reset</button>
       <button type="button" aria-label="Hide demo note" onClick={() => { try { sessionStorage.setItem("vellum-demo-pill", "hidden"); } catch { /* ignore */ } setHidden(true); }}>×</button>
     </div>
   );

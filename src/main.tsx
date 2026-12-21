@@ -44,7 +44,10 @@ if ("PerformanceObserver" in window) {
 async function boot() {
   if (DEMO) {
     const { seedDemo } = await import("./demo/seed");
-    await seedDemo().catch(() => undefined);
+    const guideId = await seedDemo().catch(() => null);
+    // A fresh demo opened at its root starts inside the Welcome guide.
+    const { demoRoute } = await import("./demo/demo");
+    if (guideId && demoRoute().pathname === "/") history.replaceState({}, "", "/read/" + guideId);
   }
   render();
 }

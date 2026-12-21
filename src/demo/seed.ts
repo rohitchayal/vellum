@@ -1,14 +1,15 @@
 import { importBook } from "../library/importBook";
 import { openBuffer, readText } from "../session";
 import { loadBytes } from "../storage/files";
-import { getMeta, getSettings, putBook, putSettings, putHighlight, putPage, putQuestion, setMeta, sha256, type BookRecord, type Highlight } from "../storage/db";
+import { getMeta, getSettings, listBooks, putBook, putSettings, putHighlight, putPage, putQuestion, setMeta, sha256, type BookRecord, type Highlight } from "../storage/db";
 import { saveBytes } from "../storage/files";
 import { ARTICLE_FILE, buildArticleHtml } from "../../shared/articleDoc";
 import { hashColor } from "../spine/color";
 import { pageId } from "../../shared/tagPages";
 import { demoRoot } from "./demo";
 
-const SEEDED = "demo-seeded-v1";
+const SEEDED = "demo-seeded-v2";
+const GUIDE_ID = "demo-guide-id";
 
 /** Text of a chapter the way the reader counts highlight offsets (all text in the body). */
 function bodyText(html: string): string {
@@ -48,24 +49,29 @@ async function findInBook(book: BookRecord, passage: string): Promise<{ spineInd
   return null;
 }
 
-const ARTICLE_TITLE = "Reading Twice: Notes on Slow Attention";
-const ARTICLE_URL = "https://example.com/demo/reading-twice";
+const ARTICLE_TITLE = "Welcome to Vellum";
+const ARTICLE_URL = "https://example.com/demo/welcome";
 const ARTICLE_BODY = [
-  "<p>Most of what we read passes through us like weather. We finish a chapter, close the book, and a week later remember only that we liked it. The problem is rarely memory. It is attention: we read once, quickly, and never come back.</p>",
-  "<p>Reading twice is a small habit with a large effect. The first pass is for the story or the argument. The second pass is for noticing: which sentences made you stop, which ideas surprised you, which claims you disagreed with. A highlight is a note to your future self that says, <em>come back here</em>.</p>",
-  "<p>Focus is not the same as effort. You can stare at a page for an hour and absorb nothing if your attention keeps slipping to the next notification. Focus is the decision to stay with one thing long enough for it to become interesting.</p>",
-  "<p>A commonplace book, the old practice of copying out passages worth keeping, worked because copying forced a second reading. Highlighting, tagging and writing a short comment do the same work with less friction. The point is not to collect more. It is to return.</p>",
-  "<p>So keep a short list of ideas you want to think about, and visit it often. Ideas become useful only when they meet each other.</p>",
+  "<p>Welcome! This short guide takes about a minute. Try each step right here, or in <em>Pride and Prejudice</em>, which is already in your Library.</p>",
+  "<h2>1. Margin Mode becomes Vault highlights</h2>",
+  "<p>Open <em>Pride and Prejudice</em> and tap the pencil icon to turn on Margin Mode. Underline a sentence, or write a quick note like <em>idea</em> in the margin. Turn Margin Mode off, and your ink becomes a real yellow highlight in your Vault, with your note saved beside it.</p>",
+  "<h2>2. Real books flow into the same Vault</h2>",
+  "<p><em>Pride and Prejudice</em> is loaded as a full EPUB. Open it from your Library to read with calm Kindle and Apple Books style typography. Select any passage and tap <strong>Save to Vault</strong>: book passages land in the same Vault as everything else.</p>",
+  "<h2>3. Ask questions right inside the reader</h2>",
+  "<p>Select any sentence, here or in the book, and ask a question in the box that appears, or tap <strong>Explain</strong>. You can ask a follow-up under the answer, and save the answer to your Vault with the passage.</p>",
+  "<h2>4. Every #hashtag is a live page</h2>",
+  "<p>Add a #hashtag to any note and it becomes a page. Open Vault, tap <strong>Pages</strong>, then <strong>#ideas</strong>. You will see notes written on the page, linked highlights from both the book and this guide, and unlinked notes that mention ideas without the tag. Export the page as one Markdown file for your AI assistant.</p>",
+  "<p>That is the tour. Keep reading, keep what matters, and come back to your ideas.</p>",
 ].join("\n");
 
 async function seedArticle(): Promise<BookRecord> {
   const id = "a-" + (await sha256(new TextEncoder().encode(ARTICLE_URL).buffer as ArrayBuffer)).slice(0, 20);
-  const html = buildArticleHtml({ url: ARTICLE_URL, title: ARTICLE_TITLE, byline: "Vellum demo", siteName: "Sample essay", html: ARTICLE_BODY });
+  const html = buildArticleHtml({ url: ARTICLE_URL, title: ARTICLE_TITLE, byline: "Vellum guide", siteName: "Vellum", html: ARTICLE_BODY });
   await saveBytes(id, ARTICLE_FILE, new TextEncoder().encode(html).buffer as ArrayBuffer);
   const colors = hashColor(ARTICLE_TITLE);
   const chars = ARTICLE_BODY.replace(/<[^>]+>/g, "").length;
   const record: BookRecord = {
-    id, title: ARTICLE_TITLE, author: "Vellum demo", addedAt: Date.now() - 1000, wordCount: Math.round(chars / 5.5),
+    id, title: ARTICLE_TITLE, author: "Vellum guide", addedAt: Date.now() - 1000, wordCount: Math.round(chars / 5.5),
     color: colors.color, ink: colors.ink, progress: 0,
     spine: [{ href: ARTICLE_FILE, title: ARTICLE_TITLE, chars }],
     toc: [{ title: ARTICLE_TITLE, href: ARTICLE_FILE, spineIndex: 0 }],
@@ -76,8 +82,8 @@ async function seedArticle(): Promise<BookRecord> {
 }
 
 /** Fill a fresh demo with public-domain and original sample content, once. */
-export async function seedDemo(): Promise<void> {
-  if (await getMeta(SEEDED)) return;
+export async function seedDemo(): Promise<string | null> {
+  if (await getMeta(SEEDED)) return (await getMeta<string>(GUIDE_ID)) || null;
   const now = Date.now();
   // First visit follows the visitor's own light/dark setting.
   await putSettings({ ...(await getSettings()), auto: true } as Awaited<ReturnType<typeof getSettings>>);
@@ -87,6 +93,10 @@ export async function seedDemo(): Promise<void> {
   const file = await loadBytes(book.id, "book.epub");
   if (file) await openBuffer(book.id, file);
   const article = await seedArticle();
+  // An earlier demo had a sample essay; the guide replaces it.
+  for (const old of await listBooks()) {
+    if (old.kind === "article" && old.title === "Reading Twice: Notes on Slow Attention") await putBook({ ...old, deleted: true });
+  }
 
   const samples = [
     { passage: "is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife.", note: "Austen opens with irony: the sentence states a belief everyone repeats, not a truth. #ideas" },
@@ -106,24 +116,40 @@ export async function seedDemo(): Promise<void> {
     await putHighlight(h, { silent: true });
     made.push(h);
   }
+  // Guide highlights: one linked to #ideas, and one that only mentions ideas (an unlinked reference).
   const articleText = bodyText(ARTICLE_BODY);
-  const ap = "Focus is the decision to stay with one thing long enough for it to become interesting.";
-  const ah = locate(articleText, ap);
-  if (ah) {
+  const guideHighlights = [
+    { id: "demo-hl-guide-ideas", passage: "Add a #hashtag to any note and it becomes a page.", note: "Tags are how notes find their page. #ideas" },
+    { id: "demo-hl-guide-mention", passage: "Keep reading, keep what matters, and come back to your ideas.", note: "A good habit for any reading list." },
+  ];
+  for (const g of guideHighlights) {
+    const hit = locate(articleText, g.passage);
+    if (!hit) continue;
     await putHighlight({
-      id: "demo-hl-article", bookId: article.id, spineIndex: 0, start: ah.start, end: ah.end, text: articleText.slice(ah.start, ah.end),
-      chapterTitle: ARTICLE_TITLE, createdAt: now - 30000, note: "Worth remembering when reading feels scattered. #focus",
+      id: g.id, bookId: article.id, spineIndex: 0, start: hit.start, end: hit.end, text: articleText.slice(hit.start, hit.end),
+      chapterTitle: ARTICLE_TITLE, createdAt: now - 30000, note: g.note,
       sourceTitle: article.title, sourceAuthor: article.author, sourceKind: "article", url: ARTICLE_URL,
     }, { silent: true });
   }
+  // A Pride and Prejudice highlight that mentions ideas without the tag: a second unlinked reference.
+  const ppMention = await findInBook(book, "that would not give one an unfavourable idea of his heart.");
+  if (ppMention) {
+    await putHighlight({
+      id: "demo-hl-pp-mention", bookId: book.id, spineIndex: ppMention.spineIndex, start: ppMention.start, end: ppMention.end, text: ppMention.text,
+      chapterTitle: ppMention.chapterTitle, createdAt: now - 25000, note: "Bingley stays open to new ideas about people before judging them.",
+      sourceTitle: book.title, sourceAuthor: book.author, sourceKind: "book",
+    }, { silent: true });
+  }
 
-  const linked = made.find((h) => h.note?.includes("#ideas"));
+  const ideasFromBook = made.filter((h) => h.note?.includes("#ideas"));
   await putPage({
     id: pageId("ideas"), name: "ideas", key: "ideas",
     body: [
-      { t: "b", id: "demo-blk-1", text: "Ideas worth keeping: the ones that change how I read the next book. Austen hides her argument inside irony." },
-      ...(linked ? [{ t: "n" as const, id: linked.id }] : []),
-      { t: "b", id: "demo-blk-2", text: "Export this page as Markdown to send it to an AI assistant." },
+      { t: "b", id: "demo-blk-1", text: "Ideas worth keeping are the ones that change how I read the next book. Austen hides her argument inside irony." },
+      ...ideasFromBook.map((h) => ({ t: "n" as const, id: h.id })),
+      { t: "n", id: "demo-hl-guide-ideas" },
+      { t: "b", id: "demo-blk-2", text: "Below, Unlinked gathers notes that mention ideas without the #ideas tag. Link the ones that belong here." },
+      { t: "b", id: "demo-blk-3", text: "Tap Export to send this page as one Markdown file to an AI assistant." },
     ],
     createdAt: now, updatedAt: now,
   });
@@ -139,7 +165,9 @@ export async function seedDemo(): Promise<void> {
       createdAt: now - 20000, answeredAt: now - 19000,
     });
   }
+  await setMeta(GUIDE_ID, article.id);
   await setMeta(SEEDED, true);
+  return article.id;
 }
 
 /** Start over: clear the demo database and files, then reload. */
@@ -152,5 +180,6 @@ export async function resetDemo(): Promise<void> {
     const req = indexedDB.deleteDatabase("vellum-demo");
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
-  location.reload();
+  // Back to the demo root, so the fresh demo opens on the guide again.
+  location.replace(demoRoot);
 }

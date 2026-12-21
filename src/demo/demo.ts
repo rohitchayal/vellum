@@ -1,3 +1,4 @@
+import { demoAnswer } from "./answers";
 /**
  * Demo mode: a zero-server, browser-only Vellum for static hosting (GitHub Pages).
  * On when built with VITE_DEMO=1, or when the address has ?demo=1.
@@ -54,10 +55,9 @@ function installApiStub() {
     if (path === "/api/health") return json({ ok: true, companion: true, demo: true });
     if (path === "/api/sync/status") return json({ enabled: false });
     if (path === "/api/companion") {
-      let selected = "";
-      try { selected = String((JSON.parse(String(init?.body || "{}")) as { selectedText?: string }).selectedText || "").trim(); } catch { /* no body */ }
-      const quote = selected ? "\n\n“" + (selected.length > 220 ? selected.slice(0, 220).trim() + "…" : selected) + "”" : "";
-      return sse(DEMO_AI_NOTE + quote);
+      let body: { intent?: string; selectedText?: string; question?: string; bookTitle?: string } = {};
+      try { body = JSON.parse(String(init?.body || "{}")); } catch { /* no body */ }
+      return sse(demoAnswer(body));
     }
     if (path === "/api/ocr") return json({ text: "Demo margin note" });
     if (path === "/api/version") return json({ version: null });
