@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { DEMO, demoRoot } from "./demo/demo";
 
 /**
  * Catches a render error in one part of the screen so it can never freeze the app: the part
@@ -36,7 +37,12 @@ export function AppFallback() {
         <div className="kicker">Vellum</div>
         <h1>Something went wrong</h1>
         <p className="lede">Your highlights and notes are safe. Reload to carry on reading.</p>
-        <button className="btn" onClick={() => window.location.assign("/")}>Back to the library</button>
+        <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+          <button className="btn" onClick={() => window.location.assign(DEMO ? demoRoot : "/")}>Back to the library</button>
+          {DEMO ? (
+            <button className="btn" onClick={() => { void import("./demo/seed").then((m) => m.resetDemo()); }}>Reset demo</button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

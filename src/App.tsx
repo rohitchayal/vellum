@@ -1,5 +1,5 @@
 import { DEMO, demoRoute } from "./demo/demo";
-import { DemoPill } from "./demo/DemoPill";
+import { DemoBar } from "./demo/DemoBar";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { applyChromeTheme, useSystemDark } from "./display";
 import { readingPrefs } from "./reader/prefs";
@@ -176,7 +176,10 @@ function Screens() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(readMatch)]);
   const bookId = readMatch ? decodeURIComponent(readMatch[1]) : undefined;
-  const jump = new URLSearchParams(search).get("hl") || undefined;
+  const searchParams = new URLSearchParams(search);
+  const jump = searchParams.get("hl") || undefined;
+  const demoAction = DEMO ? (searchParams.get("demo") as "margin" | "ask" | null) || undefined : undefined;
+  const demoToken = DEMO ? searchParams.get("t") || undefined : undefined;
 
   if (pathname === "/add") {
     if (books === null) return <div className="app"><p className="add-status" role="status" data-testid="add-status">Adding to your Library…</p></div>;
@@ -216,24 +219,29 @@ function Screens() {
       );
     }
     return (
-      <ReaderPage
-        key={`${book.id}:${jump || ""}`}
-        book={book}
-        jump={jump}
-        onVault={() => go("/vault")}
-        settings={settings}
-        prefs={prefs}
-        onSettings={updateSettings}
-        onBack={() => go("/")}
-        onBook={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)}
-      />
+      <>
+        <ReaderPage
+          key={`${book.id}:${jump || ""}`}
+          book={book}
+          jump={jump}
+          demoAction={demoAction}
+          demoToken={demoToken}
+          onVault={() => go("/vault")}
+          settings={settings}
+          prefs={prefs}
+          onSettings={updateSettings}
+          onBack={() => go("/")}
+          onBook={(next) => setBooks((rows) => rows?.map((item) => (item.id === next.id ? next : item)) || rows)}
+        />
+        {DEMO ? <DemoBar pathname={pathname} hasTabs={false} go={go} /> : null}
+      </>
     );
   }
 
   const params = new URLSearchParams(search);
   const frame = (place: NavPlace, screen: React.ReactNode) => (
     <div className={pad ? `app-shell nav-${pad}` : laptop ? "app-shell nav-sidebar nav-laptop" : phone ? "app-shell has-tabs" : "app-shell"}>
-      {DEMO ? <DemoPill /> : null}
+      {DEMO ? <DemoBar pathname={pathname} hasTabs={Boolean(phone && !capturing && !hideFab)} go={go} /> : null}
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>

@@ -190,6 +190,8 @@ export function ReaderPage({
   onBook,
   onVault,
   jump,
+  demoAction,
+  demoToken,
 }: {
   book: BookRecord;
   settings: Settings;
@@ -200,6 +202,8 @@ export function ReaderPage({
   onBook: (book: BookRecord) => void;
   onVault?: () => void;
   jump?: string;
+  demoAction?: "margin" | "ask";
+  demoToken?: string;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Margin mode (this device only): wide writable margins and one fixed layout, so handwriting stays put.
@@ -208,7 +212,7 @@ export function ReaderPage({
   // even if margin mode was stored on here (the stored value is simply ignored; notes stay in the data).
   // The demo lets visitors try Margin Mode on phones and in the guide article too.
   const marginAllowed = DEMO || (!article && isIPad());
-  const [marginOn, setMarginOn] = useState(() => marginAllowed && readMarginMode());
+  const [marginOn, setMarginOn] = useState(() => marginAllowed && (readMarginMode() || (DEMO && demoAction === "margin")));
   // Margin mode's text for this book: locked to its notes' layout once it has any; until then the size and spacing
   // chosen for it here (or the original layout), with a choice being tried shown live.
   const [marginLock, setMarginLock] = useState<MarginText | null>(null);
@@ -224,7 +228,7 @@ export function ReaderPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [marginOn, marginAllowed, basePrefs, marginTextKey]);
   const popRef = useRef<HTMLDivElement>(null);
-  const [spineIndex, setSpineIndex] = useState(book.locator?.spineIndex || 0);
+  const [spineIndex, setSpineIndex] = useState(() => (DEMO && demoAction === "margin" && !article && book.spine.length > 1 && !book.locator?.spineIndex ? 1 : book.locator?.spineIndex || 0));
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const [chapterTitle, setChapterTitle] = useState(book.locator?.chapterTitle || book.spine[0]?.title || "");
@@ -862,6 +866,31 @@ export function ReaderPage({
         ? (offline && converted.queuedOcr ? "Margin mode off · saved to Vault (handwriting queued)" : "Margin mode off · saved to Vault")
         : notes ? "Margin mode off. Your notes come back when you turn it on" : "Margin mode off");
   }
+
+  // Keep DemoBar hidden whenever Margin Mode's bottom toolbar is active so they never overlap.
+  useEffect(() => {
+    if (!DEMO) return;
+    if (marginOn && marginAllowed) document.documentElement.dataset.marginBar = "1";
+    else delete document.documentElement.dataset.marginBar;
+    return () => { delete document.documentElement.dataset.marginBar; };
+  }, [marginOn, marginAllowed]);
+
+  // Respond to one-tap Demo bar actions (?demo=margin / ?demo=ask).
+  useEffect(() => {
+    if (!DEMO || !demoAction) return;
+    if (demoAction === "margin" && marginAllowed) {
+      writeMarginMode(true);
+      setMarginSetupOpen(false);
+      setMarginOn(true);
+      setMarginTools((v) => ({ ...v, draw: true }));
+    } else if (demoAction === "ask") {
+      setBrightOpen(false);
+      closeSelection();
+      if (narrow) { setPanel(false); setQuestionsOpen(true); }
+      else { setQuestionsOpen(false); setPanel(true); }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoAction, demoToken]);
 
   // Ink on figures: loaded once, refreshed when another device draws.
   useEffect(() => {

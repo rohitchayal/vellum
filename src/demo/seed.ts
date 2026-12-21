@@ -1,17 +1,17 @@
 import { importBook } from "../library/importBook";
 import { openBuffer, readText } from "../session";
-import { loadBytes } from "../storage/files";
-import { getMeta, getSettings, listBooks, putBook, putSettings, putHighlight, putPage, putQuestion, setMeta, sha256, type BookRecord, type Highlight } from "../storage/db";
-import { saveBytes } from "../storage/files";
+import { loadBytes, saveBytes } from "../storage/files";
+import { getMeta, getSettings, listBooks, putBook, putHighlight, putPage, putQuestion, putSettings, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import { ARTICLE_FILE, buildArticleHtml } from "../../shared/articleDoc";
 import { hashColor } from "../spine/color";
 import { pageId } from "../../shared/tagPages";
 import { demoRoot } from "./demo";
 
-const SEEDED = "demo-seeded-v2";
-const GUIDE_ID = "demo-guide-id";
+export const DEMO_GUIDE_ID = "a-demo-welcome";
+const FAST_SEEDED = "demo-fast-v3";
+const BOOK_SEEDED = "demo-book-v3";
+const BOOK_ID_KEY = "demo-book-id";
 
-/** Text of a chapter the way the reader counts highlight offsets (all text in the body). */
 function bodyText(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   return doc.body?.textContent || "";
@@ -19,7 +19,6 @@ function bodyText(html: string): string {
 
 const squash = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\s+/g, " ");
 
-/** Find a passage in a chapter, tolerant of curly quotes and spacing; returns offsets in the chapter's DOM text. */
 function locate(text: string, passage: string): { start: number; end: number } | null {
   const direct = text.indexOf(passage);
   if (direct >= 0) return { start: direct, end: direct + passage.length };
@@ -52,51 +51,110 @@ async function findInBook(book: BookRecord, passage: string): Promise<{ spineInd
 const ARTICLE_TITLE = "Welcome to Vellum";
 const ARTICLE_URL = "https://example.com/demo/welcome";
 const ARTICLE_BODY = [
-  "<p>Welcome! This short guide takes about a minute. Try each step right here, or in <em>Pride and Prejudice</em>, which is already in your Library.</p>",
+  "<p>Welcome! This short guide takes about a minute. Tap any button in the bar below to jump straight to a feature, or read through right here.</p>",
   "<h2>1. Margin Mode becomes Vault highlights</h2>",
-  "<p>Open <em>Pride and Prejudice</em> and tap the pencil icon to turn on Margin Mode. Underline a sentence, or write a quick note like <em>idea</em> in the margin. Turn Margin Mode off, and your ink becomes a real yellow highlight in your Vault, with your note saved beside it.</p>",
+  "<p>Tap <strong>Margin</strong> below (or open <em>Pride and Prejudice</em> and tap the pencil icon). Underline a sentence or write a quick note like <em>idea</em> in the margin. Turn Margin Mode off, and your ink converts into a real yellow highlight in your Vault.</p>",
   "<h2>2. Real books flow into the same Vault</h2>",
-  "<p><em>Pride and Prejudice</em> is loaded as a full EPUB. Open it from your Library to read with calm Kindle and Apple Books style typography. Select any passage and tap <strong>Save to Vault</strong>: book passages land in the same Vault as everything else.</p>",
-  "<h2>3. Ask questions right inside the reader</h2>",
-  "<p>Select any sentence, here or in the book, and ask a question in the box that appears, or tap <strong>Explain</strong>. You can ask a follow-up under the answer, and save the answer to your Vault with the passage.</p>",
+  "<p><em>Pride and Prejudice</em> is loaded as a full EPUB in your Library with calm Kindle and Apple Books typography. Select any passage and tap <strong>Save to Vault</strong>: book passages flow into the same Vault as web articles.</p>",
+  "<h2>3. Ask AI right inside the reader</h2>",
+  "<p>Select any sentence, here or in the book, and ask a question or tap <strong>Explain</strong> — or tap <strong>Ask AI</strong> below. Ask follow-ups under the answer and save the whole thread to your Vault.</p>",
   "<h2>4. Every #hashtag is a live page</h2>",
-  "<p>Add a #hashtag to any note and it becomes a page. Open Vault, tap <strong>Pages</strong>, then <strong>#ideas</strong>. You will see notes written on the page, linked highlights from both the book and this guide, and unlinked notes that mention ideas without the tag. Export the page as one Markdown file for your AI assistant.</p>",
+  "<p>Add a #hashtag to any note and it becomes a page. Tap <strong>#ideas</strong> below to see notes written on the page, linked highlights from both the book and this guide, unlinked mentions of ideas, and one-tap Markdown export.</p>",
   "<p>That is the tour. Keep reading, keep what matters, and come back to your ideas.</p>",
 ].join("\n");
 
-async function seedArticle(): Promise<BookRecord> {
-  const id = "a-" + (await sha256(new TextEncoder().encode(ARTICLE_URL).buffer as ArrayBuffer)).slice(0, 20);
+async function seedGuide(): Promise<BookRecord> {
   const html = buildArticleHtml({ url: ARTICLE_URL, title: ARTICLE_TITLE, byline: "Vellum guide", siteName: "Vellum", html: ARTICLE_BODY });
-  await saveBytes(id, ARTICLE_FILE, new TextEncoder().encode(html).buffer as ArrayBuffer);
+  await saveBytes(DEMO_GUIDE_ID, ARTICLE_FILE, new TextEncoder().encode(html).buffer as ArrayBuffer);
   const colors = hashColor(ARTICLE_TITLE);
   const chars = ARTICLE_BODY.replace(/<[^>]+>/g, "").length;
   const record: BookRecord = {
-    id, title: ARTICLE_TITLE, author: "Vellum guide", addedAt: Date.now() - 1000, wordCount: Math.round(chars / 5.5),
+    id: DEMO_GUIDE_ID, title: ARTICLE_TITLE, author: "Vellum guide", addedAt: Date.now() - 1000, wordCount: Math.round(chars / 5.5),
     color: colors.color, ink: colors.ink, progress: 0,
     spine: [{ href: ARTICLE_FILE, title: ARTICLE_TITLE, chars }],
     toc: [{ title: ARTICLE_TITLE, href: ARTICLE_FILE, spineIndex: 0 }],
-    kind: "article", url: ARTICLE_URL, siteName: "Sample essay", openedAt: Date.now() - 500,
+    kind: "article", url: ARTICLE_URL, siteName: "Vellum", openedAt: Date.now() - 500,
   };
   await putBook(record);
   return record;
 }
 
-/** Fill a fresh demo with public-domain and original sample content, once. */
-export async function seedDemo(): Promise<string | null> {
-  if (await getMeta(SEEDED)) return (await getMeta<string>(GUIDE_ID)) || null;
+/** Phase 1 (<30ms, zero network): seed the Welcome guide, its highlights, and the #ideas page so the UI renders immediately. */
+export async function seedDemoFast(): Promise<string> {
+  if (await getMeta(FAST_SEEDED)) return DEMO_GUIDE_ID;
   const now = Date.now();
-  // First visit follows the visitor's own light/dark setting.
   await putSettings({ ...(await getSettings()), auto: true } as Awaited<ReturnType<typeof getSettings>>);
+  const article = await seedGuide();
+
+  // Hide any older demo guide/essay left from an earlier demo version.
+  for (const old of await listBooks()) {
+    if (old.kind === "article" && old.id !== DEMO_GUIDE_ID && (old.title === "Reading Twice: Notes on Slow Attention" || old.title === ARTICLE_TITLE)) {
+      await putBook({ ...old, deleted: true });
+    }
+  }
+
+  const articleText = bodyText(ARTICLE_BODY);
+  const guideHighlights = [
+    { id: "demo-hl-guide-ideas", passage: "Add a #hashtag to any note and it becomes a page.", note: "Tags are how notes find their page. #ideas" },
+    { id: "demo-hl-guide-mention", passage: "Keep reading, keep what matters, and come back to your ideas.", note: "A good habit for any reading list." },
+  ];
+  for (const g of guideHighlights) {
+    const hit = locate(articleText, g.passage);
+    if (!hit) continue;
+    await putHighlight({
+      id: g.id, bookId: article.id, spineIndex: 0, start: hit.start, end: hit.end, text: articleText.slice(hit.start, hit.end),
+      chapterTitle: ARTICLE_TITLE, createdAt: now - 30000, note: g.note,
+      sourceTitle: article.title, sourceAuthor: article.author, sourceKind: "article", url: ARTICLE_URL,
+    }, { silent: true });
+  }
+
+  await putPage({
+    id: pageId("ideas"), name: "ideas", key: "ideas",
+    body: [
+      { t: "b", id: "demo-blk-1", text: "Ideas worth keeping are the ones that change how I read the next book. Austen hides her argument inside irony." },
+      { t: "n", id: "demo-hl-guide-ideas" },
+      { t: "b", id: "demo-blk-2", text: "Below, Unlinked gathers notes that mention ideas without the #ideas tag. Link the ones that belong here." },
+      { t: "b", id: "demo-blk-3", text: "Tap Export to send this page as one Markdown file to an AI assistant." },
+    ],
+    createdAt: now, updatedAt: now,
+  });
+
+  // Also seed a sample answered question on the guide so Ask AI has an answered card immediately.
+  const qHit = locate(articleText, "Select any sentence, here or in the book, and ask a question");
+  if (qHit) {
+    await putQuestion({
+      id: "demo-q-guide", itemId: article.id, itemTitle: article.title, itemAuthor: article.author, sourceKind: "article",
+      spineIndex: 0, start: qHit.start, end: qHit.end, chapterTitle: ARTICLE_TITLE, passage: articleText.slice(qHit.start, qHit.end),
+      action: "ask", question: "How do follow-ups work?", prompt: "How do follow-ups work?", intent: "freeform",
+      status: "answered",
+      answer: "Tap Follow up under any answer to keep the conversation going with the same passage context. When an answer is worth keeping, tap Save to Vault and it lands beside the highlight.\n\nDemo preview — self-host with your own Gemini API key for live answers.",
+      createdAt: now - 15000, answeredAt: now - 14000,
+    });
+  }
+
+  await setMeta(FAST_SEEDED, true);
+  return DEMO_GUIDE_ID;
+}
+
+let bookJob: Promise<string | null> | null = null;
+
+/** Phase 2 (background): fetch and import Pride and Prejudice + its highlights, #ideas links, and answered question. */
+export function seedDemoBook(): Promise<string | null> {
+  if (!bookJob) bookJob = runSeedDemoBook().finally(() => { bookJob = null; });
+  return bookJob;
+}
+
+async function runSeedDemoBook(): Promise<string | null> {
+  const existingId = await getMeta<string>(BOOK_ID_KEY);
+  if (await getMeta(BOOK_SEEDED) && existingId) return existingId;
+  const now = Date.now();
   const url = new URL("demo/pride-and-prejudice.epub", location.origin + demoRoot).href;
-  const bytes = await (await fetch(url)).arrayBuffer();
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const bytes = await response.arrayBuffer();
   const book = await importBook(new File([bytes], "pride-and-prejudice.epub", { type: "application/epub+zip" }));
   const file = await loadBytes(book.id, "book.epub");
   if (file) await openBuffer(book.id, file);
-  const article = await seedArticle();
-  // An earlier demo had a sample essay; the guide replaces it.
-  for (const old of await listBooks()) {
-    if (old.kind === "article" && old.title === "Reading Twice: Notes on Slow Attention") await putBook({ ...old, deleted: true });
-  }
 
   const samples = [
     { passage: "is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife.", note: "Austen opens with irony: the sentence states a belief everyone repeats, not a truth. #ideas" },
@@ -116,22 +174,7 @@ export async function seedDemo(): Promise<string | null> {
     await putHighlight(h, { silent: true });
     made.push(h);
   }
-  // Guide highlights: one linked to #ideas, and one that only mentions ideas (an unlinked reference).
-  const articleText = bodyText(ARTICLE_BODY);
-  const guideHighlights = [
-    { id: "demo-hl-guide-ideas", passage: "Add a #hashtag to any note and it becomes a page.", note: "Tags are how notes find their page. #ideas" },
-    { id: "demo-hl-guide-mention", passage: "Keep reading, keep what matters, and come back to your ideas.", note: "A good habit for any reading list." },
-  ];
-  for (const g of guideHighlights) {
-    const hit = locate(articleText, g.passage);
-    if (!hit) continue;
-    await putHighlight({
-      id: g.id, bookId: article.id, spineIndex: 0, start: hit.start, end: hit.end, text: articleText.slice(hit.start, hit.end),
-      chapterTitle: ARTICLE_TITLE, createdAt: now - 30000, note: g.note,
-      sourceTitle: article.title, sourceAuthor: article.author, sourceKind: "article", url: ARTICLE_URL,
-    }, { silent: true });
-  }
-  // A Pride and Prejudice highlight that mentions ideas without the tag: a second unlinked reference.
+
   const ppMention = await findInBook(book, "that would not give one an unfavourable idea of his heart.");
   if (ppMention) {
     await putHighlight({
@@ -161,17 +204,30 @@ export async function seedDemo(): Promise<string | null> {
       spineIndex: q.spineIndex, start: q.start, end: q.end, chapterTitle: q.chapterTitle, passage: q.text,
       action: "ask", question: "Why does Elizabeth say this about Darcy?", prompt: "Why does Elizabeth say this about Darcy?", intent: "freeform",
       status: "answered",
-      answer: "Elizabeth is admitting that her dislike of Darcy began as wounded pride. His slight at the ball hurt her vanity, so she judged him harshly afterwards. The line is a small, honest confession that her own pride shaped what she saw.",
+      answer: "Elizabeth is admitting that her dislike of Darcy began as wounded pride. His slight at the ball hurt her vanity, so she judged him harshly afterwards. The line is a small, honest confession that her own pride shaped what she saw.\n\nDemo preview — self-host with your own Gemini API key for live answers.",
       createdAt: now - 20000, answeredAt: now - 19000,
     });
   }
-  await setMeta(GUIDE_ID, article.id);
-  await setMeta(SEEDED, true);
-  return article.id;
+
+  await setMeta(BOOK_ID_KEY, book.id);
+  await setMeta(BOOK_SEEDED, true);
+  window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { books: true, highlights: true, pages: true, questions: true } }));
+  return book.id;
 }
 
-/** Start over: clear the demo database and files, then reload. */
+/** Resolve Pride and Prejudice's book id (waiting for the background import if it is still running). */
+export async function getDemoBookId(): Promise<string | null> {
+  const saved = await getMeta<string>(BOOK_ID_KEY);
+  if (saved) return saved;
+  const rows = await listBooks().catch(() => []);
+  const found = rows.find((b) => b.kind !== "article");
+  if (found) return found.id;
+  return seedDemoBook().catch(() => null);
+}
+
+/** Start over: clear the demo database, session landing flag and files, then return to the demo root. */
 export async function resetDemo(): Promise<void> {
+  try { sessionStorage.removeItem("vellum-demo-landed"); sessionStorage.removeItem("vellum-demo-bar"); } catch { /* ignore */ }
   try {
     const root = await navigator.storage?.getDirectory?.();
     await root?.removeEntry("books-demo", { recursive: true }).catch(() => undefined);
@@ -180,6 +236,5 @@ export async function resetDemo(): Promise<void> {
     const req = indexedDB.deleteDatabase("vellum-demo");
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
-  // Back to the demo root, so the fresh demo opens on the guide again.
   location.replace(demoRoot);
 }

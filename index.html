@@ -9,10 +9,15 @@
         var p = location.pathname;
         var m = p.match(/^(.*?)\/(read|vault|inbox|settings|page|pages|watch|shortcut|add|login)(\/|$)/);
         var root = location.search.indexOf("?/") === 0 || !m ? (p.endsWith("/") ? p : p.replace(/[^/]*$/, "")) : m[1] + "/";
-        if (location.search.indexOf("?/") !== 0 && m) root = m[1] + "/";
-        document.write('<base href="' + root + '">');
+        var b = document.createElement("base");
+        b.href = root;
+        document.head.insertBefore(b, document.head.firstChild);
       })();
     </script>
+    <style>
+      html, body { margin: 0; background: #efeae3; color: #1f1b16; }
+      @media (prefers-color-scheme: dark) { html, body { background: #1c1b19; color: #e3ddd2; } }
+    </style>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />

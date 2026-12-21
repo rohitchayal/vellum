@@ -1,3 +1,4 @@
+import { DEMO, demoRoot } from "../demo/demo";
 import { MARGIN_TEXT, type MarginText } from "../../shared/margins";
 import { GRAIN_NIGHT, GRAIN_PAPER, GRAIN_SIZE } from "./grain";
 
@@ -168,7 +169,7 @@ export function reflows(a: ReadingPrefs, b: ReadingPrefs): boolean {
   return a.fontSize !== b.fontSize || a.font !== b.font || a.spacing !== b.spacing || a.margins !== b.margins || a.justify !== b.justify || a.hyphens !== b.hyphens || Boolean(a.margin) !== Boolean(b.margin);
 }
 
-export function fontFaces(base = "/fonts"): string {
+export function fontFaces(base = (DEMO ? demoRoot : "/") + "fonts"): string {
   return Object.values(FONTS).flatMap((font) => font.files.map((face) =>
     `@font-face{font-family:"${font.family}";src:url(${base}/${face.file}.woff2) format("woff2");font-weight:${face.weight};font-style:${face.style};font-display:swap;unicode-range:${face.range === "latin" ? LATIN : LATIN_EXT};}`,
   )).join("\n");
