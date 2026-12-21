@@ -157,6 +157,19 @@ export class MarginInkController {
   get canUndo() { return this.undos.length > 0; }
   get canRedo() { return this.redos.length > 0; }
 
+  /** Demo Mode: put (or replace) a prepared note, kept and drawn exactly like handwriting. */
+  putNote(note: MarginInk) {
+    this.notes.set(note.id, { ...note, strokes: note.strokes.slice(), deleted: undefined });
+    void putMarginInk(this.notes.get(note.id)!).catch(() => undefined);
+    this.render();
+    this.host.changed();
+  }
+
+  hasNote(id: string): boolean {
+    const note = this.notes.get(id);
+    return Boolean(note && !note.deleted && note.strokes.length);
+  }
+
   /** Notes in a chapter (for the toolbar's count and the hint when margin mode is off). */
   countIn(spineIndex: number): number {
     let n = 0;

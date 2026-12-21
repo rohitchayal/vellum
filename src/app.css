@@ -2263,3 +2263,16 @@ html.keyboard-open .ask-composer { margin-bottom: 10px; }
 .demo-chip.above-tabs { bottom: calc(78px + env(safe-area-inset-bottom)); }
 .demo-chip:hover { color: var(--fg); }
 html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { display: none; }
+
+/* Demo Mode: "Save to Vault" pill above the Margin Mode toolbar. */
+.demo-save-wrap { flex: none; display: flex; justify-content: center; padding: 8px 12px 2px; background: var(--paper); position: relative; z-index: 4; }
+.demo-save-vault {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 1px;
+  padding: 8px 22px 7px; border-radius: 999px; border: 0; cursor: pointer;
+  background: #c08a2e; color: #fff; box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
+  font-size: 15px; font-weight: 600; line-height: 1.15; touch-action: manipulation;
+  animation: demo-save-in .35s ease-out both;
+}
+.demo-save-vault small { font-size: 10.5px; font-weight: 500; opacity: .85; }
+.demo-save-vault:disabled { opacity: .7; }
+@keyframes demo-save-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

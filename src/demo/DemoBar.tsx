@@ -26,7 +26,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
     const timer = window.setTimeout(() => setBusy("margin"), 100);
     try {
       const id = await ensureDemoBook();
-      if (id) go(`/read/${encodeURIComponent(id)}?demo=margin`);
+      if (id) go(`/read/${encodeURIComponent(id)}?demo=margin&t=${Date.now()}`);
     } finally {
       window.clearTimeout(timer);
       setBusy(null);

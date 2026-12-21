@@ -59,7 +59,7 @@ function installApiStub() {
       try { body = JSON.parse(String(init?.body || "{}")); } catch { /* no body */ }
       return sse(demoAnswer(body));
     }
-    if (path === "/api/ocr") return json({ text: "Demo margin note" });
+    if (path === "/api/ocr") return json({ text: "Gossip travels faster than facts #ideas" });
     if (path === "/api/version") return json({ version: null });
     if (path === "/api/page-jobs") return json({ jobs: [] });
     if (path === "/api/mail/status") return json({ enabled: false });

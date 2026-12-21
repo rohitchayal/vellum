@@ -1,4 +1,5 @@
 import { DEMO } from "../demo/demo";
+import { buildDemoInk, DEMO_INK_NOTE, DEMO_INK_OCR } from "../demo/marginInk";
 import { SyncStatus } from "../sync/SyncStatus";
 import { saveQuestionToVault } from "../questions/queue";
 import { putQuestion } from "../storage/db";
@@ -399,6 +400,10 @@ export function ReaderPage({
   marginOnRef.current = marginOn;
   const [marginTools, setMarginTools] = useState<MarginTools>({ tool: "pen", colour: "ink", draw: false });
   const [marginTick, setMarginTick] = useState(0);
+  // Demo Mode: the pre-drawn demo ink is on the page and waiting to be saved to the Vault.
+  const [demoInkReady, setDemoInkReady] = useState(false);
+  const [demoSaving, setDemoSaving] = useState(false);
+  const demoSeededFor = useRef<string | null>(null);
   const [pencilUsed, setPencilUsed] = useState(penSeen);
   const marginInk = useRef<MarginInkController>(null!);
   if (!marginInk.current) {
@@ -898,6 +903,71 @@ export function ReaderPage({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoAction, demoToken]);
+
+  // Demo Mode, tap 1: once Margin Mode is on and Chapter I is laid out, draw the pre-inked underline + "#ideas".
+  useEffect(() => {
+    if (!DEMO || demoAction !== "margin" || article || !ready || !marginOn || !marginAllowed) return;
+    const key = `${book.id}:${demoToken || ""}:${spineIndex}`;
+    if (demoSeededFor.current === key) return;
+    let cancel = false;
+    let tries = 0;
+    const attempt = () => {
+      if (cancel) return;
+      const frame = frameRef.current;
+      const c = marginInk.current.context();
+      if (!frame || !c) {
+        if (tries++ < 30) window.setTimeout(attempt, 120);
+        return;
+      }
+      const ink = buildDemoInk({
+        frame,
+        bookId: book.id,
+        spineIndex: chunk.current.spineIndex,
+        textStart: chunk.current.textStart,
+        highlighted: highlightsRef.current.filter((h) => h.spineIndex === chunk.current.spineIndex && !h.deleted).map((h) => ({ id: h.id, start: h.start, end: h.end })),
+        geo: c.geo,
+        layout: marginLayoutId(marginTextRef.current),
+      });
+      if (!ink) {
+        if (tries++ < 20) window.setTimeout(attempt, 150);
+        return;
+      }
+      demoSeededFor.current = key;
+      marginInk.current.putNote(ink.note);
+      setDemoInkReady(true);
+    };
+    const timer = window.setTimeout(attempt, 250);
+    return () => { cancel = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoAction, demoToken, ready, marginOn, spineIndex, layoutVersion, book.id]);
+
+  /** Demo Mode, tap 2: turn Margin Mode off (the real conversion), show the yellow highlight, then open #ideas. */
+  async function demoSaveToVault() {
+    if (demoSaving) return;
+    setDemoSaving(true);
+    setDemoInkReady(false);
+    try {
+      await toggleMargin();
+      // Meaningful demo transcription for the margin note (the demo has no OCR service).
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => window.setTimeout(r, 150));
+        const rows = await listHighlights(book.id).catch(() => [] as Highlight[]);
+        const hit = rows.find((h) => !h.deleted && (h.note || "").includes("Demo margin note"));
+        if (hit) {
+          const note = (hit.note || "").replace("Demo margin note", DEMO_INK_OCR);
+          await putHighlight({ ...hit, note, updatedAt: Date.now() }, { silent: true });
+          break;
+        }
+        if (rows.some((h) => (h.note || "").includes("Gossip travels faster"))) break;
+      }
+      window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
+      await new Promise((r) => window.setTimeout(r, 900));
+      window.history.pushState({}, "", "/page/ideas");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    } finally {
+      setDemoSaving(false);
+    }
+  }
 
   // Ink on figures: loaded once, refreshed when another device draws.
   useEffect(() => {
@@ -3433,6 +3503,14 @@ export function ReaderPage({
         </div>
         {panel && !narrow ? <aside className="panel" data-testid="companion"><Boundary name="companion" onError={() => setPanel(false)}>{companion}</Boundary></aside> : null}
       </div>
+      {DEMO && demoInkReady && marginOn && marginAllowed && marginInk.current.hasNote(DEMO_INK_NOTE) ? (
+        <div className="demo-save-wrap">
+          <button type="button" className="demo-save-vault" data-testid="demo-save-vault" disabled={demoSaving} onClick={() => void demoSaveToVault()}>
+            <span>Save to Vault →</span>
+            <small>Convert ink to Vault highlight</small>
+          </button>
+        </div>
+      ) : null}
       {marginOn && marginAllowed ? (
         <MarginToolbar
           tools={marginTools}
