@@ -5,13 +5,17 @@
 #   scripts/pull-backups.sh --now     take a fresh backup on the server first, then pull
 #   scripts/pull-backups.sh --live    also download a live JSON export of the store (needs the login password file)
 #
-# Copies land in /workspace/ereaders/backups (override with VELLUM_BACKUP_LOCAL). Tarballs and the shared blobs/ dir are pulled. Nothing is deleted on the server.
+# Copies land in ../backups next to the repo (override with VELLUM_BACKUP_LOCAL). Tarballs and the shared blobs/ dir are pulled. Nothing is deleted on the server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Personal deploy settings (host, key, domain) can live outside the repo, e.g. ../deploy/contabo.env (never committed).
+DEPLOY_ENV="${VELLUM_DEPLOY_ENV:-$(dirname "$0")/../../deploy/contabo.env}"
+if [ -f "$DEPLOY_ENV" ]; then set -a; . "$DEPLOY_ENV"; set +a; fi
 
-HOST="${VELLUM_DEPLOY_HOST:-YOUR_SERVER_IP}"
-SSH_KEY="${VELLUM_DEPLOY_KEY:-$HOME/.ssh/vellum_deploy_key}"
-DEST="${VELLUM_BACKUP_LOCAL:-/workspace/ereaders/backups}"
+HOST="${VELLUM_DEPLOY_HOST:-${VELLUM_SSH_HOST:-}}"
+if [ -z "$HOST" ]; then echo "Set VELLUM_SSH_HOST (or VELLUM_DEPLOY_HOST) to your server host or IP, e.g. in ../deploy/contabo.env" >&2; exit 2; fi
+SSH_KEY="${VELLUM_DEPLOY_KEY:-$HOME/.ssh/id_ed25519}"
+DEST="${VELLUM_BACKUP_LOCAL:-$(dirname "$0")/../../backups}"
 REMOTE_DIR="/var/lib/vellum/backups"
 KEEP="${VELLUM_BACKUP_KEEP_LOCAL:-30}"
 OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15)
@@ -50,8 +54,10 @@ fi
 ls -1 "$DEST"/vellum-*.tar.gz | sort | head -n -"$KEEP" | xargs -r rm -f
 
 if [ "${1:-}" = "--live" ] || [ "${2:-}" = "--live" ]; then
-  PASSWORD_FILE="${VELLUM_PASSWORD_FILE:-/workspace/ereaders/deploy/vellum-password.txt}"
-  DOMAIN="${VELLUM_DEPLOY_DOMAIN:-vellum.example.com}"
+  PASSWORD_FILE="${VELLUM_PASSWORD_FILE:-$(dirname "$0")/../../deploy/vellum-password.txt}"
+  DOMAIN="${VELLUM_DEPLOY_DOMAIN:-${VELLUM_LIVE_URL:-}}"
+DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"
+if [ -z "$DOMAIN" ]; then echo "Set VELLUM_DEPLOY_DOMAIN (or VELLUM_LIVE_URL) to the site domain" >&2; exit 2; fi
   jar="$(mktemp)"; trap 'rm -f "$jar"' EXIT
   curl -fsS -c "$jar" -o /dev/null --data-urlencode "password@$PASSWORD_FILE" "https://$DOMAIN/login"
   out="$DEST/live-export-$(date +%Y%m%d-%H%M%S).json"

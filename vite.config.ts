@@ -18,7 +18,7 @@ function pdfjsAssets(): Plugin {
       });
     },
     closeBundle() {
-      for (const dir of PDFJS_DIRS) cpSync(join(root, dir), join(process.cwd(), "dist", "pdfjs", dir), { recursive: true });
+      for (const dir of PDFJS_DIRS) cpSync(join(root, dir), join(process.cwd(), process.env.VITE_DEMO === "1" ? "dist-demo" : "dist", "pdfjs", dir), { recursive: true });
     },
   };
 }

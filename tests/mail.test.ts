@@ -17,7 +17,7 @@ function store() {
 }
 beforeEach(() => {
   process.env.VELLUM_MAIL_ALLOW = "me@example.com, @family.test";
-  process.env.VELLUM_MAIL_ADDRESS = "inbox@example.com";
+  process.env.VELLUM_MAIL_ADDRESS = "inbox-3@example.com";
   process.env.VELLUM_MAIL_SECRET = "relay-secret-for-tests";
   process.env.VELLUM_AGENTMAIL_WEBHOOK_SECRET = `whsec_${Buffer.from("test-signing-key").toString("base64")}`;
   process.env.VELLUM_ALLOW_PRIVATE_FETCH = "1";
@@ -30,7 +30,7 @@ afterEach(() => {
 
 const cards = (db: Store) => db.pull(0).records.filter((r) => r.kind === "highlight").map((r) => Object.fromEntries(Object.entries(r.f).map(([k, [v]]) => [k, v])));
 const books = (db: Store) => db.pull(0).records.filter((r) => r.kind === "book").map((r) => ({ id: r.id, ...Object.fromEntries(Object.entries(r.f).map(([k, [v]]) => [k, v])) }));
-const mail = (over: Partial<Mail> = {}): Mail => ({ key: `t:${Math.random()}`, from: "Rohit <me@example.com>", to: ["inbox@example.com"], subject: "", text: "", html: "", headers: {}, attachments: [], ...over });
+const mail = (over: Partial<Mail> = {}): Mail => ({ key: `t:${Math.random()}`, from: "Rohit <me@example.com>", to: ["inbox-3@example.com"], subject: "", text: "", html: "", headers: {}, attachments: [], ...over });
 
 describe("reading a message", () => {
   it("reads addresses and the allowlist exactly", () => {
@@ -67,11 +67,11 @@ describe("keeping a message", () => {
   it("drops other senders and other addresses, quietly", async () => {
     const db = store();
     expect((await keepMail(db, mail({ from: "spam@evil.test", subject: "Hi", text: "buy" }))).status).toBe("dropped");
-    expect((await keepMail(db, mail({ to: ["inbox@example.com"], subject: "Hi", text: "x" }))).reason).toBe("recipient");
+    expect((await keepMail(db, mail({ to: ["inbox-4@example.com"], subject: "Hi", text: "x" }))).reason).toBe("recipient");
     expect(cards(db)).toHaveLength(0);
-    process.env.VELLUM_MAIL_ADDRESS = "inbox@example.com, inbox@example.com";
-    expect((await keepMail(db, mail({ to: ["inbox@example.com"], key: "both-new", subject: "Hi", text: "kept on the new address" }))).status).toBe("kept");
-    expect((await keepMail(db, mail({ to: ["inbox@example.com"], key: "both-old", subject: "Hi", text: "kept on the old address" }))).status).toBe("kept");
+    process.env.VELLUM_MAIL_ADDRESS = "inbox-5@example.com, inbox-3@example.com";
+    expect((await keepMail(db, mail({ to: ["inbox-5@example.com"], key: "both-new", subject: "Hi", text: "kept on the new address" }))).status).toBe("kept");
+    expect((await keepMail(db, mail({ to: ["inbox-3@example.com"], key: "both-old", subject: "Hi", text: "kept on the old address" }))).status).toBe("kept");
     expect(cards(db)).toHaveLength(2);
   });
 
@@ -124,7 +124,7 @@ describe("keeping a message", () => {
 
   it("reads a raw message with an image", async () => {
     const raw = [
-      "From: Rohit <me@example.com>", "To: inbox@example.com", "Subject: Photo", "Message-ID: <abc@x>", "MIME-Version: 1.0",
+      "From: Rohit <me@example.com>", "To: inbox-3@example.com", "Subject: Photo", "Message-ID: <abc@x>", "MIME-Version: 1.0",
       'Content-Type: multipart/mixed; boundary="b1"', "", "--b1", "Content-Type: text/plain", "", "See attached", "--b1",
       'Content-Type: image/png; name="p.png"', 'Content-Disposition: attachment; filename="p.png"', "Content-Transfer-Encoding: base64", "", Buffer.alloc(15_000, 3).toString("base64"), "--b1--", "",
     ].join("\r\n");
@@ -139,7 +139,7 @@ describe("keeping a message", () => {
 describe("the two doors", () => {
   const sign = (body: string, id = "msg_1", stamp = Math.floor(Date.now() / 1000), secret = process.env.VELLUM_AGENTMAIL_WEBHOOK_SECRET!) =>
     ({ "svix-id": id, "svix-timestamp": String(stamp), "svix-signature": `v1,${createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${stamp}.${body}`).digest("base64")}` });
-  const event = (over: Record<string, unknown> = {}) => JSON.stringify({ type: "event", event_type: "message.received", event_id: `ev-${Math.random()}`, message: { inbox_id: "inbox@example.com", from: "Rohit <me@example.com>", to: ["inbox@example.com"], subject: "Hi", text: "A quick note to self", labels: ["received"], message_id: "m", thread_id: "t", ...over } });
+  const event = (over: Record<string, unknown> = {}) => JSON.stringify({ type: "event", event_type: "message.received", event_id: `ev-${Math.random()}`, message: { inbox_id: "inbox-3@example.com", from: "Rohit <me@example.com>", to: ["inbox-3@example.com"], subject: "Hi", text: "A quick note to self", labels: ["received"], message_id: "m", thread_id: "t", ...over } });
 
   it("checks the Svix signature and its age", () => {
     const body = "{}";
@@ -166,7 +166,7 @@ describe("the two doors", () => {
     expect((await post(stranger, sign(stranger))).status).toBe(202);
     const spam = event({ labels: ["received", "spam"] });
     expect((await post(spam, sign(spam))).status).toBe(202);
-    const elsewhere = event({ to: ["inbox@example.com"], inbox_id: "inbox@example.com" });
+    const elsewhere = event({ to: ["inbox-6@example.com"], inbox_id: "inbox-6@example.com" });
     expect((await post(elsewhere, sign(elsewhere))).status).toBe(202);
     expect(cards(db)).toHaveLength(1);
   });
@@ -175,12 +175,12 @@ describe("the two doors", () => {
     const db = store();
     const app = new Hono();
     mountMail(app, db);
-    const json = JSON.stringify({ from: "me@example.com", to: "inbox@example.com", subject: "Note", text: "hello there", messageId: "r1" });
+    const json = JSON.stringify({ from: "me@example.com", to: "inbox-3@example.com", subject: "Note", text: "hello there", messageId: "r1" });
     const send = (key: string) => app.request("/api/mail/in", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: json });
     expect((await send("wrong")).status).toBe(401);
     expect((await send("relay-secret-for-tests")).status).toBe(202);
     expect(cards(db).map((c) => c.text)).toEqual(["Note\n\nhello there"]);
-    const raw = "From: me@example.com\r\nTo: inbox@example.com\r\nSubject: Raw\r\nMessage-ID: <r2@x>\r\n\r\nplain body\r\n";
+    const raw = "From: me@example.com\r\nTo: inbox-3@example.com\r\nSubject: Raw\r\nMessage-ID: <r2@x>\r\n\r\nplain body\r\n";
     const mime = await app.request("/api/mail/in", { method: "POST", headers: { authorization: "Bearer relay-secret-for-tests", "content-type": "message/rfc822", "x-envelope-from": "intruder@evil.test" }, body: raw });
     expect(mime.status).toBe(202);
     expect(cards(db)).toHaveLength(1); // the envelope sender decides, not the From header

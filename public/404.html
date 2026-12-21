@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vellum</title>
+    <script>
+      // GitHub Pages serves 404.html for unknown paths. Send nested demo routes back to index.html
+      // as ?/<route>, which the demo reads as its route (works at the root or in a project sub-folder).
+      (function () {
+        var l = window.location;
+        var parts = l.pathname.split('/');
+        var routes = ['read', 'vault', 'inbox', 'settings', 'page', 'pages', 'watch', 'shortcut', 'add', 'login'];
+        var at = -1;
+        for (var i = 0; i < parts.length; i++) if (routes.indexOf(parts[i]) >= 0) { at = i; break; }
+        var root = at >= 0 ? parts.slice(0, at).join('/') + '/' : l.pathname.replace(/[^/]*$/, '');
+        var route = at >= 0 ? parts.slice(at).join('/') : '';
+        l.replace(l.protocol + '//' + l.host + root + '?/' + route.replace(/&/g, '~and~') + (l.search ? '&' + l.search.slice(1).replace(/&/g, '~and~') : '') + l.hash);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

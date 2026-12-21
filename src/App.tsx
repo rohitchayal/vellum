@@ -1,3 +1,5 @@
+import { DEMO, demoRoute } from "./demo/demo";
+import { DemoPill } from "./demo/DemoPill";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { applyChromeTheme, useSystemDark } from "./display";
 import { readingPrefs } from "./reader/prefs";
@@ -30,6 +32,7 @@ import { UndoHost } from "./shell/UndoToast";
 const PdfReaderPage = lazy(() => import("./pdf/PdfReaderPage").then((mod) => ({ default: mod.PdfReaderPage })));
 
 function pathOf() {
+  if (DEMO) { const route = demoRoute(); return route.pathname + route.search; }
   return window.location.pathname + window.location.search;
 }
 
@@ -230,6 +233,7 @@ function Screens() {
   const params = new URLSearchParams(search);
   const frame = (place: NavPlace, screen: React.ReactNode) => (
     <div className={pad ? `app-shell nav-${pad}` : laptop ? "app-shell nav-sidebar nav-laptop" : phone ? "app-shell has-tabs" : "app-shell"}>
+      {DEMO ? <DemoPill /> : null}
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>

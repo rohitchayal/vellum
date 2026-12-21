@@ -15,13 +15,19 @@
 # into /etc/vellum/vellum.env (root, 0600), never on a command line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Personal deploy settings (host, key, domain) can live outside the repo, e.g. ../deploy/contabo.env (never committed).
+DEPLOY_ENV="${VELLUM_DEPLOY_ENV:-$(dirname "$0")/../../deploy/contabo.env}"
+if [ -f "$DEPLOY_ENV" ]; then set -a; . "$DEPLOY_ENV"; set +a; fi
 
-HOST="${VELLUM_DEPLOY_HOST:-YOUR_SERVER_IP}"
-SSH_KEY="${VELLUM_DEPLOY_KEY:-$HOME/.ssh/vellum_deploy_key}"
-DOMAIN="${VELLUM_DEPLOY_DOMAIN:-vellum.example.com}"
+HOST="${VELLUM_DEPLOY_HOST:-${VELLUM_SSH_HOST:-}}"
+if [ -z "$HOST" ]; then echo "Set VELLUM_SSH_HOST (or VELLUM_DEPLOY_HOST) to your server host or IP, e.g. in ../deploy/contabo.env" >&2; exit 2; fi
+SSH_KEY="${VELLUM_DEPLOY_KEY:-$HOME/.ssh/id_ed25519}"
+DOMAIN="${VELLUM_DEPLOY_DOMAIN:-${VELLUM_LIVE_URL:-}}"
+DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"
+if [ -z "$DOMAIN" ]; then echo "Set VELLUM_DEPLOY_DOMAIN (or VELLUM_LIVE_URL) to the site domain" >&2; exit 2; fi
 PORT_REMOTE="${VELLUM_DEPLOY_PORT:-4741}"
 DAILY_CAP="${VELLUM_DAILY_CAP:-400}"
-PASSWORD_FILE="${VELLUM_PASSWORD_FILE:-/workspace/ereaders/deploy/vellum-password.txt}"
+PASSWORD_FILE="${VELLUM_PASSWORD_FILE:-$(dirname "$0")/../../deploy/vellum-password.txt}"
 NODE_VERSION="${VELLUM_NODE_VERSION:-v22.23.5}"
 SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "root@$HOST")
 

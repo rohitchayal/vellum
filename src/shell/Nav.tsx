@@ -1,3 +1,4 @@
+import { DEMO, demoRoute } from "../demo/demo";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Sheet, dragToDismiss } from "./sheet";
 import { isIPad } from "../device";
@@ -240,7 +241,7 @@ export function useLaptopShortcuts({ enabled, go, onCapture, onPalette }: { enab
       if (event.key === "n" || event.key === "N") { event.preventDefault(); onCapture(); return; }
       if (event.key === "/") {
         event.preventDefault();
-        if (location.pathname === "/vault") {
+        if ((DEMO ? demoRoute().pathname : location.pathname) === "/vault") {
           const field = document.querySelector<HTMLInputElement>("input[aria-label='Search the Vault']");
           field?.focus();
           field?.select();

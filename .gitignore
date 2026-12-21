@@ -14,3 +14,4 @@ coverage
 !.env.example
 tsconfig.tsbuildinfo
 test-results-polish/
+dist-demo

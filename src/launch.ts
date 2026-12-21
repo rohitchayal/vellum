@@ -1,3 +1,4 @@
+import { DEMO, demoRoute } from "./demo/demo";
 /**
  * Launching the installed app opens the Library. iOS "Add to Home Screen" saves the address of the page that was open
  * (the manifest's start_url is ignored), so an icon added while reading an article or book would reopen that page every
@@ -14,7 +15,7 @@ export function openLibraryOnLaunch(): boolean {
     sessionStorage.setItem("vellum:launched", "1");
   } catch { /* private mode: treat every load as a launch only at the app's own address */ }
   if (seen) return false;
-  if (!/^\/read\/[^/]+\/?$/.test(window.location.pathname) || window.location.search) return false;
+  if (!/^\/read\/[^/]+\/?$/.test((DEMO ? demoRoute().pathname : window.location.pathname)) || (DEMO ? demoRoute().search : window.location.search)) return false;
   window.history.replaceState({}, "", "/");
   return true;
 }

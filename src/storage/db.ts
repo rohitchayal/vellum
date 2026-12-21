@@ -1,3 +1,4 @@
+import { DEMO, DEMO_DB } from "../demo/demo";
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from "idb";
 import { BIN_MS, INBOX_ID, itemLabel, mergeOneField, nextNoteHistory, type VaultItem } from "../../shared/vault";
 import type { FigureInk } from "../../shared/figures";
@@ -77,7 +78,7 @@ let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<Schema>("vellum", 7, {
+    dbPromise = openDB<Schema>(DEMO ? DEMO_DB : "vellum", 7, {
       upgrade(database, oldVersion) {
         if (oldVersion < 1) {
           database.createObjectStore("books");

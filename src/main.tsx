@@ -1,3 +1,4 @@
+import { DEMO } from "./demo/demo";
 import { watchServiceWorkerUpdates } from "./swUpdate";
 import { updateStatusStrip, watchStatusSurface } from "./display";
 import { StrictMode } from "react";
@@ -20,7 +21,7 @@ bootChrome();
 watchViewport();
 
 // updateViaCache "none": the browser always asks the server for sw.js itself (never its HTTP cache).
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
+if ("serviceWorker" in navigator && !DEMO) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);
 watchServiceWorkerUpdates();
 watchStatusSurface();
 updateStatusStrip();
@@ -40,8 +41,18 @@ if ("PerformanceObserver" in window) {
   } catch { /* event timing is not available in every engine */ }
 }
 
+async function boot() {
+  if (DEMO) {
+    const { seedDemo } = await import("./demo/seed");
+    await seedDemo().catch(() => undefined);
+  }
+  render();
+}
+function render() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 );
+}
+void boot();

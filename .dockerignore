@@ -5,3 +5,7 @@ mockup/screenshots
 e2e
 test-results
 .git
+data
+.env
+dist-demo
+shots

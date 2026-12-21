@@ -1,3 +1,4 @@
+import { DEMO, demoRoot } from "../demo/demo";
 /**
  * pdf.js, loaded only when a PDF is added or opened (never on the Library's first paint). The parser runs in its
  * own worker; fonts, CMaps and image decoders are fetched from /pdfjs/ only if a file needs them.
@@ -35,11 +36,11 @@ export async function openPdf(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
   try {
     const task = lib.getDocument({
       data: new Uint8Array(bytes.slice(0)),
-      cMapUrl: "/pdfjs/cmaps/",
+      cMapUrl: (DEMO ? demoRoot : "/") + "pdfjs/cmaps/",
       cMapPacked: true,
-      standardFontDataUrl: "/pdfjs/standard_fonts/",
-      wasmUrl: "/pdfjs/wasm/",
-      iccUrl: "/pdfjs/iccs/",
+      standardFontDataUrl: (DEMO ? demoRoot : "/") + "pdfjs/standard_fonts/",
+      wasmUrl: (DEMO ? demoRoot : "/") + "pdfjs/wasm/",
+      iccUrl: (DEMO ? demoRoot : "/") + "pdfjs/iccs/",
       enableXfa: false,
       // Keep memory low on phones: decoded images are not cached across pages.
       maxImageSize: 64 * 1024 * 1024,

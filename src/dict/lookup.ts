@@ -1,3 +1,4 @@
+import { DEMO, demoRoot } from "../demo/demo";
 export type DictEntry = { d: string; e?: string; p?: string; senses?: [string, string][]; syn?: string[] };
 type Raw = DictEntry | { m: [string, string][]; s?: string[] };
 
@@ -64,7 +65,7 @@ async function load(letter: string): Promise<Record<string, DictEntry> | null> {
   const cached = tables.get(letter);
   if (cached) return cached;
   try {
-    const response = await fetch("/dict/" + letter + ".json");
+    const response = await fetch((DEMO ? demoRoot : "/") + "dict/" + letter + ".json");
     if (!response.ok) return null;
     const raw = (await response.json()) as Record<string, Raw>;
     const table: Record<string, DictEntry> = {};

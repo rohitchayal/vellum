@@ -1,10 +1,11 @@
+import { DEMO, DEMO_FILES } from "../demo/demo";
 import { deleteBlobsOf, getBlob, putBlob, queueFile } from "./db";
 import { downloadFile, remoteEnabled, whenProbed } from "../sync/remote";
 
 async function directory() {
   if (!navigator.storage?.getDirectory) throw new Error("no opfs");
   const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle("books", { create: true });
+  return root.getDirectoryHandle(DEMO ? DEMO_FILES : "books", { create: true });
 }
 
 async function writeLocal(id: string, name: string, data: ArrayBuffer): Promise<void> {

@@ -1,0 +1,14 @@
+# Self-host Vellum: copy .env.example to .env, set VELLUM_PASSWORD, then: docker compose up -d
+services:
+  vellum:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:4731"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      VELLUM_DATA_DIR: /var/lib/vellum
+    volumes:
+      - ./data:/var/lib/vellum

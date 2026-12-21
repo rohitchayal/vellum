@@ -7,7 +7,7 @@ import { mockAi, tapControl } from "./helpers";
 const SERVER = "http://127.0.0.1:4734";
 const SHOTS = "/workspace/ereaders/shots/email";
 const ARTICLE = "http://127.0.0.1:4799/article.html";
-const ADDRESS = "inbox@example.com";
+const ADDRESS = "inbox-1@example.com";
 const AUTH = { authorization: "Bearer relay-e2e-secret" };
 test.use({ baseURL: SERVER, serviceWorkers: "block" });
 
@@ -94,7 +94,7 @@ test("Settings shows the private address with Copy, and mail from the allowed se
   expect((await send({ ...base, subject: "Whiteboard", text: "", messageId: "e4", attachments: [{ filename: "w.png", contentType: "image/png", base64: Buffer.concat([PNG, Buffer.alloc(12_000)]).toString("base64") }] })).status()).toBe(202);
   expect((await send({ ...base, subject: "Margins", text: "Ship the margins first #product", messageId: "e1" })).status()).toBe(202); // a retry
   expect((await send({ ...base, from: "spam@evil.test", subject: "Win", text: "money", messageId: "x1" })).status()).toBe(202);
-  expect((await send({ ...base, to: "inbox@example.com", subject: "Wrong box", text: "x", messageId: "x2" })).status()).toBe(202);
+  expect((await send({ ...base, to: "inbox-2@example.com", subject: "Wrong box", text: "x", messageId: "x2" })).status()).toBe(202);
   expect((await send({ ...base, subject: "no key", text: "x", messageId: "x3" }, {})).status()).toBe(401);
 
   await page.goto("/vault");

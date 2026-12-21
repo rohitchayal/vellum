@@ -1,3 +1,4 @@
+import { DEMO } from "../demo/demo";
 import { SyncStatus } from "../sync/SyncStatus";
 import { saveQuestionToVault } from "../questions/queue";
 import { putQuestion } from "../storage/db";
@@ -2663,7 +2664,7 @@ export function ReaderPage({
         else setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "Not in the offline dictionary — try again when online.", text, freeform });
         return;
       }
-      if (local && (kind === "synonyms" || aiReady === false)) {
+      if (local && (kind === "synonyms" || aiReady === false || DEMO)) {
         setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", text, freeform });
         return;
       }
