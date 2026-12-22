@@ -1911,7 +1911,11 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .tag-page > .bar { box-sizing: border-box; width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; padding-left: 18px; padding-right: 18px; }
 .tp-title { display: flex; align-items: baseline; gap: 2px; overflow-wrap: anywhere; }
 .tp-hash { color: var(--tag); opacity: .75; font-weight: 500; }
-.tp-main { box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 4px 18px calc(120px + env(safe-area-inset-bottom)); }
+.tp-main {
+  box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 4px 18px calc(120px + env(safe-area-inset-bottom));
+  /* The app shell (.app) and, on touch screens, html/body never scroll, so the tag page scrolls here. */
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
 .tp-body { display: flex; flex-direction: column; gap: 2px; }
 .tp-block { box-sizing: border-box; width: 100%; margin: 0; padding: 7px 10px 7px 22px; position: relative; font-family: var(--book-font, Newsreader), Georgia, serif; font-size: 1.125rem; line-height: 1.5; color: var(--read); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; -webkit-user-select: text; user-select: text; }
 .tp-block::before { content: ""; position: absolute; left: 8px; top: 1.05em; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); opacity: .45; }
