@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- vellum-demo-base: in the static demo build, resolve relative files from the hosting folder even on nested routes. -->
+    <script>
+      (function () {
+        if ("1" !== "1") return;
+        var p = location.pathname;
+        var m = p.match(/^(.*?)\/(read|vault|inbox|settings|page|pages|watch|shortcut|add|login)(\/|$)/);
+        var root = location.search.indexOf("?/") === 0 || !m ? (p.endsWith("/") ? p : p.replace(/[^/]*$/, "")) : m[1] + "/";
+        var b = document.createElement("base");
+        b.href = root;
+        document.head.insertBefore(b, document.head.firstChild);
+      })();
+    </script>
+    <style>html,body{color:#1f1b16;background:#efeae3;margin:0}@media (prefers-color-scheme:dark){html,body{color:#e3ddd2;background:#1c1b19}}</style>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#efeae3" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>Vellum</title>
+    <script type="module" crossorigin src="./assets/index-BbbQO24R.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/demo-cnvvrhrT.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-CZGrZkkT.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="status-frost" aria-hidden="true"></div>
+  </body>
+</html>
