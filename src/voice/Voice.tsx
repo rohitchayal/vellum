@@ -5,7 +5,7 @@ import { duration, editTranscript, MAX_MS, transcribe, voiceUrl } from "./notes"
 import type { RecorderApi } from "./useRecorder";
 
 export const micIcon = (
-  <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.2" y="2.6" width="5.6" height="9.6" rx="2.8" /><path d="M4.6 9.4a5.4 5.4 0 0 0 10.8 0M10 14.8v2.6M7.4 17.4h5.2" /></svg>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8.6" y="2.6" width="6.8" height="11.6" rx="3.4" /><path d="M5.4 11.2a6.6 6.6 0 0 0 13.2 0" /><path d="M12 17.8v3.4" /></svg>
 );
 
 /** While recording: a pulsing dot, the time, a live level, Stop and Discard. Also the permission and error states. */

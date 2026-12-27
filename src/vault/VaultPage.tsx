@@ -18,7 +18,9 @@ import { linkLabel } from "../../shared/inbox";
 import { youtubeId } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
-import { deleteHighlight, listAllBooks, listAllHighlights, putHighlight, type BookRecord, type Highlight } from "../storage/db";
+import { deleteHighlight, listAllBooks, listAllHighlights, patchBook, putHighlight, type BookRecord, type Highlight } from "../storage/db";
+import { InboxComposer } from "./Inbox";
+import { ArchiveBoxIcon, EllipsisCircleIcon, OpenBookIcon, PlayCircleIcon } from "../shell/icons";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
 import { useMeaning } from "./meaning";
 import { cardTitle, commentParts, connections } from "../../shared/links";
@@ -80,6 +82,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   // One feed, newest first (the per-book headings are gone).
   const [order] = useState<"source" | "recent">("recent");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [inboxSearchOpen, setInboxSearchOpen] = useState(focusSearch);
   const [dataOpen, setDataOpen] = useState(false);
   const [binOpen, setBinOpen] = useState(false);
   // The ⋯ menus: "vault" for the page menu, or a card id.
@@ -387,6 +390,29 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     setItems((rows) => rows?.filter((row) => row.id !== item.id) || rows);
   }
 
+  async function archiveTodo(item: Highlight) {
+    await patch(item, { read: true });
+    if (item.articleId) await patchBook(item.articleId, { read: true, returnedAt: 0 }).catch(() => undefined);
+    setNotice("Marked as finished");
+    window.setTimeout(() => setNotice(""), 2600);
+  }
+
+  function todoMeta(item: Highlight): { host: string; letter: string; isYt: boolean; date: string } {
+    const isYt = Boolean(item.url && youtubeId(item.url));
+    let host = item.siteName || "";
+    if (!host && item.url) {
+      try { host = new URL(item.url).hostname.replace(/^www\./, ""); } catch { /* ignore */ }
+    }
+    if (isYt && !host) host = "YouTube";
+    if (!host) host = item.capturedFrom || "Saved";
+    const letter = host.replace(/[^A-Za-z0-9]/g, "").slice(0, 1).toUpperCase() || "•";
+    const d = new Date(item.createdAt);
+    const today = new Date();
+    const diffDays = Math.floor((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+    const date = diffDays === 0 ? "Today" : diffDays === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    return { host, letter, isYt, date };
+  }
+
   function exportAll() {
     const origin = window.location.origin;
     if (allSources.length === 1) {
@@ -413,6 +439,51 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     const terms = results.hits.get(item.id)?.terms || [];
     const mark = (text: string) => <Marked text={text} terms={terms} />;
     const source = titles.get(item.bookId);
+    if (todo) {
+      const meta = todoMeta(item);
+      const saved = Boolean(item.articleId && books.some((book) => book.id === item.articleId));
+      const openItem = () => {
+        if (meta.isYt && onOpenVideo) onOpenVideo(item.id);
+        else if (saved && onOpenBook && item.articleId) onOpenBook(item.articleId);
+        else if (item.url) window.open(item.url, "_blank", "noopener,noreferrer");
+      };
+      return (
+        <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
+          className={["todo-card todo-row", position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ")}
+          aria-current={split && selected === item.id ? "true" : undefined}
+          onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
+          onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
+          <div className="todo-main">
+            <div className="todo-meta">
+              {meta.isYt ? <span className="todo-yt" aria-hidden="true"><i /></span> : <span className="todo-fav" aria-hidden="true">{meta.letter}</span>}
+              <span className="todo-src">{meta.host}</span>
+              <span aria-hidden="true">·</span>
+              <span>{meta.date}</span>
+            </div>
+            <button type="button" className="todo-title" data-testid="inbox-card-link" onClick={openItem}>{mark(linkLabel(item.text, item.url))}</button>
+            {item.excerpt ? <p className="todo-snip">{mark(item.excerpt)}</p> : null}
+            {item.note ? <p className="todo-saved-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+            {!(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
+          </div>
+          <div className="todo-acts">
+            <button type="button" className="todo-act" aria-label={meta.isYt ? "Watch" : "Read"} title={meta.isYt ? "Watch" : "Read"} onClick={openItem}>
+              {meta.isYt ? <PlayCircleIcon /> : <OpenBookIcon />}
+            </button>
+            <button type="button" className="todo-act" data-testid="todo-archive" aria-label="Mark as finished" title="Mark as finished" onClick={() => void archiveTodo(item)}>
+              <ArchiveBoxIcon />
+            </button>
+          </div>
+          {menu === item.id ? (
+            <span className="more-menu todo-ctx-menu">
+              {split ? <button type="button" onClick={() => { setMenu(""); setSelected(item.id); }}>Show details</button> : null}
+              <button type="button" onClick={() => { setMenu(""); void archiveTodo(item); }}>Mark as finished</button>
+              <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>
+              <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Delete</button>
+            </span>
+          ) : null}
+        </li>
+      );
+    }
     return (
       <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
         className={[todo ? "todo-card" : "", position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
@@ -799,7 +870,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   let position = 0;
   return (
 
-    <div className="app vault" data-testid="vault">
+    <div className={todo ? "app vault inbox-view" : "app vault"} data-testid="vault">
       <header className="bar">
         <div>
           {onBack ? <button className="back" onClick={onBack}>‹ Library</button> : null}
@@ -808,8 +879,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <div className="tools more-wrap">
           <button type="button" className="add quiet-add" data-testid="vault-export" aria-label="Export Markdown" title="Export everything as Markdown" disabled={!total} onClick={() => { setMenu(""); exportAll(); }}>Export</button>
-          <button type="button" className="more-btn" aria-label="Vault options" aria-haspopup="menu" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
+          <button type="button" className="more-btn more-circle" aria-label="Vault options" aria-haspopup="menu" aria-expanded={menu === "vault"} data-testid="vault-more" onClick={() => setMenu((value) => (value === "vault" ? "" : "vault"))}>
+            <EllipsisCircleIcon />
           </button>
           {menu === "vault" ? (
             <div className="more-menu" data-testid="vault-menu">
@@ -858,12 +929,28 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className={three ? "vault-grid split triple" : split ? "vault-grid split" : wide ? "vault-grid wide" : "vault-grid"}>
         <div className="vault-main">
         {todo ? <QuestionsBanner /> : null}
+        {todo ? (
+          <div className="inbox-top-composer">
+            <InboxComposer
+              onAdded={(card) => setItems((rows) => [card, ...(rows || [])])}
+              onSaveArticle={onSaveArticle || (async () => "")}
+            />
+          </div>
+        ) : null}
         <div className="vault-search">
           <div className="search-row">
+          {!todo || inboxSearchOpen || query ? (
           <span className="search-field">
-          <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+          <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.6" cy="10.6" r="6.6" /><path d="m15.5 15.5 4.9 4.9" /></svg>
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
           </span>
+          ) : null}
+          {todo && !inboxSearchOpen && !query ? (
+            <button type="button" className="filter-toggle inbox-search-btn" data-testid="inbox-search-toggle" onClick={() => { setInboxSearchOpen(true); window.setTimeout(() => searchRef.current?.focus(), 0); }}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.6" cy="10.6" r="6.6" /><path d="m15.5 15.5 4.9 4.9" /></svg>
+              Search
+            </button>
+          ) : null}
             <button
               type="button"
               className={filtersOpen || extraKinds || sourceFilter ? "filter-toggle on" : "filter-toggle"}
@@ -872,7 +959,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               data-testid="vault-filter"
               onClick={() => setFiltersOpen((value) => !value)}
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.8 6.6h16.4M6.6 12h10.8M9.4 17.4h5.2" /></svg>
               Filter{extraKinds || sourceFilter ? ` · ${extraKinds + (sourceFilter ? 1 : 0)}` : ""}
             </button>
             <button type="button" className="filter-toggle vault-pages" data-testid="vault-pages" onClick={() => { window.history.pushState({}, "", "/pages"); window.dispatchEvent(new PopStateEvent("popstate")); }}>Pages<span className="pages-chev" aria-hidden="true">›</span></button>

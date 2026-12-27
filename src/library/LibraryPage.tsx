@@ -1,4 +1,5 @@
 import { SyncStatus } from "../sync/SyncStatus";
+import { GearIcon, GridIcon, ListIcon, PlusIcon } from "../shell/icons";
 import { useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouse, type TouchEvent as ReactTouch, type KeyboardEvent as ReactKey } from "react";
 import { importArticle, mainFile } from "./importArticle";
@@ -44,6 +45,7 @@ export function LibraryPage({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [link, setLink] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkError, setLinkError] = useState("");
@@ -153,6 +155,14 @@ export function LibraryPage({
     return () => window.clearTimeout(timer);
   }, [notice]);
   // A tap or click anywhere else closes the book menu; Escape too.
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const away = (event: Event) => { if (!(event.target as Element).closest?.("[data-add-menu]")) setAddMenuOpen(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAddMenuOpen(false); };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
+  }, [addMenuOpen]);
   useEffect(() => {
     if (!menuId) return;
     const away = (event: Event) => { if (!(event.target as Element).closest?.("[data-menu-root]")) setMenuId(""); };
@@ -297,24 +307,33 @@ export function LibraryPage({
           <img className="app-mark" src="/icon-192.png" width="52" height="52" alt="" />
           <div>
             <h1 className="brand">Library</h1>
-            <div className="count">{shelved.length === 1 ? "1 book" : `${shelved.length} books`} <SyncStatus /></div>
+            <div className="count">{[shelved.length === 1 ? "1 book" : `${shelved.length} books`, videos.length ? (videos.length === 1 ? "1 video" : `${videos.length} videos`) : ""].filter(Boolean).join(" · ")} <SyncStatus /></div>
           </div>
         </div>
         <div className="tools">
           <div className="view-toggle" role="radiogroup" aria-label="Library view">
             <button role="radio" aria-checked={view === "grid"} className={view === "grid" ? "on" : ""} aria-label="Grid" title="Grid" data-testid="view-grid" onClick={() => onSettings({ ...settings, view: "grid" })}>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2" /><rect x="11" y="3" width="6" height="6" rx="1.2" /><rect x="3" y="11" width="6" height="6" rx="1.2" /><rect x="11" y="11" width="6" height="6" rx="1.2" /></svg>
+              <GridIcon />
             </button>
             <button role="radio" aria-checked={view === "list"} className={view === "list" ? "on" : ""} aria-label="List" title="List" data-testid="view-list" onClick={() => onSettings({ ...settings, view: "list" })}>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="2" rx="1" /><rect x="3" y="9" width="14" height="2" rx="1" /><rect x="3" y="14" width="14" height="2" rx="1" /></svg>
+              <ListIcon />
             </button>
           </div>
           {onVault ? <button className="add quiet-add" onClick={onVault}>Vault</button> : null}
-          <button className="add quiet-add" onClick={() => { setLinkOpen((value) => !value); setLinkError(""); }} aria-expanded={linkOpen}>Add link</button>
-          <button className="add" onClick={() => input.current?.click()}>Add</button>
+          <div className="lib-add-wrap" data-add-menu="">
+            <button type="button" className="icon-pill add-pill" aria-label="Add book or link" title="Add book or link" aria-haspopup="menu" aria-expanded={addMenuOpen} data-testid="library-add" onClick={() => setAddMenuOpen((v) => !v)}>
+              <PlusIcon strokeWidth={1.85} />
+            </button>
+            {addMenuOpen ? (
+              <div className="more-menu lib-add-menu" role="menu" data-testid="library-add-menu">
+                <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); input.current?.click(); }}>Upload book (EPUB / PDF)</button>
+                <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); setLinkOpen(true); setLinkError(""); }}>Add article link</button>
+              </div>
+            ) : null}
+          </div>
           {onOpenSettings ? (
-            <button type="button" className="gear-btn" aria-label="Settings" title="Settings" data-testid="open-settings" onClick={onOpenSettings}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.2h3.4l.5 2.4a7 7 0 0 1 1.7 1l2.3-.8 1.7 2.9-1.8 1.6a7 7 0 0 1 0 2l1.8 1.6-1.7 2.9-2.3-.8a7 7 0 0 1-1.7 1l-.5 2.4h-3.4l-.5-2.4a7 7 0 0 1-1.7-1l-2.3.8-1.7-2.9 1.8-1.6a7 7 0 0 1 0-2L4.1 8.7l1.7-2.9 2.3.8a7 7 0 0 1 1.7-1z" /><circle cx="12" cy="12" r="2.8" /></svg>
+            <button type="button" className="icon-pill gear-btn" aria-label="Settings" title="Settings" data-testid="open-settings" onClick={onOpenSettings}>
+              <GearIcon />
             </button>
           ) : null}
           <input ref={input} hidden type="file" accept=".epub,application/epub+zip,.pdf,application/pdf" multiple onChange={(event) => event.target.files && void add(event.target.files)} />
@@ -353,7 +372,7 @@ export function LibraryPage({
               <section className="shelf" data-testid="section-books"><h2 className="shelf-title">{current === "finished" ? "Read" : "Books and articles"} <span>{byStage(current).length}</span></h2>{shelf(byStage(current))}</section>
               <section className="shelf" data-testid="section-videos"><h2 className="shelf-title">{current === "finished" ? "Watched" : "Videos"} <span>{videosIn(current).length}</span></h2>{videoShelf(videosIn(current))}</section>
             </>) : (<>
-              {byStage(current).length ? shelf(byStage(current)) : null}
+              {byStage(current).length ? <section className="shelf" data-testid="section-books"><h2 className="shelf-title">{current === "finished" ? "Read" : "Books and articles"} <span>{byStage(current).length}</span></h2>{shelf(byStage(current))}</section> : null}
               {videosIn(current).length ? videoShelf(videosIn(current)) : null}
             </>)}
           </div>
@@ -527,13 +546,13 @@ function Cover({ book, cloud, onOpen, menu, ...actions }: CardProps) {
     <div className={`cover-card${menu ? " menu-open" : ""}`} data-testid="cover-card" data-status={status} data-kind={book.kind || "book"} {...gestures}>
       <button className="cover-open" onClick={onOpen} aria-label={book.title}>
         <div className={`${book.noFile ? "plate waiting" : "plate"}${url ? "" : " typeset"}`} style={{ ["--c" as string]: book.color, ["--ink" as string]: book.ink, backgroundImage: url ? `url(${url})` : undefined, color: url ? "#f4efe6" : book.ink }}>
-          {url ? null : (<>{article ? <span className="plate-kind" aria-hidden="true">Article</span> : null}<strong>{book.title}</strong><em>{book.author}</em></>)}
+          {url ? null : (<>{article ? <span className="plate-kind" aria-hidden="true">Article</span> : null}<strong>{book.title}</strong><span className="plate-rule" aria-hidden="true" /><em>{book.author}</em></>)}
           {book.noFile ? <span className="waiting-tag" data-testid="waiting-tag">No file yet</span> : null}
           {book.kind === "pdf" ? <span className="plate-tag" aria-hidden="true">PDF</span> : null}
         </div>
         <div className="meta"><b>{book.title}</b><span>{byline(book)}</span>{cloud ? <span className="cloud" data-testid="cloud-badge">In your cloud · tap to download</span> : null}</div>
       </button>
-      <div className="under"><span className="pct" data-done={status === "finished" ? "" : undefined}>{label}</span><BookMenu book={book} open={menu} {...actions} onCopy={book.kind === "article" && book.url ? actions.onCopy : undefined} /></div>
+      <div className="under">{!book.noFile && (book.progress > 0 || status === "finished") ? <span className="cover-bar" aria-hidden="true"><i style={{ width: `${status === "finished" ? 100 : Math.max(2, Math.round(book.progress * 100))}%` }} /></span> : null}<span className="pct" data-done={status === "finished" ? "" : undefined}>{label}</span><BookMenu book={book} open={menu} {...actions} onCopy={book.kind === "article" && book.url ? actions.onCopy : undefined} /></div>
     </div>
   );
 }

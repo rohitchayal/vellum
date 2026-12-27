@@ -5,6 +5,7 @@ import { saveQuestionToVault } from "../questions/queue";
 import { putQuestion } from "../storage/db";
 import { QuestionCards, QuestionsSheet, useQuestions } from "../questions/QuestionsSheet";
 import { Sheet, SheetHeader, closeIcon } from "../shell/sheet";
+import { BackChevronIcon, EllipsisCircleIcon, EmptyBookIcon, PencilIcon, SpeechBubbleIcon } from "../shell/icons";
 import type { AiQuestion, QuestionAction } from "../../shared/questions";
 import { dragToDismiss, isScrollLocked, useScrollLock } from "../shell/sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -293,6 +294,7 @@ export function ReaderPage({
   const tocRef = useRef<HTMLElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [brightOpen, setBrightOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const display = useDisplay();
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [highlightsOpen, setHighlightsOpen] = useState(false);
@@ -3152,6 +3154,15 @@ export function ReaderPage({
         </div>
       ) : null}
       {menu ? null : <>
+      {!noteSheet ? <div className="pop-grab" aria-hidden="true" /> : null}
+      {!noteSheet && selection && selection.text.trim().split(/\s+/).length === 1 ? (
+        <div className="pop-word-row">
+          <span className="pop-word">{selection.text.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || selection.text.trim()}</span>
+          <button type="button" className="pop-word-close" aria-label="Close" {...activate(closeSelection)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" aria-hidden="true"><path d="M6.6 6.6l10.8 10.8M17.4 6.6L6.6 17.4" /></svg>
+          </button>
+        </div>
+      ) : null}
       {noteSheet && saved ? (
         <>
           <div className="vsheet-head note-head" data-testid="note-head" onPointerDown={(event) => dragToDismiss(event, popRef.current, doneNote)}>
@@ -3441,49 +3452,49 @@ export function ReaderPage({
       <div className="safe-top" aria-hidden="true" />
       {!chrome && !article ? <div className="running-head" aria-hidden="true">{displayTitle(chapterTitle)}</div> : null}
       <header className={`reader-bar${chrome ? " shown" : ""}`} data-testid="reader-bar" aria-hidden={chrome ? undefined : true}>
-        <button className="bar-back" onClick={() => { if (marginOn) void convertCurrentMarginInk().finally(onBack); else onBack(); }} aria-label="Library" tabIndex={chrome ? undefined : -1}>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4L6.5 10l6 6" /></svg><span>Library</span>
+        <button className="bar-back" onClick={() => { setMoreOpen(false); if (marginOn) void convertCurrentMarginInk().finally(onBack); else onBack(); }} aria-label="Library" tabIndex={chrome ? undefined : -1}>
+          <BackChevronIcon />
         </button>
-        <div className="chapter">{displayTitle(chapterTitle)}</div>
         <div className="reader-actions">
           <SyncStatus dotOnly />
-          {!article ? (
-            <button aria-label="Contents" title="Contents" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setTocOpen((value) => !value); setSettingsOpen(false); setBrightOpen(false); }}>
-              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 6h14M4 11h14M4 16h9" /></svg>
-            </button>
-          ) : null}
-          <div className="bright-wrap">
-          <button className={`bright-btn${brightOpen ? " on" : ""}`} aria-label="Dim the page" title="Dim the page" data-testid="brightness-open" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setBrightOpen((value) => !value); setSettingsOpen(false); setTocOpen(false); }}>
-            <span className="sun" aria-hidden="true" />
-          </button>
-          {brightOpen ? (
-            <div className="bright-pop" data-testid="brightness-pop" role="dialog" aria-label="Dim the page">
-              <div className="set-row">
-                <span className="sun small" aria-hidden="true" />
-                <input type="range" min={0} max={100} step={1} value={display.brightness} aria-label="Brightness" aria-valuetext={`${display.brightness}%`}
-                  onChange={(event) => setDisplay({ brightness: Number(event.target.value) })} style={{ "--fill": `${display.brightness}%` } as React.CSSProperties} />
-                <span className="sun" aria-hidden="true" />
-                <output className="set-value" data-testid="brightness-value">{display.brightness}%</output>
-              </div>
-            </div>
-          ) : null}
-          </div>
+          <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setBrightOpen(false); setTocOpen(false); setMoreOpen(false); }}><span>Aa</span></button>
           {marginAllowed ? (
-            <button className={`margin-btn${marginOn ? " on" : ""}`} aria-label="Margin mode" title={marginOn ? "Margin mode (on)" : "Margin mode: write in the margins"} aria-pressed={marginOn} data-testid="margin-mode" data-notes={marginCount || undefined} tabIndex={chrome ? undefined : -1} onClick={toggleMargin}>
-              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3.5 4.5v13M18.5 4.5v13" opacity=".55" /><path d="M7 15.5l1.2-3.6 5.6-5.6 2.4 2.4-5.6 5.6z" /><path d="M12.6 7.5l2.4 2.4" /></svg>
+            <button className={`margin-btn${marginOn ? " on" : ""}`} aria-label="Margin mode" title={marginOn ? "Margin mode (on)" : "Margin mode: write in the margins"} aria-pressed={marginOn} data-testid="margin-mode" data-notes={marginCount || undefined} tabIndex={chrome ? undefined : -1} onClick={() => { setMoreOpen(false); toggleMargin(); }}>
+              <PencilIcon />
               {marginCount && !marginOn ? <i className="margin-dot" aria-hidden="true" /> : null}
             </button>
           ) : null}
-          <button className={`aa${settingsOpen ? " on" : ""}`} aria-label="Aa" title="Text and display" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setSettingsOpen((value) => !value); setBrightOpen(false); setTocOpen(false); }}>Aa</button>
           {aiReady !== false || questions.length ? (
-            <button className={`questions-btn${panel || questionsOpen ? " on" : ""}`} aria-label={questions.length ? `Questions, ${questions.length}` : "Questions"} title="Questions" data-testid="questions-button" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); closeSelection(); if (narrow) { setPanel(false); setQuestionsOpen(true); } else { setQuestionsOpen(false); setPanel((value) => !value); } }}>
-              <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4.5 5.5h13a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H4.5A1.5 1.5 0 0 1 3 14V7a1.5 1.5 0 0 1 1.5-1.5z" /></svg>
+            <button className={`questions-btn${panel || questionsOpen ? " on" : ""}`} aria-label={questions.length ? `Questions, ${questions.length}` : "Questions"} title="Questions" data-testid="questions-button" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); setMoreOpen(false); closeSelection(); if (narrow) { setPanel(false); setQuestionsOpen(true); } else { setQuestionsOpen(false); setPanel((value) => !value); } }}>
+              <SpeechBubbleIcon />
               {questions.length ? <i className="questions-badge" data-testid="questions-badge" aria-hidden="true">{questions.length}</i> : null}
             </button>
           ) : null}
-          <button aria-label="Highlights" title="Highlights" tabIndex={chrome ? undefined : -1} onClick={() => { setBrightOpen(false); setHighlightsOpen(true); }}>
-            <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3.5h10v15l-5-3.5-5 3.5z" /></svg>
-          </button>
+          <div className="reader-more-wrap">
+            <button type="button" className={`reader-more-btn${moreOpen ? " on" : ""}`} aria-label="More" title="More" aria-haspopup="menu" aria-expanded={moreOpen} data-testid="reader-more" tabIndex={chrome ? undefined : -1} onClick={() => { closeSelection(); setMoreOpen((v) => !v); setSettingsOpen(false); setTocOpen(false); }}>
+              <EllipsisCircleIcon />
+            </button>
+            {moreOpen ? (
+              <div className="more-menu reader-more-menu" role="menu" data-testid="reader-more-menu">
+                {!article ? (
+                  <button type="button" role="menuitem" aria-label="Contents" onClick={() => { setMoreOpen(false); setBrightOpen(false); setTocOpen(true); }}>Table of Contents</button>
+                ) : null}
+                <button type="button" role="menuitem" aria-label="Highlights" data-testid="reader-highlights-btn" onClick={() => { setMoreOpen(false); setBrightOpen(false); setHighlightsOpen(true); }}>Book Highlights</button>
+                <button type="button" role="menuitem" aria-label="Dim the page" data-testid="brightness-open" onClick={() => { setMoreOpen(false); setBrightOpen((v) => !v); }}>Dim the page</button>
+              </div>
+            ) : null}
+            {brightOpen ? (
+              <div className="bright-pop" data-testid="brightness-pop" role="dialog" aria-label="Dim the page">
+                <div className="set-row">
+                  <span className="sun small" aria-hidden="true" />
+                  <input type="range" min={0} max={100} step={1} value={display.brightness} aria-label="Brightness" aria-valuetext={`${display.brightness}%`}
+                    onChange={(event) => setDisplay({ brightness: Number(event.target.value) })} style={{ "--fill": `${display.brightness}%` } as React.CSSProperties} />
+                  <span className="sun" aria-hidden="true" />
+                  <output className="set-value" data-testid="brightness-value">{display.brightness}%</output>
+                </div>
+              </div>
+            ) : null}
+          </div>
         </div>
       </header>
       <div className={`reader-body${panel ? " with-panel" : ""}`}>
@@ -3529,7 +3540,11 @@ export function ReaderPage({
       ) : null}
       <ReadingTime ready={ready} place={readingPlace()} />
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
-        <div className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1}`) : "Opening"}</div>
+        <div className="reader-foot-track" aria-hidden="true"><i style={{ width: `${Math.max(1, Math.round(percent * 100))}%` }} /></div>
+        <div className="reader-foot-row">
+          <span className="reader-foot-chap">{displayTitle(chapterTitle)}</span>
+          <span className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1} · ${percentLabel(percent)}`) : "Opening"}</span>
+        </div>
       </footer>
       {noteSheet ? <div className="note-backdrop" data-testid="note-backdrop" aria-hidden="true" /> : null}
       <Boundary name="selection" onError={() => closeSelection()}>{popover}</Boundary>
@@ -3676,7 +3691,7 @@ export function ReaderPage({
           </header>
           {!highlights.length && !marginNotes.length ? (
             <main className="hl-empty" data-testid="highlights-empty">
-              <div className="hl-empty-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.6l-6.5 3.9V5A1.5 1.5 0 0 1 7 3.5z" /></svg></div>
+              <div className="hl-empty-glyph" aria-hidden="true"><EmptyBookIcon /></div>
               <h1>No highlights yet</h1>
               <p>Select a line in the text to keep a passage. Anything you write in the margins shows up here too.</p>
             </main>

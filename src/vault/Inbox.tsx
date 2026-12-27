@@ -9,6 +9,7 @@ import { RecordingBar, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
 import { SheetHeader, checkIcon, closeIcon } from "../shell/sheet";
+import { CameraIcon } from "../shell/icons";
 
 /** Inside a sheet: the header carries the title, close and the round ✓; dragging the header dismisses. */
 export type InSheet = { close: () => void; drag: (event: React.PointerEvent<HTMLElement>) => void };
@@ -234,7 +235,7 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onPages, onKept,
     );
   }
 
-  const photoIcon = <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>;
+  const photoIcon = <CameraIcon />;
   if (!open && !text && sheet) {
     return (
       <div className="inbox sheet-choices">
@@ -274,12 +275,11 @@ export function InboxComposer({ onAdded, onSaveArticle, onRead, onPages, onKept,
     return (
       <div className="inbox">
         <button type="button" className="inbox-closed" data-testid="inbox-open" onClick={() => flushSync(() => setOpen(true))}>
-          <span className="inbox-plus" aria-hidden="true">+</span>
-          <span>Paste a link, a quote, or jot an idea</span>
+          <span>Paste or write…</span>
         </button>
         <button type="button" className="inbox-photo inbox-mic" data-testid="inbox-mic" aria-label="Record a voice note" title="Record a voice note" onClick={() => void rec.start()}>{micIcon}</button>
         <button type="button" className="inbox-photo" data-testid="inbox-photo" aria-label="Add a photo or screenshot" title="Add a photo or screenshot" onClick={() => picker.current?.click()}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 15.5-4.8-4.6a1 1 0 0 0-1.4 0L7 18.5" /></svg>
+          <CameraIcon />
         </button>
         <input ref={picker} type="file" accept="image/*,.heic,.heif" multiple hidden data-testid="inbox-photo-input" onChange={(event) => { choosePhotos(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {flash ? <p className="inbox-flash" role="status" data-testid="inbox-flash">{flash}</p> : null}

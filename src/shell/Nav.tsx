@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Sheet, dragToDismiss } from "./sheet";
 import { isIPad } from "../device";
 import { InboxComposer } from "../vault/Inbox";
+import { GearIcon, NavInboxIcon, NavLibraryIcon, NavVaultIcon, PlusIcon } from "./icons";
 import type { Highlight } from "../storage/db";
 
 /** Which navigation the iPad gets: always the slim rail (icons and labels), never the wide sidebar. */
@@ -38,12 +39,12 @@ export function usePhoneLayout(): boolean {
 
 export type NavPlace = "library" | "vault" | "inbox" | "settings" | "other";
 
-const ICONS: Record<Exclude<NavPlace, "other">, ReactNode> = {
-  library: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v16H5.5A1.5 1.5 0 0 1 4 18.5zM9 4h3.5A1.5 1.5 0 0 1 14 5.5V20H9zM15 6.2l2.9-.8a1.5 1.5 0 0 1 1.8 1l3 11.1a1.5 1.5 0 0 1-1 1.8l-2.9.8" /></svg>,
-  vault: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.6l-6.5 3.9V5A1.5 1.5 0 0 1 7 3.5z" /></svg>,
-  inbox: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5 6 5.5h12l2.5 8v5A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5zM3.5 13.5H8.5l1.2 2.5h4.6l1.2-2.5h5" /></svg>,
-  settings: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>,
-};
+function navIcon(id: Exclude<NavPlace, "other">, active: boolean): ReactNode {
+  if (id === "library") return <NavLibraryIcon active={active} />;
+  if (id === "inbox") return <NavInboxIcon active={active} />;
+  if (id === "vault") return <NavVaultIcon active={active} />;
+  return <GearIcon />;
+}
 
 const ITEMS: { id: Exclude<NavPlace, "other">; label: string; path: string }[] = [
   { id: "library", label: "Library", path: "/" },
@@ -73,7 +74,7 @@ export function SideNav({ mode, active, go, onCapture, items = ITEMS }: { mode: 
         {items.map((item) => (
           <li key={item.id}>
             <button type="button" className={active === item.id ? "side-item on" : "side-item"} aria-current={active === item.id ? "page" : undefined} data-testid={`nav-${item.id}`} onClick={() => go(item.path)}>
-              {ICONS[item.id]}
+              {navIcon(item.id, active === item.id)}
               <span>{item.label}</span>
             </button>
           </li>
@@ -133,13 +134,13 @@ export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path:
       <nav className="tab-bar" aria-label="Vellum">
         {TABS.map((tab) => (
           <button key={tab.id} type="button" className={current === tab.id ? "tab on" : "tab"} aria-current={current === tab.id ? "page" : undefined} data-testid={`nav-${tab.id}`} onClick={() => go(tab.path)}>
-            {ICONS[tab.id]}
+            {navIcon(tab.id, current === tab.id)}
             <span>{tab.label}</span>
           </button>
         ))}
       </nav>
       <button type="button" className="tab-create" data-testid="capture-open" aria-label="New capture" title="New capture" onClick={onCapture}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <PlusIcon strokeWidth={2} />
       </button>
     </div>
   );
@@ -149,7 +150,7 @@ export function TabBar({ active, go, onCapture }: { active: NavPlace; go: (path:
 export function CaptureButton({ onCapture }: { onCapture: () => void }) {
   return (
     <button type="button" className="capture-fab" data-testid="capture-open" aria-label="New capture" title="New capture" onClick={onCapture}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      <PlusIcon strokeWidth={2} />
     </button>
   );
 }
