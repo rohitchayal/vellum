@@ -21,6 +21,9 @@ import { normTag } from "./pagePhotos";
 
 export type Box = { x0: number; y0: number; x1: number; y1: number; w: number; h: number; cx: number; cy: number };
 
+/** Minimal measured word rectangle in page-space margin units. */
+export type TextWordBox = { x0: number; y0: number; x1: number; y1: number; cy: number };
+
 export type StrokeKind = "underline" | "circle" | "handwriting";
 
 export type PageStroke = {
@@ -117,21 +120,82 @@ function insideColumnRatio(box: Box): number {
   return overlap / box.w;
 }
 
-/** Classify a single stroke in page-space margin units. */
-export function classifyStroke(points: [number, number][], tool: MarginTool = "pen"): StrokeKind {
+/** Whether a horizontal stroke actually sits directly under (or through the bottom half of) real words. */
+function strokeHasWordsUnder(box: Box, words: TextWordBox[], lineHeight: number): boolean {
+  for (const w of words) {
+    const dyBottom = box.cy - w.y1;
+    const verticallyAligned = dyBottom >= -lineHeight * 0.55 && dyBottom <= lineHeight * 0.38;
+    const horizontallyOverlaps = w.x1 >= box.x0 - 4 && w.x0 <= box.x1 + 4;
+    if (verticallyAligned && horizontallyOverlaps) return true;
+  }
+  return false;
+}
+
+/** Whether a closed loop actually encloses (or substantially overlaps) at least one real word. */
+function strokeEnclosesWords(box: Box, words: TextWordBox[]): boolean {
+  for (const w of words) {
+    const cx = (w.x0 + w.x1) / 2;
+    if (cx >= box.x0 - 4 && cx <= box.x1 + 4 && w.cy >= box.y0 - 4 && w.cy <= box.y1 + 4) return true;
+    const ox = Math.max(0, Math.min(w.x1, box.x1) - Math.max(w.x0, box.x0));
+    const oy = Math.max(0, Math.min(w.y1, box.y1) - Math.max(w.y0, box.y0));
+    const ww = Math.max(1, w.x1 - w.x0);
+    const wh = Math.max(1, w.y1 - w.y0);
+    if (ox / ww >= 0.4 && oy / wh >= 0.4) return true;
+  }
+  return false;
+}
+
+/**
+ * Classify a single stroke in page-space margin units.
+ *
+ * When `pageWords` is supplied (word-first conversion), underlines and circles ONLY exist
+ * when the stroke actually sits under or encloses real book text words. Anything in side
+ * margins or blank space above/below text is ALWAYS handwriting.
+ */
+export function classifyStroke(
+  points: [number, number][],
+  tool: MarginTool = "pen",
+  pageWords?: TextWordBox[],
+  lineHeight = MARGIN_FONT * 1.6,
+): StrokeKind {
   if (points.length < 2) return "handwriting";
   const box = boxOf(points);
-  // Outside the text column -> margin handwriting.
-  if (box.x1 <= 12 || box.x0 >= MARGIN_COLUMN - 12 || insideColumnRatio(box) < 0.35) {
+
+  if (pageWords !== undefined) {
+    if (!pageWords.length) return "handwriting";
+    let textLeft = Infinity, textRight = -Infinity, textTop = Infinity, textBottom = -Infinity;
+    for (const w of pageWords) {
+      if (w.x0 < textLeft) textLeft = w.x0;
+      if (w.x1 > textRight) textRight = w.x1;
+      if (w.y0 < textTop) textTop = w.y0;
+      if (w.y1 > textBottom) textBottom = w.y1;
+    }
+    // Outside the real text block (side margins or blank space above/below text) -> ALWAYS handwriting.
+    if (
+      box.x1 <= textLeft - 4 ||
+      box.x0 >= textRight + 4 ||
+      box.y0 > textBottom + lineHeight * 0.35 ||
+      box.y1 < textTop - lineHeight * 0.45
+    ) {
+      return "handwriting";
+    }
+  } else {
+    // Legacy pure-geometry fallback when page words are not supplied.
+    if (box.x1 <= 12 || box.x0 >= MARGIN_COLUMN - 12 || insideColumnRatio(box) < 0.35) {
+      return "handwriting";
+    }
+  }
+
+  // Highlighter/marker swipe over text -> underline/highlight.
+  if (tool === "marker" && box.w >= 14 && box.h <= 42) {
+    if (pageWords === undefined || strokeHasWordsUnder(box, pageWords, lineHeight)) return "underline";
     return "handwriting";
   }
-  // Highlighter/marker swipe over text -> underline/highlight.
-  if (tool === "marker" && box.w >= 14 && box.h <= 42) return "underline";
 
   const len = pathLength(points);
   const startEnd = Math.hypot(points[points.length - 1][0] - points[0][0], points[points.length - 1][1] - points[0][1]);
 
-  // Underline: mostly horizontal single sweep under a line of text.
+  // Underline: mostly horizontal single sweep directly under a line of real text.
   if (
     box.w >= 24 &&
     box.h <= Math.max(16, box.w * 0.25) &&
@@ -139,10 +203,11 @@ export function classifyStroke(points: [number, number][], tool: MarginTool = "p
     startEnd >= box.w * 0.55 &&
     len <= box.w * 1.65
   ) {
-    return "underline";
+    if (pageWords === undefined || strokeHasWordsUnder(box, pageWords, lineHeight)) return "underline";
+    return "handwriting";
   }
 
-  // Circle: closed or nearly-closed loop around a word or short phrase in the text column.
+  // Circle: closed or nearly-closed loop enclosing a real word or short phrase.
   const diag = Math.hypot(box.w, box.h);
   const perimeter = 2 * (box.w + box.h);
   const wind = Math.abs(windingAngle(points, box.cx, box.cy));
@@ -155,15 +220,18 @@ export function classifyStroke(points: [number, number][], tool: MarginTool = "p
     (startEnd <= Math.max(24, diag * 0.48) || wind >= 4.7) &&
     wind >= 3.8
   ) {
-    return "circle";
+    if (pageWords === undefined || strokeEnclosesWords(box, pageWords)) return "circle";
+    return "handwriting";
   }
 
   return "handwriting";
 }
 
-/** Convert placed MarginInk notes on one page into classified PageStrokes. */
+/** Convert placed MarginInk notes on one page into classified PageStrokes (word-first when pageWords provided). */
 export function extractPageStrokes(
   placed: { note: MarginInk; originYUnits: number }[],
+  pageWords?: TextWordBox[],
+  lineHeight = MARGIN_FONT * 1.6,
 ): PageStroke[] {
   const out: PageStroke[] = [];
   for (const { note, originYUnits } of placed) {
@@ -173,7 +241,7 @@ export function extractPageStrokes(
       if (decoded.length < 2) return;
       const points: [number, number][] = decoded.map(([x, y]) => [x, y + originYUnits]);
       const box = boxOf(points);
-      const kind = classifyStroke(points, raw.t);
+      const kind = classifyStroke(points, raw.t, pageWords, lineHeight);
       out.push({
         noteId: note.id,
         strokeIndex,
@@ -241,10 +309,9 @@ function sideOf(box: Box): "left" | "right" | "text" {
   return "text";
 }
 
-/** Cluster nearby handwriting strokes on the same side into one handwritten note. */
+/** Cluster nearby handwriting strokes into one handwritten note (preserving multi-line free-writing across margins). */
 export function clusterHandwriting(strokes: PageStroke[], maxDx = 38, maxDy = 34): HandwritingCluster[] {
   if (!strokes.length) return [];
-  const sides = strokes.map((s) => sideOf(s.box));
   const visited = new Uint8Array(strokes.length);
   const clusters: HandwritingCluster[] = [];
 
@@ -263,25 +330,26 @@ export function clusterHandwriting(strokes: PageStroke[], maxDx = 38, maxDy = 34
       const idx = queue.pop()!;
       members.push(strokes[idx]);
       for (let j = 0; j < strokes.length; j++) {
-        if (visited[j] || sides[j] !== sides[idx]) continue;
+        if (visited[j]) continue;
         if (near(strokes[idx].box, strokes[j].box)) {
           visited[j] = 1;
           queue.push(j);
         }
       }
     }
+    const box = mergeBoxes(members.map((s) => s.box));
     clusters.push({
       id: members.map((s) => s.key).sort().join("|"),
-      side: sides[i],
+      side: sideOf(box),
       strokes: members,
-      box: mergeBoxes(members.map((s) => s.box)),
+      box,
     });
   }
 
   return clusters.sort((a, b) => a.box.y0 - b.box.y0);
 }
 
-/** Pair circles and margin handwriting clusters with underline groups on the same page. */
+/** Pair circles and side-margin handwriting clusters with underline groups on the same page. */
 export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 1.6): PairedMark[] {
   const underlines = groupUnderlines(strokes.filter((s) => s.kind === "underline"), lineHeight);
   const circles = strokes.filter((s) => s.kind === "circle");
@@ -308,14 +376,24 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
 
   const standaloneMargin: HandwritingCluster[] = [];
 
-  // 2. Pair each handwriting cluster vertically with the best-aligned underline (or standalone circle).
+  // 2. Pair a handwriting cluster with an underline/circle ONLY when it sits beside that mark
+  // in a side margin on the same line band — never absorb a tall free-writing block below text.
   for (const cluster of hwClusters) {
+    const isSideMargin = cluster.side !== "text";
+    if (!isSideMargin) {
+      standaloneMargin.push(cluster);
+      continue;
+    }
+
     let bestU: UnderlineGroup | null = null;
     let bestScore = -Infinity;
     for (const u of underlines) {
+      const maxPairedHeight = Math.max(u.box.h + lineHeight * 2.5, lineHeight * 4.5);
+      if (cluster.box.h > maxPairedHeight) continue;
+      if (cluster.box.y0 > u.box.y1 + lineHeight * 0.8) continue;
       const overlap = Math.min(cluster.box.y1 + 18, u.box.y1 + 18) - Math.max(cluster.box.y0 - 18, u.box.y0 - 18);
       const centerDist = Math.abs(cluster.box.cy - u.box.cy);
-      if (overlap > 0 || centerDist <= lineHeight * 2.2) {
+      if (overlap > 0 || centerDist <= lineHeight * 1.8) {
         const score = overlap * 2 - centerDist;
         if (score > bestScore) { bestScore = score; bestU = u; }
       }
@@ -327,8 +405,9 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
     let bestC: { circle: PageStroke; handwriting: HandwritingCluster[] } | null = null;
     let bestCDist = Infinity;
     for (const sc of standaloneCircles) {
+      if (cluster.box.h > lineHeight * 3.5) continue;
       const d = Math.abs(cluster.box.cy - sc.circle.box.cy);
-      if (d <= lineHeight * 1.8 && d < bestCDist) { bestCDist = d; bestC = sc; }
+      if (d <= lineHeight * 1.6 && d < bestCDist) { bestCDist = d; bestC = sc; }
     }
     if (bestC) bestC.handwriting.push(cluster);
     else standaloneMargin.push(cluster);

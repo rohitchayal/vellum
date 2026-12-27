@@ -18,6 +18,7 @@ import { linkLabel } from "../../shared/inbox";
 import { youtubeId } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
+import { listPendingOcrHighlightIds } from "../margins/convert";
 import { deleteHighlight, listAllBooks, listAllHighlights, patchBook, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { InboxComposer } from "./Inbox";
 import { ArchiveBoxIcon, EllipsisCircleIcon, OpenBookIcon, PlayCircleIcon } from "../shell/icons";
@@ -103,6 +104,16 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [draft, setDraft] = useState("");
   const [inkEditing, setInkEditing] = useState("");
   const [inkDraft, setInkDraft] = useState("");
+  const [pendingOcr, setPendingOcr] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => void listPendingOcrHighlightIds().then((ids) => { if (alive) setPendingOcr(ids); }).catch(() => undefined);
+    load();
+    window.addEventListener("vellum:ocr-queue", load);
+    window.addEventListener("vellum:synced", load);
+    return () => { alive = false; window.removeEventListener("vellum:ocr-queue", load); window.removeEventListener("vellum:synced", load); };
+  }, []);
   const [active, setActive] = useState(0);
   // The highlighted row only follows the arrow keys; a plain filter or search never leaves a row tinted.
   const [keyboard, setKeyboard] = useState(false);
@@ -532,9 +543,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             {suggestNote.list}
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
-        ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+        ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
-        {item.ink && inkBounds(item.ink) ? (
+        {item.ink && inkBounds(item.ink) && (!item.id.startsWith("mhl-") || !item.note?.trim()) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
             {inkEditing === item.id ? (

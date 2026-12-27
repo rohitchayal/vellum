@@ -10,6 +10,7 @@ import { decodeStroke } from "../../shared/ink";
 import { marginLayout, offsetsOf, rangeFromOffsets, firstOffsetOnPage } from "../reader/engine";
 import { notePen, penSeen } from "../ink/Ink";
 import { putMarginInk, stamp } from "../storage/db";
+import { findScratchOutTargets, type ExistingStroke } from "./scratch";
 
 export type MarginTools = { tool: MarginTool | "eraser"; colour: MarginColour; draw: boolean };
 
@@ -452,6 +453,51 @@ export class MarginInkController {
     if (!c || !px.length) return;
     const chunk = this.host.chunk();
     const page = this.host.page();
+
+    // Scratch-to-erase: a deliberate back-and-forth pen scribble over existing strokes removes them (with Undo).
+    const activeTool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
+    if (activeTool === "pen" && px.length >= 6) {
+      const scale = c.geo.scale;
+      const cand: [number, number][] = px.map(([x, y]) => [x / scale, y / scale]);
+      const existing: ExistingStroke[] = [];
+      for (const [id, at] of this.placed) {
+        if (at.page !== page) continue;
+        const n = this.notes.get(id);
+        if (!n || n.deleted || !n.strokes.length) continue;
+        const ox = at.x / scale;
+        const oy = at.y / scale;
+        n.strokes.forEach((raw, strokeIndex) => {
+          const pts = decodeStroke(raw.p);
+          if (!pts.length) return;
+          existing.push({ noteId: id, strokeIndex, points: pts.map(([x, y]) => [x + ox, y + oy]) });
+        });
+      }
+      const hits = findScratchOutTargets(cand, existing);
+      if (hits.length) {
+        const byNote = new Map<string, Set<number>>();
+        for (const h of hits) {
+          let set = byNote.get(h.noteId);
+          if (!set) { set = new Set(); byNote.set(h.noteId, set); }
+          set.add(h.strokeIndex);
+        }
+        const before: Change = new Map();
+        const after: Change = new Map();
+        for (const [id, indices] of byNote) {
+          const n = this.notes.get(id);
+          if (!n || n.deleted) continue;
+          before.set(id, clone(n));
+          const strokes = n.strokes.filter((_, i) => !indices.has(i));
+          const updated: MarginInk = { ...n, strokes, deleted: strokes.length ? undefined : true, updatedAt: stamp() };
+          this.notes.set(id, updated);
+          after.set(id, clone(updated));
+        }
+        if (before.size) {
+          this.open = null;
+          this.commit({ before, after });
+          return;
+        }
+      }
+    }
     const now = performance.now();
     let note: MarginInk | undefined;
     let origin: Placed | undefined;

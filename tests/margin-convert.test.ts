@@ -11,7 +11,7 @@ import {
   markSignature,
   pairPageMarks,
 } from "../shared/marginConvert";
-import { enqueueMarginOcrJobs, listMarginOcrJobs, processMarginOcrQueue } from "../src/margins/convert";
+import { enqueueMarginOcrJobs, handwritingInkFromClusters, isBelowChapterEnd, listMarginOcrJobs, listPendingOcrHighlightIds, processMarginOcrQueue } from "../src/margins/convert";
 import { getHighlight, putHighlight, type Highlight } from "../src/storage/db";
 
 const line = (x0: number, x1: number, y: number, steps = 10): [number, number][] =>
@@ -167,5 +167,112 @@ describe("Margin Mode offline handwriting OCR queue", () => {
     expect(await listMarginOcrJobs()).toHaveLength(0);
     const updated = await getHighlight(hlId);
     expect(updated?.note).toBe("#incentives\nKey takeaway on motivation");
+  });
+});
+
+describe("Word-first handwriting classification (no false underlines/circles)", () => {
+  const textLine = (y0: number, y1: number) => [
+    { x0: 10, y0, x1: 80, y1, cy: (y0 + y1) / 2 },
+    { x0: 90, y0, x1: 180, y1, cy: (y0 + y1) / 2 },
+    { x0: 190, y0, x1: 290, y1, cy: (y0 + y1) / 2 },
+    { x0: 300, y0, x1: 420, y1, cy: (y0 + y1) / 2 },
+  ];
+
+  it("keeps 100% of multi-line handwriting below chapter end (with o-loops and t-crossbars) as one chapter note", () => {
+    // Last line of chapter at y = 0..20 (like Stoner Ch. VIII ending in "now and then.")
+    const pageWords = [
+      ...textLine(-32, -12),
+      { x0: 10, y0: 0, x1: 90, y1: 20, cy: 10 },
+      { x0: 100, y0: 0, x1: 180, y1: 20, cy: 10 },
+      { x0: 190, y0: 0, x1: 245, y1: 20, cy: 10 },
+    ];
+    // Synthetic 6-line handwritten note spanning x = -7..574, y = 35..330,
+    // deliberately containing horizontal t-crossbars and closed o-loops inside the text x-column!
+    const hwStrokes = [
+      // Line 1 (y ~ 34..56), spanning x = 0..490 with T-crossbar, o-loop, t-crossbar
+      toStroke(line(0, 29, 34)),          // T crossbar
+      toStroke(scribble(10, 36)),
+      toStroke(scribble(44, 38)),
+      toStroke(scribble(82, 38)),
+      toStroke(circle(125, 44, 14, 12)),  // 'o' loop
+      toStroke(scribble(158, 38)),
+      toStroke(scribble(198, 40)),
+      toStroke(scribble(236, 40)),
+      toStroke(line(276, 304, 36)),       // 't' crossbar
+      toStroke(scribble(280, 40)),
+      toStroke(scribble(318, 40)),
+      toStroke(scribble(356, 40)),
+      toStroke(scribble(394, 42)),
+      toStroke(scribble(432, 42)),
+      toStroke(scribble(470, 44)),        // extends into right margin
+      // Line 2 (y ~ 68..86), starts in left margin at x = -7
+      toStroke(scribble(-7, 68)),
+      toStroke(scribble(30, 68)),
+      toStroke(scribble(68, 70)),
+      toStroke(circle(110, 74, 12, 11)),  // 'a'/'o' loop
+      toStroke(scribble(142, 70)),
+      // Line 3 (y ~ 102..118)
+      toStroke(scribble(5, 102)),
+      toStroke(scribble(42, 104)),
+      toStroke(circle(84, 108, 11, 10)),  // loop
+    ];
+    const note = noteOf("ch8-freewrite", hwStrokes);
+    const strokes = extractPageStrokes([{ note, originYUnits: 0 }], pageWords, 28);
+
+    // Every single stroke must be classified as handwriting — zero false underlines or circles!
+    expect(strokes).toHaveLength(hwStrokes.length);
+    expect(strokes.every((s) => s.kind === "handwriting")).toBe(true);
+
+    const paired = pairPageMarks(strokes, 28);
+    const margins = paired.filter((m) => m.kind === "margin");
+    expect(margins).toHaveLength(1);
+    expect(margins[0].cluster.strokes).toHaveLength(hwStrokes.length);
+    expect(isBelowChapterEnd(margins[0].cluster.box.y0, pageWords, true, 28)).toBe(true);
+
+    // Vector Ink preview is non-empty and preserves every stroke
+    const ink = handwritingInkFromClusters([margins[0].cluster], 1000);
+    expect(ink?.strokes).toHaveLength(hwStrokes.length);
+  });
+
+  it("classifies side-margin handwriting without any underline/circle as a standalone margin note", () => {
+    const pageWords = [...textLine(20, 40), ...textLine(50, 70), ...textLine(80, 100)];
+    const note = noteOf("side-only", [
+      toStroke(scribble(MARGIN_COLUMN + 20, 52)),
+      toStroke(circle(MARGIN_COLUMN + 50, 58, 10, 10)), // 'o' in right margin
+      toStroke(line(MARGIN_COLUMN + 65, MARGIN_COLUMN + 95, 55)), // 't' crossbar in right margin
+    ]);
+    const strokes = extractPageStrokes([{ note, originYUnits: 0 }], pageWords, 28);
+    expect(strokes.every((s) => s.kind === "handwriting")).toBe(true);
+    const paired = pairPageMarks(strokes, 28);
+    expect(paired).toHaveLength(1);
+    expect(paired[0].kind).toBe("margin");
+    if (paired[0].kind === "margin") {
+      expect(paired[0].cluster.strokes).toHaveLength(3);
+    }
+  });
+
+  it("still recognizes real underlines and circles directly over book text words", () => {
+    const pageWords = [...textLine(20, 40), ...textLine(52, 72)];
+    expect(classifyStroke(line(20, 260, 42), "pen", pageWords, 28)).toBe("underline");
+    expect(classifyStroke(circle(135, 30, 36, 13), "pen", pageWords, 28)).toBe("circle");
+    // Same shapes in blank space below text -> handwriting, not underline/circle!
+    expect(classifyStroke(line(20, 260, 130), "pen", pageWords, 28)).toBe("handwriting");
+    expect(classifyStroke(circle(135, 130, 36, 13), "pen", pageWords, 28)).toBe("handwriting");
+  });
+
+  it("exposes pending OCR highlight IDs while jobs wait in the queue", async () => {
+    await enqueueMarginOcrJobs([{
+      id: "ocr-pending-check",
+      highlightId: "mhl-pending-1",
+      bookId: "book-ocr",
+      image: "fake",
+      clusterSig: "sig-p",
+      createdAt: 1,
+    }], "book-ocr", 1);
+    const pending = await listPendingOcrHighlightIds();
+    expect(pending.has("mhl-pending-1")).toBe(true);
+    // Clean up queue for subsequent tests
+    await processMarginOcrQueue(async () => ({ text: "" }));
+    expect((await listPendingOcrHighlightIds()).has("mhl-pending-1")).toBe(false);
   });
 });

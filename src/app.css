@@ -2929,17 +2929,22 @@ html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { disp
   line-height: 1;
 }
 .reader-bar .questions-badge {
-  top: 5px;
-  right: 4px;
-  min-width: 8px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  top: 2px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
   background: #c08a2e;
-  color: transparent;
-  font-size: 0;
-  padding: 0;
+  color: #fff;
+  font: 600 10px/16px -apple-system, "SF Pro Text", Outfit, sans-serif;
+  font-style: normal;
+  text-align: center;
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--paper) 95%, transparent);
+}
+.item-note.ocr-pending {
+  color: var(--muted);
+  font-style: italic;
 }
 .reader-more-wrap {
   position: relative;

@@ -3480,6 +3480,9 @@ export function ReaderPage({
                   <button type="button" role="menuitem" aria-label="Contents" onClick={() => { setMoreOpen(false); setBrightOpen(false); setTocOpen(true); }}>Table of Contents</button>
                 ) : null}
                 <button type="button" role="menuitem" aria-label="Highlights" data-testid="reader-highlights-btn" onClick={() => { setMoreOpen(false); setBrightOpen(false); setHighlightsOpen(true); }}>Book Highlights</button>
+                {aiReady !== false || questions.length ? (
+                  <button type="button" role="menuitem" aria-label={questions.length ? `Questions (${questions.length})` : "Questions"} data-testid="reader-more-questions" onClick={() => { setMoreOpen(false); setBrightOpen(false); closeSelection(); if (narrow) { setPanel(false); setQuestionsOpen(true); } else { setQuestionsOpen(false); setPanel(true); } }}>{questions.length ? `Questions (${questions.length})` : "Questions"}</button>
+                ) : null}
                 <button type="button" role="menuitem" aria-label="Dim the page" data-testid="brightness-open" onClick={() => { setMoreOpen(false); setBrightOpen((v) => !v); }}>Dim the page</button>
               </div>
             ) : null}

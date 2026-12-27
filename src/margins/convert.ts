@@ -9,7 +9,7 @@
  * - 100% idempotent: deterministic highlight IDs + persisted stroke-group signatures ensure toggling
  *   Margin Mode on/off never duplicates highlights or re-transcribes already-transcribed ink.
  */
-import { strokePath, strokeWidth, type InkPoint } from "../../shared/ink";
+import { encodeStroke, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { MARGIN_FONT, type MarginInk } from "../../shared/margins";
 import {
   composeMarginNote,
@@ -250,6 +250,28 @@ export function renderHandwritingPng(clusters: HandwritingCluster[]): string {
   return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
 }
 
+/** Package handwriting strokes into a compact Ink vector preview so Vault cards never go blank if OCR is pending or fails. */
+export function handwritingInkFromClusters(clusters: HandwritingCluster[], now = Date.now()): Ink | undefined {
+  const allStrokes: PageStroke[] = clusters.flatMap((c) => c.strokes);
+  if (!allStrokes.length) return undefined;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of allStrokes) {
+    if (s.box.x0 < x0) x0 = s.box.x0;
+    if (s.box.y0 < y0) y0 = s.box.y0;
+    if (s.box.x1 > x1) x1 = s.box.x1;
+    if (s.box.y1 > y1) y1 = s.box.y1;
+  }
+  if (!Number.isFinite(x0)) return undefined;
+  const pad = 8;
+  const w = Math.max(24, Math.round(x1 - x0 + pad * 2));
+  const h = Math.max(20, Math.round(y1 - y0 + pad * 2));
+  const strokes = allStrokes
+    .map((s) => encodeStroke(s.points.map(([x, y]) => [x - x0 + pad, y - y0 + pad, 0.5] as InkPoint)))
+    .filter(Boolean);
+  if (!strokes.length) return undefined;
+  return { w, h, strokes, createdAt: now };
+}
+
 type ConvertedRecord = {
   /** Maps deterministic highlightId -> last converted markSignature. */
   marks: Record<string, string>;
@@ -391,11 +413,42 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
 
   for (const [page, placedNotes] of byPage) {
     const pageWords = wordsByPage.get(page) || [];
-    if (!pageWords.length) continue;
-    const strokes = extractPageStrokes(placedNotes);
-    const marks: PairedMark[] = pairPageMarks(strokes, lineHeight);
+    // Measure words FIRST: underlines & circles only exist when they actually sit on/enclose real words.
+    const strokes = extractPageStrokes(placedNotes, pageWords, lineHeight);
+    const rawMarks: PairedMark[] = pairPageMarks(strokes, lineHeight);
+    // Merge all free-writing clusters below the chapter's last line on this page into one unified chapter note.
+    const endsHere = endsChapterOn(page);
+    const chapterClusters: HandwritingCluster[] = [];
+    const marks: PairedMark[] = [];
+    for (const m of rawMarks) {
+      if (m.kind === "margin" && (!pageWords.length || isBelowChapterEnd(m.cluster.box.y0, pageWords, endsHere, lineHeight))) {
+        chapterClusters.push(m.cluster);
+      } else {
+        marks.push(m);
+      }
+    }
+    if (chapterClusters.length) {
+      const all = chapterClusters.flatMap((c) => c.strokes);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const s of all) {
+        if (s.box.x0 < x0) x0 = s.box.x0;
+        if (s.box.y0 < y0) y0 = s.box.y0;
+        if (s.box.x1 > x1) x1 = s.box.x1;
+        if (s.box.y1 > y1) y1 = s.box.y1;
+      }
+      marks.push({
+        kind: "margin",
+        cluster: {
+          id: all.map((s) => s.key).sort().join("|"),
+          side: "text",
+          strokes: all,
+          box: { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 },
+        },
+      });
+    }
 
-    for (const mark of marks) {
+    for (let mi = 0; mi < marks.length; mi++) {
+      const mark = marks[mi];
       let spanStart = -1;
       let chapterNote = false;
       let spanEnd = -1;
@@ -407,7 +460,15 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         for (const line of mark.group.lines) {
           matched.push(...wordsForUnderlineLine(pageWords, line, lineHeight));
         }
-        if (!matched.length) continue;
+        if (!matched.length) {
+          // Never silently drop handwriting attached to an unmatched mark: re-queue as margin handwriting.
+          if (mark.group.handwriting.length) {
+            for (const cl of mark.group.handwriting) marks.push({ kind: "margin", cluster: cl });
+          } else if (mark.group.strokes.length) {
+            marks.push({ kind: "margin", cluster: { id: mark.group.id, side: "text", strokes: mark.group.strokes, box: mark.group.box } });
+          }
+          continue;
+        }
         spanStart = Math.min(...matched.map((w) => w.start));
         spanEnd = Math.max(...matched.map((w) => w.end));
         for (const circle of mark.group.circles) {
@@ -417,23 +478,37 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         clusters = mark.group.handwriting;
       } else if (mark.kind === "circle") {
         const cw = wordsForCircle(pageWords, mark.circle.box);
-        if (!cw.length) continue;
+        if (!cw.length) {
+          // Never silently drop handwriting attached to an unmatched circle: re-queue as margin handwriting.
+          if (mark.handwriting.length) {
+            for (const cl of mark.handwriting) marks.push({ kind: "margin", cluster: cl });
+          } else {
+            marks.push({ kind: "margin", cluster: { id: mark.circle.key, side: "text", strokes: [mark.circle], box: mark.circle.box } });
+          }
+          continue;
+        }
         spanStart = Math.min(...cw.map((w) => w.start));
         spanEnd = Math.max(...cw.map((w) => w.end));
         circledWords.push(cw.map((w) => w.text).join(" "));
         clusters = mark.handwriting;
-      } else if (isBelowChapterEnd(mark.cluster.box.y0, pageWords, endsChapterOn(page), lineHeight)) {
-        // Free-writing below the chapter's last line: a chapter-level note (no passage highlighted).
+      } else if (!pageWords.length || isBelowChapterEnd(mark.cluster.box.y0, pageWords, endsChapterOn(page), lineHeight)) {
+        // Free-writing below the chapter's last line (or on a blank trailing page): a chapter-level note.
         chapterNote = true;
         clusters = [mark.cluster];
         spanStart = 0;
         spanEnd = 0;
       } else {
         const mw = wordsForMarginAnchor(pageWords, mark.cluster.box.cy, lineHeight);
-        if (!mw.length) continue;
-        spanStart = Math.min(...mw.map((w) => w.start));
-        spanEnd = Math.max(...mw.map((w) => w.end));
-        clusters = [mark.cluster];
+        if (!mw.length) {
+          chapterNote = true;
+          clusters = [mark.cluster];
+          spanStart = 0;
+          spanEnd = 0;
+        } else {
+          spanStart = Math.min(...mw.map((w) => w.start));
+          spanEnd = Math.max(...mw.map((w) => w.end));
+          clusters = [mark.cluster];
+        }
       }
 
       if (!chapterNote && (spanStart < 0 || spanEnd <= spanStart)) continue;
@@ -466,8 +541,9 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
 
       const context = quoteContext(ctx.fullText, absStart, absEnd);
       const now = Date.now();
+      const inkPreview = clusters.length ? handwritingInkFromClusters(clusters, now) : undefined;
       const highlight: Highlight = existingRaw && !existingRaw.deleted
-        ? { ...existingRaw, note, updatedAt: now }
+        ? { ...existingRaw, note, ink: inkPreview || existingRaw.ink, updatedAt: now }
         : {
             id: highlightId,
             bookId: ctx.book.id,
@@ -487,6 +563,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
             sourceKind: ctx.book.kind === "article" ? "article" : "book",
             url: ctx.book.url,
             note,
+            ...(inkPreview ? { ink: inkPreview } : {}),
           };
 
       await putHighlight(highlight, { silent: true });
@@ -528,15 +605,26 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
 
 type StoredJob = MarginOcrJob & { spineIndex: number };
 
+function notifyOcrQueue() {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:ocr-queue"));
+}
+
 export async function enqueueMarginOcrJobs(jobs: MarginOcrJob[], bookId: string, spineIndex: number): Promise<void> {
   const queue = (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
   const byId = new Map(queue.map((j) => [j.id, j]));
   for (const job of jobs) byId.set(job.id, { ...job, bookId, spineIndex });
   await setMeta(OCR_QUEUE_KEY, [...byId.values()]);
+  notifyOcrQueue();
 }
 
 export async function listMarginOcrJobs(): Promise<StoredJob[]> {
   return (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
+}
+
+/** Highlight IDs currently waiting for handwriting OCR. */
+export async function listPendingOcrHighlightIds(): Promise<Set<string>> {
+  const jobs = await listMarginOcrJobs();
+  return new Set(jobs.map((j) => j.highlightId));
 }
 
 let ocrRunning = false;
@@ -587,6 +675,7 @@ export async function processMarginOcrQueue(
       done++;
     }
     await setMeta(OCR_QUEUE_KEY, remaining);
+    notifyOcrQueue();
   } finally {
     ocrRunning = false;
   }
@@ -601,8 +690,8 @@ async function defaultTranscribe(image: string): Promise<{ text: string; network
       body: JSON.stringify({ image }),
     });
     if (!response.ok) {
-      if (response.status >= 500) return { text: "", networkError: true };
-      return { text: "" };
+      // Never cache an empty transcription on 4xx/5xx/transient errors — keep the job retryable.
+      return { text: "", networkError: true };
     }
     const data = (await response.json()) as { text?: string };
     return { text: (data.text || "").trim() };
