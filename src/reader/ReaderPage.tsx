@@ -867,7 +867,11 @@ export function ReaderPage({
     setBrightOpen(false);
     setPencilUsed(penSeen());
     setMarginOn(next);
-    if (!next) setMarginTools((value) => ({ ...value, draw: false }));
+    if (!next) {
+      marginOnRef.current = false;
+      marginInk.current.stripAll([peekPrevRef.current, peekNextRef.current, peekTwinRef.current]);
+      setMarginTools((value) => ({ ...value, draw: false }));
+    }
     // First time in margin mode for a book with no notes: choose its text (size and spacing) for the narrow column.
     if (next && !marginLock && !marginChosen?.confirmed) setMarginSetupOpen(true);
     if (!next) { setMarginSetupOpen(false); setMarginPreview(null); }
@@ -1010,6 +1014,10 @@ export function ReaderPage({
       const marks: InkMark[] = [];
       for (const item of highlightsRef.current) {
         if (!item.ink?.strokes.length || item.id === inkTarget?.id) continue;
+        // Margin Mode ink saved to the Vault keeps a stroke preview for Vault cards. Drawing that preview
+        // on the page is what left the converted underlines visible after Margin Mode was turned off:
+        // the margin SVG layers were removed, but this overlay is a separate .ink-mark.
+        if (item.id.startsWith("mhl-")) continue;
         const anchor = anchorOf(item);
         if (anchor) marks.push({ id: item.id, left: anchor.left, top: anchor.top, ink: item.ink });
       }

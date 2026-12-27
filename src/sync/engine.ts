@@ -155,6 +155,30 @@ async function pushRecords(items: Extract<OutboxItem, { type: "record" }>[]) {
   await flush();
 }
 
+/** One-time catch-up for devices that synced past question records before the questions store existed. */
+const QUESTIONS_BACKFILL = "vellum.questionsBackfilled.v1";
+
+async function backfillQuestions(): Promise<boolean> {
+  if (await getMeta<boolean>(QUESTIONS_BACKFILL)) return false;
+  let since = 0;
+  let touched = false;
+  for (;;) {
+    const page = await post({ since, limit: 500, changes: [] });
+    const questions = (page.records || []).filter((record) => record.kind === "question");
+    if (questions.length) {
+      const result = await applyRemote(questions);
+      touched ||= result.questions;
+    }
+    const next = page.seq ?? since;
+    if (!page.more) break;
+    if (next <= since) break;
+    since = next;
+  }
+  // Only after every page arrived, so an offline failure retries next time.
+  await setMeta(QUESTIONS_BACKFILL, true);
+  return touched;
+}
+
 async function pull() {
   let since = (await getMeta<number>("cursor")) || 0;
   const touched = { books: false, highlights: false, settings: false, pages: false, questions: false };
@@ -202,6 +226,11 @@ async function cycle() {
       await pushFiles(items.filter((item): item is Extract<OutboxItem, { type: "file" }> => item.type === "file"));
       await pushRecords(items.filter((item): item is Extract<OutboxItem, { type: "record" }> => item.type === "record"));
       await pull();
+      const questionsBackfilled = await backfillQuestions();
+      if (questionsBackfilled) {
+        window.dispatchEvent(new CustomEvent("vellum:questions"));
+        window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { questions: true } }));
+      }
       await reapRemovedBooks();
     } while (again);
     failures = 0;

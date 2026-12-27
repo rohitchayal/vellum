@@ -274,6 +274,23 @@ export class MarginInkController {
     this.paint(this.host.frame(), this.host.chunk(), true);
   }
 
+  /** Remove margin ink layers from the main frame and every peek/twin frame. */
+  stripAll(frames: Array<HTMLIFrameElement | null | undefined>) {
+    const seen = new Set<Document>();
+    for (const frame of [this.host.frame(), ...frames]) {
+      const doc = frame?.contentDocument;
+      if (!doc || seen.has(doc)) continue;
+      seen.add(doc);
+      doc.getElementById("vm-side")?.remove();
+      doc.getElementById("vm-text")?.remove();
+      for (const id of ["vm-c-side", "vm-c-side-r", "vm-c-text", "vm-c-pred"]) {
+        const canvas = doc.getElementById(id) as HTMLCanvasElement | null;
+        if (canvas) canvas.style.display = "none";
+      }
+    }
+    this.placed.clear();
+  }
+
   /**
    * Draw this book's notes into another frame laid out for margin mode (the page beside this one, or a copy of this
    * window used for a page curl), so a turning page brings its own ink with it.

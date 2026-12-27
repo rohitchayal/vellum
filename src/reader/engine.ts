@@ -55,6 +55,8 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     svg.vfig{width:100%;height:calc(100vh - 40px);}
     /* Margin Mode ink layers span every page of the chapter: never capped to one page like book pictures. */
     svg.vm-layer,svg.vm-layer svg{max-width:none!important;max-height:none!important;}
+    /* Ink layers are only for margin layout. If a layer is left behind, it still cannot show. */
+    #flow:not([data-margin="1"]) ~ svg.vm-layer{display:none!important;}
     #flow.vsolo img.vfig{max-height:calc(100vh - 40px);}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     /* Figures can be drawn on (tap); one that carries ink has a faint gold outline. */

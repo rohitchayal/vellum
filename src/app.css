@@ -1021,7 +1021,14 @@ html[data-theme="dark"] .figview-colour.on span, html[data-theme="black"] .figvi
 
 /* ── Margin mode: writable margins and the pen bar under the page ── */
 .reader.margin-mode .frame-wrap { padding: 0; }
-.margin-tools { position: relative; z-index: 3; flex: none; display: flex; align-items: center; justify-content: center; padding: 6px max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); background: var(--paper); }
+.margin-tools { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 8; display: flex; align-items: center; justify-content: flex-end; pointer-events: none; background: transparent; padding: 0; }
+.margin-tools.open { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); justify-content: center; }
+.margin-fab { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); background: color-mix(in srgb, var(--paper) 78%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 6px 20px var(--shadow); color: var(--read); display: grid; place-items: center; position: relative; padding: 0; }
+.margin-fab svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.margin-fab-colour { position: absolute; right: 3px; bottom: 3px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); }
+.margin-collapse { pointer-events: auto; width: 32px; height: 42px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.margin-collapse svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.margin-tools .margin-bar { pointer-events: auto; }
 .margin-tools .margin-bar { margin: 0; box-shadow: 0 4px 18px var(--shadow); padding: 4px; gap: 6px; flex-wrap: nowrap; }
 .margin-tools .figview-tool { width: 42px; height: 42px; }
 .margin-tools .figview-colour { width: 32px; height: 42px; }
