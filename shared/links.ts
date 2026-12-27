@@ -99,7 +99,7 @@ export function suggest(world: LinkWorld, trigger: Trigger, excludeId?: string, 
     const q = trigger.query.toLowerCase();
     return world.tags
       .map((entry) => ({ entry, s: score(entry.tag, q) }))
-      .filter(({ entry, s }) => (q.length > 2 ? s > 0 : s >= 2) && entry.tag !== q)
+      .filter(({ entry, s }) => (!q || (q.length > 2 ? s > 0 : s >= 2)) && entry.tag !== q)
       .sort((a, b) => b.s - a.s || b.entry.count - a.entry.count)
       .slice(0, limit)
       .map(({ entry }) => ({ kind: "tag" as const, value: entry.tag, label: `#${entry.tag}`, detail: entry.count === 1 ? "1 card" : `${entry.count} cards` }));

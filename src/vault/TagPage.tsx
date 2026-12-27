@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { youtubeId, youtubeUrlIn } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
-import { getPage, listAllHighlights, listPages, putHighlight, putPage, type BookRecord, type Highlight } from "../storage/db";
+import { getPage, listAllHighlights, listPages, putHighlight, putPage, renameTagPage, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
 import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTag, removePageTag, tagPageFileName, tagPageMarkdown, type PageEntry, type PageRecord } from "../../shared/tagPages";
 import { saveFile } from "./exportVault";
 import { useMeaning } from "./meaning";
-import { linkWorldChanged } from "./LinkSuggest";
+import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { SyncStatus } from "../sync/SyncStatus";
 
 /**
@@ -38,6 +38,33 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const [showHidden, setShowHidden] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportToast, setExportToast] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameToast, setRenameToast] = useState("");
+  const renameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (renaming) { renameRef.current?.focus(); renameRef.current?.select(); } }, [renaming]);
+  useEffect(() => { setRenaming(false); }, [key]);
+  useEffect(() => {
+    if (!renameToast) return;
+    const t = window.setTimeout(() => setRenameToast(""), 3200);
+    return () => window.clearTimeout(t);
+  }, [renameToast]);
+
+  /** Rename this page (and every #tag / [[link]] to it). Empty or unchanged names are ignored. */
+  async function confirmRename() {
+    const nextName = renameDraft.trim().replace(/^#+/, "").trim();
+    const nextKey = pageKey(nextName);
+    if (!nextKey || (nextKey === key && nextName === title)) { setRenaming(false); return; }
+    flush();
+    const oldTitle = title;
+    const result = await renameTagPage(key, nextName);
+    linkWorldChanged();
+    setRenaming(false);
+    try { sessionStorage.setItem("vellum:rename-toast", result.merged ? `Merged #${oldTitle} into #${nextName}` : `Renamed #${oldTitle} → #${nextName} (${result.notes} ${result.notes === 1 ? "note" : "notes"} updated)`); } catch { /* private mode */ }
+    if (result.key === key) { await load(); setRenameToast(sessionStorage.getItem("vellum:rename-toast") || ""); try { sessionStorage.removeItem("vellum:rename-toast"); } catch { /* ignore */ } return; }
+    window.history.replaceState({}, "", "/page/" + encodeURIComponent(result.key));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const dirty = useRef<PageRecord | null>(null);
   const timer = useRef(0);
@@ -51,6 +78,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     dirty.current = null;
     setPage(null);
     void load();
+    try { const msg = sessionStorage.getItem("vellum:rename-toast"); if (msg) { sessionStorage.removeItem("vellum:rename-toast"); setRenameToast(msg); } } catch { /* private mode */ }
     const onSynced = () => { if (!dirty.current) void load(); };
     window.addEventListener("vellum:synced", onSynced);
     return () => window.removeEventListener("vellum:synced", onSynced);
@@ -233,10 +261,8 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
         {oneField ? null : <p className={item.bookId === INBOX_ID ? "tp-text" : "tp-text tp-quote"}>{item.kind === "link" && item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{body}</p>}
         {editing === item.id ? (
           <form className="tp-edit" onSubmit={(event) => { event.preventDefault(); void saveComment(item); }}>
-            <textarea autoFocus value={draft} aria-label={oneField ? "Note" : "Comment"} rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Escape") setEditing(""); if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void saveComment(item); } }}
-              onBlur={() => void saveComment(item)} />
+            <CommentField value={draft} label={oneField ? "Note" : "Comment"} onChange={setDraft}
+              onCancel={() => setEditing("")} onSave={() => void saveComment(item)} onBlur={() => void saveComment(item)} />
           </form>
         ) : (
           <div className={oneField ? "tp-comment tp-body" : comment ? "tp-comment" : "tp-comment empty"} role="button" tabIndex={0} data-testid="card-comment"
@@ -304,23 +330,40 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
 
   return (
     <div className="app tag-page" data-testid="tag-page">
-      <header className="bar">
-        <div>
+      <header className="bar tp-head">
+        <div className="tp-nav-row">
           <button className="back" onClick={() => { flush(); onBack(); }}>‹ Back</button>
-          <h1 className="brand tp-title"><span className="tp-hash" aria-hidden="true">#</span>{title}</h1>
-          <div className="count">{linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
+          <div className="tools tp-tools" ref={exportMenuRef}>
+            <button type="button" className="tool-link tp-export-btn" data-testid="tag-export" aria-haspopup="menu" aria-expanded={exportOpen} onClick={() => setExportOpen((v) => !v)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4" /><path d="m8 8 4-4 4 4" /><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" /></svg>
+              Export
+            </button>
+            {exportOpen ? (
+              <div className="tp-export-menu" role="menu" data-testid="tag-export-menu">
+                <button type="button" role="menuitem" data-testid="tag-export-copy" onClick={() => void copyExport()}>Copy Markdown</button>
+                <button type="button" role="menuitem" data-testid="tag-export-download" onClick={() => void shareOrDownloadExport()}>Share / Download .md</button>
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="tools tp-tools" ref={exportMenuRef}>
-          <button type="button" className="tool-link tp-export-btn" data-testid="tag-export" aria-haspopup="menu" aria-expanded={exportOpen} onClick={() => setExportOpen((v) => !v)}>Export</button>
-          {exportOpen ? (
-            <div className="tp-export-menu" role="menu" data-testid="tag-export-menu">
-              <button type="button" role="menuitem" data-testid="tag-export-copy" onClick={() => void copyExport()}>Copy Markdown</button>
-              <button type="button" role="menuitem" data-testid="tag-export-download" onClick={() => void shareOrDownloadExport()}>Share / Download .md</button>
-            </div>
-          ) : null}
+        <div className="tp-head-title">
+          {renaming ? (
+            <form className="tp-rename" onSubmit={(event) => { event.preventDefault(); void confirmRename(); }}>
+              <span className="tp-hash" aria-hidden="true">#</span>
+              <input ref={renameRef} className="tp-rename-input" data-testid="tag-rename-input" value={renameDraft} aria-label="Page name" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                onChange={(event) => setRenameDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setRenaming(false); } }} />
+              <button type="submit" className="tp-rename-save" data-testid="tag-rename-save">Save</button>
+              <button type="button" className="tp-rename-cancel" data-testid="tag-rename-cancel" onClick={() => setRenaming(false)}>Cancel</button>
+            </form>
+          ) : (
+            <h1 className="brand tp-title"><button type="button" className="tp-title-btn" data-testid="tag-title" title="Rename this page" aria-label={"#" + title + ", rename"} onClick={() => { setRenameDraft(title); setRenaming(true); }}><span className="tp-hash" aria-hidden="true">#</span>{title}</button></h1>
+          )}
+          <div className="count">{linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
         </div>
       </header>
       {exportToast ? <div className="tp-toast" role="status" data-testid="tag-export-toast">{exportToast}</div> : null}
+      {renameToast ? <div className="tp-toast" role="status" data-testid="tag-rename-toast">{renameToast}</div> : null}
       <main className="tp-main">
         {page && items ? (
           <>
@@ -357,6 +400,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
 function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: { entry: Extract<PageEntry, { t: "b" }>; placeholder: string; focus: number | null; onFocused: () => void; onText: (text: string) => void; onKey: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void; render: (text: string) => ReactNode }) {
   const [active, setActive] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const suggest = useLinkSuggest({ value: entry.text, setValue: onText, field: ref });
   useEffect(() => { if (focus !== null) setActive(true); }, [focus]);
   useEffect(() => {
     const node = ref.current;
@@ -367,9 +411,27 @@ function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: 
   const video = youtubeUrlIn(entry.text);
   // A YouTube link in the writing becomes a video block under it (the text stays editable above).
   const field = !active && entry.text.trim() ? <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p> : <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
-    onFocus={() => setActive(true)} onBlur={() => setActive(false)}
-    onChange={(event) => { onText(event.target.value); grow(event.currentTarget); }} onKeyDown={onKey} />;
-  return <>{field}{video ? <TagVideoLink url={video} /> : null}</>;
+    onFocus={() => setActive(true)} onBlur={() => { suggest.close(); setActive(false); }}
+    onChange={(event) => { onText(event.target.value); suggest.refresh(event.target.value, event.target.selectionStart ?? undefined); grow(event.currentTarget); }}
+    onSelect={() => suggest.refresh()}
+    onKeyDown={(event) => { if (suggest.onKeyDown(event)) return; onKey(event); }} />;
+  return <div className="tp-block-wrap">{field}{suggest.list}{video ? <TagVideoLink url={video} /> : null}</div>;
+}
+
+/** The comment/note editor on a card shown on a tag page, with the same #tag and [[link]] suggestions. */
+function CommentField({ value, label, onChange, onCancel, onSave, onBlur }: { value: string; label: string; onChange: (next: string) => void; onCancel: () => void; onSave: () => void; onBlur: () => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const suggest = useLinkSuggest({ value, setValue: onChange, field: ref });
+  return (
+    <>
+      <textarea ref={ref} autoFocus value={value} aria-label={label} rows={Math.min(8, Math.max(2, value.split("\n").length + 1))}
+        onChange={(event) => { onChange(event.target.value); suggest.refresh(event.target.value, event.target.selectionStart ?? undefined); }}
+        onSelect={() => suggest.refresh()}
+        onKeyDown={(event) => { if (suggest.onKeyDown(event)) return; if (event.key === "Escape") onCancel(); if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSave(); } }}
+        onBlur={() => { suggest.close(); onBlur(); }} />
+      {suggest.list}
+    </>
+  );
 }
 
 function grow(node: HTMLTextAreaElement) {

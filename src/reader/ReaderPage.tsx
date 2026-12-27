@@ -3670,14 +3670,21 @@ export function ReaderPage({
       ) : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
-          <header className="bar">
+          <header className="bar hl-bar">
             <button onClick={() => setHighlightsOpen(false)}>‹ {book.title}</button>
             {onVault ? <button onClick={onVault}>Vault</button> : null}
           </header>
+          {!highlights.length && !marginNotes.length ? (
+            <main className="hl-empty" data-testid="highlights-empty">
+              <div className="hl-empty-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.6l-6.5 3.9V5A1.5 1.5 0 0 1 7 3.5z" /></svg></div>
+              <h1>No highlights yet</h1>
+              <p>Select a line in the text to keep a passage. Anything you write in the margins shows up here too.</p>
+            </main>
+          ) : (
           <main className="empty" style={{ width: "min(680px, 100%)", margin: "0 auto" }}>
             <div className="kicker">This {article ? "article" : "book"}</div>
             <h1>Highlights</h1>
-            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : marginNotes.length ? "No passages kept yet. Select a line in the text." : "Nothing kept yet. Select a line in the text."}</p>
+            <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : "No passages kept yet. Select a line in the text."}</p>
             <div className="hl-list">
               {highlights.map((item) => (
                 <button key={item.id} onClick={() => { setHighlightsOpen(false); void jumpTo(item); }}>
@@ -3700,6 +3707,7 @@ export function ReaderPage({
               </section>
             ) : null}
           </main>
+          )}
         </div>
       ) : null}
       {panel && narrow ? (

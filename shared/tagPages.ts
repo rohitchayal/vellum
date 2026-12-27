@@ -411,3 +411,73 @@ export function tagPageMarkdown(input: {
 
   return sections.join("\n\n") + "\n";
 }
+
+// ---- renaming a tag page (Logseq style): #old and [[old]] become #new / [[new]] everywhere ----
+
+/** Rewrite #old → #new and [[old]] → [[new]] in a text. Exact page match (pageKey), so renaming #idea leaves #ideas alone. */
+export function renameTagInText(text: string, oldKey: string, newName: string): string {
+  const hashName = pageKey(newName);
+  const linkName = newName.trim().replace(/^#/, "").trim() || hashName;
+  return text
+    .replace(tagRe(), (all: string, lead: string, tag: string) => (pageKey(tag) === oldKey ? lead + "#" + hashName : all))
+    .replace(linkRe(), (all: string, name: string) => (pageKey(name) === oldKey ? "[[" + linkName + "]]" : all));
+}
+
+type Renamable = { text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[] };
+
+/** The changed fields of one note after a rename, or null when it does not mention the old page. */
+export function renameTagInNote<T extends Renamable>(item: T, oldKey: string, newName: string): Partial<T> | null {
+  const patch: Record<string, unknown> = {};
+  for (const field of ["text", "note"] as const) {
+    const value = item[field];
+    if (typeof value !== "string") continue;
+    const next = renameTagInText(value, oldKey, newName);
+    if (next !== value) patch[field] = next;
+  }
+  if (item.ink?.text) {
+    const next = renameTagInText(item.ink.text, oldKey, newName);
+    if (next !== item.ink.text) patch.ink = { ...item.ink, text: next };
+  }
+  if (item.voice?.transcript) {
+    const next = renameTagInText(item.voice.transcript, oldKey, newName);
+    if (next !== item.voice.transcript) patch.voice = { ...item.voice, transcript: next };
+  }
+  if (Array.isArray(item.tags) && item.tags.some((tag) => typeof tag === "string" && pageKey(tag) === oldKey)) {
+    patch.tags = [...new Set(item.tags.map((tag) => (typeof tag === "string" && pageKey(tag) === oldKey ? pageKey(newName) : tag)))];
+  }
+  return Object.keys(patch).length ? (patch as Partial<T>) : null;
+}
+
+/** Rename a page record's writing (blocks) to the new name. */
+export function renamePageBody(body: PageEntry[], oldKey: string, newName: string): PageEntry[] {
+  return body.map((entry) => {
+    if (entry.t !== "b") return entry;
+    const text = renameTagInText(entry.text, oldKey, newName);
+    return text === entry.text ? entry : { ...entry, text };
+  });
+}
+
+/**
+ * The page records after renaming old → new. Without a stored target, the old page moves to the new id.
+ * With a stored target, the old page's writing and lists merge into it (target first, nothing dropped).
+ * The old record is kept as a deleted tombstone so the removal syncs to other devices.
+ */
+export function renamePageRecords(old: PageRecord | undefined, target: PageRecord | undefined, oldName: string, newName: string, now = Date.now()): { next: PageRecord; tombstone: PageRecord | null; merged: boolean } {
+  const oldKey = pageKey(oldName);
+  const key = pageKey(newName);
+  const name = newName.trim().replace(/^#/, "").trim();
+  const source: PageRecord = old && !old.deleted ? old : { ...newPage(oldName, now), ...(old ? { body: [], hidden: undefined, dismissed: undefined } : {}) };
+  const sourceBody = renamePageBody(source.body, oldKey, name);
+  if (key === oldKey) {
+    return { next: { ...source, id: pageId(key), name, key, body: sourceBody, updatedAt: now, deleted: undefined }, tombstone: null, merged: false };
+  }
+  const tombstone: PageRecord | null = old ? { ...old, updatedAt: now, deleted: true } : null;
+  if (target && !target.deleted) {
+    const seen = new Set(target.body.map((entry) => entry.t + ":" + entry.id));
+    const body = [...renamePageBody(target.body, oldKey, name), ...sourceBody.filter((entry) => !seen.has(entry.t + ":" + entry.id))];
+    const hidden = [...new Set([...(target.hidden || []), ...(source.hidden || [])])];
+    const dismissed = [...new Set([...(target.dismissed || []), ...(source.dismissed || [])])];
+    return { next: { ...target, body, hidden: hidden.length ? hidden : undefined, dismissed: dismissed.length ? dismissed : undefined, updatedAt: now }, tombstone, merged: true };
+  }
+  return { next: { ...source, id: pageId(key), name, key, body: sourceBody, createdAt: target?.createdAt ?? source.createdAt, updatedAt: now, deleted: undefined }, tombstone, merged: false };
+}

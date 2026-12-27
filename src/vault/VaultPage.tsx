@@ -429,13 +429,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <span>{mark(item.text)}</span>
           </button>
         )}
-        {item.bookId !== INBOX_ID ? (
-          <cite className="card-source" data-testid="card-source">— {mark(source?.title || item.sourceTitle || "Untitled")}{(source?.author || item.sourceAuthor) ? " · " + (source?.author || item.sourceAuthor) : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</cite>
-        ) : null}
+
         {todo && !(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
         <div className="meta-line">
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
-          <span className="meta-text">{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
+          <span className="meta-text">{item.bookId !== INBOX_ID ? <><b className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</b>{(source?.author || item.sourceAuthor) ? "" : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).map((part) => " · " + part)}</> : [todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
           <span className="more-wrap card-more">
             <button type="button" className="more-btn" aria-label="More actions for this card" aria-expanded={menu === item.id} data-testid="card-more" onClick={() => setMenu((value) => (value === item.id ? "" : item.id))}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
@@ -862,7 +860,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {todo ? <QuestionsBanner /> : null}
         <div className="vault-search">
           <div className="search-row">
+          <span className="search-field">
+          <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
           <input ref={searchRef} type="search" value={query} placeholder="Search notes, books, #tags" aria-label="Search the Vault" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
+          </span>
             <button
               type="button"
               className={filtersOpen || extraKinds || sourceFilter ? "filter-toggle on" : "filter-toggle"}
@@ -874,7 +875,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
               Filter{extraKinds || sourceFilter ? ` · ${extraKinds + (sourceFilter ? 1 : 0)}` : ""}
             </button>
-            <button type="button" className="filter-toggle" data-testid="vault-pages" onClick={() => { window.history.pushState({}, "", "/pages"); window.dispatchEvent(new PopStateEvent("popstate")); }}>Pages</button>
+            <button type="button" className="filter-toggle vault-pages" data-testid="vault-pages" onClick={() => { window.history.pushState({}, "", "/pages"); window.dispatchEvent(new PopStateEvent("popstate")); }}>Pages<span className="pages-chev" aria-hidden="true">›</span></button>
           </div>
           {filtering ? <div className="vault-toolbar"><span className="result-count" data-testid="result-count">{[bookHits.length ? (bookHits.length === 1 ? "1 book" : `${bookHits.length} books`) : "", results.list.length ? (results.list.length === 1 ? "1 match" : `${results.list.length} matches`) : !bookHits.length ? "0 matches" : ""].filter(Boolean).join(" · ")}</span>{parsed.text && meaning.state === "offline" ? <span className="meaning-hint" data-testid="meaning-hint" role="status">Meaning search needs a connection</span> : null}</div> : null}
         </div>

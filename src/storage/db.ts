@@ -658,3 +658,57 @@ export async function migrateQuestionHighlights(): Promise<number> {
   if (moved && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
   return moved;
 }
+
+/**
+ * Rename a tag page everywhere, in one transaction: #old / [[old]] in every note (comments, Inbox notes, handwriting
+ * and voice transcripts, old tags field), the writing on every tag page, and the page record itself (moved to the new
+ * id, or merged into an existing page of the new name). The old page record stays as a deleted tombstone so other
+ * devices drop it on sync. Every change is queued for sync like a normal edit.
+ */
+export async function renameTagPage(oldName: string, newName: string): Promise<{ notes: number; merged: boolean; key: string }> {
+  const { pageKey, pageId, renameTagInText, renameTagInNote, renamePageRecords } = await import("../../shared/tagPages");
+  const oldKey = pageKey(oldName);
+  const key = pageKey(newName);
+  const database = await db();
+  const tx = database.transaction(["highlights", "pages", "outbox"], "readwrite");
+  const outbox = tx.objectStore("outbox") as never;
+  const now = Date.now();
+  let notes = 0;
+  const highlights = tx.objectStore("highlights");
+  for (const row of await highlights.getAll()) {
+    const patch = renameTagInNote(row, oldKey, newName);
+    if (!patch) continue;
+    const next = { ...row, ...patch, updatedAt: now };
+    await highlights.put(next, row.id);
+    await queueFields(outbox, "highlight", row.id, diffFields(row as never, next as never, stamp()));
+    if (!row.deleted) notes++;
+  }
+  const pages = tx.objectStore("pages");
+  for (const row of await pages.getAll()) {
+    if (row.id === pageId(oldKey) || row.id === pageId(key)) continue;
+    let changed = false;
+    const body = row.body.map((entry) => {
+      if (entry.t !== "b") return entry;
+      const text = renameTagInText(entry.text, oldKey, newName);
+      if (text === entry.text) return entry;
+      changed = true;
+      return { ...entry, text };
+    });
+    if (!changed) continue;
+    const next = { ...row, body, updatedAt: now };
+    await pages.put(next, next.id);
+    await queueFields(outbox, "page", next.id, diffFields(row as never, next as never, stamp()));
+  }
+  const old = (await pages.get(pageId(oldKey))) as PageRecord | undefined;
+  const target = key === oldKey ? undefined : ((await pages.get(pageId(key))) as PageRecord | undefined);
+  const result = renamePageRecords(old, target, oldName, newName, now);
+  await pages.put(result.next, result.next.id);
+  await queueFields(outbox, "page", result.next.id, diffFields((result.next.id === old?.id ? old : target) as never, result.next as never, stamp()));
+  if (result.tombstone) {
+    await pages.put(result.tombstone, result.tombstone.id);
+    await queueFields(outbox, "page", result.tombstone.id, diffFields(old as never, result.tombstone as never, stamp()));
+  }
+  await tx.done;
+  wrote();
+  return { notes, merged: result.merged, key };
+}
