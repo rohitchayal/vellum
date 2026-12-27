@@ -59,12 +59,12 @@ export const SUMMARY_SOURCE_MAX = 24_000; // about 4k words of a chapter
 // Round 2 tuning: each chip has its own job and length, so answers stop
 // repeating each other and stay short enough to read inline.
 const TASK: Record<Intent, string> = {
-  meaning: "Define the selected word as it is used here, in one or two short sentences (under 35 words). Start with the meaning itself. If it is a person's name or a place, say who or what it is only as far as the text given shows, and if it has not said much, say so plainly.",
+  meaning: "Define the selected word or short phrase as it is used here, in one or two short sentences (under 35 words). Start with the meaning itself. If it is a person's name or a place, say who or what it is only as far as the text given shows, and if it has not said much, say so plainly.",
   sentence: "Use the selected word in one plain sentence a reader would understand.",
   synonyms: "Give up to four synonyms that could stand in for the selected word here, comma-separated, then nothing else.",
-  "author-intent": "Say what the author is doing or arguing with the selected text and why it matters at this point. Two or three sentences, under 60 words. Do not retell the passage, and do not stretch to themes the given text does not show.",
-  explain: "Explain the selected text in plain, everyday words, as to a smart 14-year-old. Two or three short sentences, under 60 words.",
-  learn: "Give background the text takes for granted but does not explain (history, law, custom, a term, a reference). Write exactly two short parts: start with 'Background:' for the outside knowledge (one or two sentences, well-established facts only), then 'In the text:' with one sentence tying it to this passage. Under 70 words in total.",
+  "author-intent": "Say the author's point or subtext in the selected text and why it matters here. Two or three sentences, under 60 words. Do not paraphrase or retell the passage, and do not stretch to themes the given text does not show.",
+  explain: "Explain the selected passage in plain English, as to a smart 14-year-old. Two or three short sentences, under 60 words.",
+  learn: "Give outside historical, cultural, or conceptual background that the text takes for granted but does not explain. Tie that background to the selected text. Write exactly two short parts: start with 'Background:' for the outside knowledge (one or two sentences, well-established facts only), then 'In the text:' with one sentence tying it to this passage. Under 70 words in total.",
   why: "Say why this passage matters in the book, in under 50 words.",
   example: "Give one concrete, vivid, everyday scenario that shows the idea in action — a mini-story, not an explanation. Start with 'Picture this:' or 'Say you…'. One to three sentences, under 60 words, grounded in the selected passage. Do not restate or paraphrase the idea as a general claim; show a specific person in a specific moment. This must be clearly different from a simple explanation.",
   freeform: "Answer the reader's question about the page they are on, in under 70 words.",
@@ -107,6 +107,11 @@ export function boundSurrounding(text: string, allowLater: boolean): string {
 }
 
 export function userPrompt(input: CompanionRequest): string {
+  const selectedWords = input.selectedText.trim().split(/\s+/).filter(Boolean).length;
+  const shortSelection = selectedWords >= 1 && selectedWords <= 5;
+  const phraseFocus = shortSelection && (input.intent === "meaning" || input.intent === "explain" || input.intent === "learn")
+    ? " Focus strictly on what those exact highlighted words mean in this specific sentence, in 1–2 short sentences and under 40 words. Do not summarize, paraphrase, or explain the surrounding paragraph. Use the surrounding text only as reference context to pin down the sense of the highlighted words."
+    : "";
   const question = input.intent === "freeform"
     ? input.question?.trim() || "What is happening on this page?"
     : input.intent === "followup"
@@ -128,7 +133,7 @@ export function userPrompt(input: CompanionRequest): string {
   );
   const turns = (input.history || []).slice(-MAX_TURNS);
   if (turns.length) lines.push(`Conversation so far about the selection:\n${turns.map((turn) => `Q: ${clip(turn.q, 300)}\nA: ${clip(turn.a, 700)}`).join("\n")}`);
-  lines.push(`Task: ${question}`);
+  lines.push(`Task: ${question}${phraseFocus}`);
   return lines.join("\n");
 }
 

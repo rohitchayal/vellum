@@ -20,10 +20,9 @@ const WORD: Chip[] = [
 ];
 
 const PASSAGE: Chip[] = [
-  { id: "author-intent", label: "What is the author saying?" },
   { id: "explain", label: "Explain simply" },
-  { id: "learn", label: "Learn more" },
-  { id: "example", label: "Example" },
+  { id: "author-intent", label: "Author's point" },
+  { id: "learn", label: "Background" },
 ];
 
 export const INTENTS: Intent[] = ["meaning", "sentence", "synonyms", "author-intent", "explain", "learn", "why", "example", "freeform", "followup"];
@@ -38,8 +37,8 @@ const PERSON: Chip[] = [
 ];
 
 const PHRASE: Chip[] = [
-  { id: "meaning", label: "Meaning" },
-  { id: "explain", label: "Explain" },
+  { id: "meaning", label: "Meaning here" },
+  { id: "learn", label: "Background" },
 ];
 
 export function chipsFor(text: string): Chip[] {

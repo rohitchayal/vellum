@@ -2775,8 +2775,9 @@ export function ReaderPage({
       // Synonyms stay offline. Meaning shows the dictionary at once, then streams the nuance in this passage.
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
       if (offline && (local || kind === "synonyms" || kind === "meaning")) {
-        // No connection: the built-in dictionary answers at once.
+        // No connection: the built-in dictionary answers at once. A multi-word phrase is not a dictionary word.
         if (local) setAsk({ origin, intent: kind, label, answer: local, streaming: false, error: "", offline: true, text, freeform });
+        else if (kind === "meaning" && /\s/.test(text.trim())) setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "You're offline. Meaning here needs a connection.", text, freeform });
         else if (origin === "chip" && selectionRef.current) await queueQuestion(kind, label, text, freeform);
         else setAsk({ origin, intent: kind, label, answer: "", streaming: false, error: "Not in the offline dictionary — try again when online.", text, freeform });
         return;
@@ -3184,7 +3185,7 @@ export function ReaderPage({
           <blockquote className="note-quote" data-testid="note-quote">{saved.text}</blockquote>
         </>
       ) : null}
-      <div className="pop-head">
+      <div className="pop-head pop-lookup-head">
       <div className="pop-chips">
         {chips.map((chip) => (
           <button
@@ -3196,16 +3197,7 @@ export function ReaderPage({
             {...activate(() => { if (chipAsk?.intent === chip.id && !chipAsk.error && (chipAsk.streaming || chipAsk.answer || chipAsk.local)) return; void runAsk("chip", chip.id, chip.label, selection.text, chip.id === "freeform" ? WHO_QUESTION : undefined); })}
           >{chip.label}</button>
         ))}
-        {saved ? null : (
-          <button type="button" className="chip save-chip" data-testid="save-vault" {...activate(() => void saveToVault())}>Save to Vault</button>
-        )}
       </div>
-      {saved ? (
-        <span className="pop-check" data-testid="saved" role="status" aria-label="Saved to Vault" title="Saved to Vault">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.8 10.4l3.3 3.3 7.1-7.4" /></svg>
-          <span className="visually-hidden">Saved to Vault</span>
-        </span>
-      ) : null}
       </div>
       {menu || noteSheet ? null : (
         <form className="pop-ask" data-testid="pop-ask" onSubmit={(event) => { event.preventDefault(); const q = popAskDraft.trim(); if (!q || !selection) return; setPopAskDraft(""); void runAsk("chip", "freeform", q, selection.text, q); }}>
@@ -3231,9 +3223,9 @@ export function ReaderPage({
             onPointerDown={(event) => startDismissDrag(event, ".pop", () => setAsk(null))}
           >
             <span className="pop-answer-title">{chips.find((chip) => chip.id === chipAsk.intent)?.label || "Answer"}</span>
-            <button type="button" className="icon-close" aria-label="Close answer" data-testid="close-answer" {...activate(() => setAsk(null))}>
+            {selection && selection.text.trim().split(/\s+/).length === 1 ? null : <button type="button" className="icon-close" aria-label="Close answer" data-testid="close-answer" {...activate(() => setAsk(null))}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
-            </button>
+            </button>}
           </div>
           {chipAsk.error ? (
             <div className="pop-error-row">
@@ -3339,6 +3331,18 @@ export function ReaderPage({
           </div>
         </div>
       ) : null}
+      {menu || noteSheet ? null : (
+        <div className="pop-save-foot">
+          {saved ? (
+            <span className="pop-check pop-save-done" data-testid="saved" role="status" aria-label="Saved to Vault" title="Saved to Vault">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.8 10.4l3.3 3.3 7.1-7.4" /></svg>
+              <span>Saved to Vault</span>
+            </span>
+          ) : (
+            <button type="button" className="chip save-chip" data-testid="save-vault" {...activate(() => void saveToVault())}>Save to Vault</button>
+          )}
+        </div>
+      )}
       </>}
     </div>
   ) : null;

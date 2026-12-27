@@ -3152,3 +3152,191 @@ html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { disp
     margin-top: 2px;
   }
 }
+
+/* Vault passage detail: a card sized to its content, not a full-height empty column. */
+.vault-detail { align-self: start; height: auto; }
+.vault-detail .detail-close { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--fg) 6%, transparent); padding: 0; }
+.vault-detail .detail-top .kicker { font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 620; color: var(--muted); }
+.detail-quote { padding: 12px 14px 12px 16px; border-left: 3px solid color-mix(in srgb, #c08a2e 72%, transparent); border-radius: 0 12px 12px 0; background: color-mix(in srgb, #c08a2e 7%, var(--card)); }
+.detail-comment-box { display: block; width: 100%; min-height: 72px; margin-top: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); background: color-mix(in srgb, var(--fg) 3.5%, var(--card)); text-align: left; cursor: text; color: var(--fg); }
+.detail-comment-box .detail-text { margin: 0; }
+.detail-note-edit textarea { width: 100%; min-height: 84px; }
+.detail-actions { margin-top: 16px; }
+.detail-secondary.danger { color: #b4443a; }
+
+/* Reader back button: a true circle, never squashed by the bar. */
+.reader-bar .bar-back {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Footer labels and reading time share one vertical center. */
+.reading-time {
+  bottom: env(safe-area-inset-bottom);
+  height: 28px;
+}
+.reader-foot-row { align-items: center; min-height: 28px; margin-top: 6px; }
+.reader-foot-row .reader-foot-chap,
+.reader-foot-row .page-label,
+.reading-time span { line-height: 1; display: inline-flex; align-items: center; }
+
+/* Lookup tabs: labels centered; Save to Vault sits outside the segmented control. */
+.pop .chip,
+.pop:not(.menu) .pop-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.pop .chip.save-chip {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--read) 16%, transparent);
+  background: color-mix(in srgb, var(--read) 6%, transparent);
+  white-space: nowrap;
+}
+.pop-head { align-items: center; }
+
+/* Compact Text and display panel. */
+.settings { width: 380px; padding: 2px 14px 10px; overflow: auto; }
+.settings-grab { padding: 4px 0 0; }
+.settings-head { padding: 0 0 4px; }
+.settings .set-row { padding: 3px 0; gap: 8px; }
+.settings .themes { gap: 6px; padding: 6px 0 4px; margin-top: 2px; }
+.settings .theme { height: 46px; border-radius: 10px; }
+.settings .theme span { font-size: 1.05rem; }
+.settings .theme small { font-size: 0.7rem; }
+.settings .set-toggle { padding: 4px 0; }
+.settings .fonts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 4px 0; }
+.settings .font { padding: 6px 6px; min-width: 0; align-items: center; text-align: center; }
+.settings .font span { font-size: 0.92rem; line-height: 1.2; white-space: normal; overflow-wrap: break-word; }
+.settings .font small { font-size: 0.64rem; line-height: 1.15; white-space: normal; }
+.settings .segs { gap: 8px; }
+.settings .set-reset { margin-top: 2px; }
+@media (pointer: coarse) {
+  .settings .set-row { padding: 3px 0; }
+  .settings .theme { height: 46px; }
+  .settings .seg button { height: 34px; }
+}
+.pop-lookup-head { flex-direction: column; align-items: stretch; gap: 8px; }
+.pop-lookup-head .save-chip { align-self: flex-end; }
+
+.detail-actions { flex-wrap: wrap; }
+.detail-actions > button { white-space: nowrap; flex: 0 0 auto; }
+
+.settings .font span, .settings .font small { font-family: Outfit, system-ui, sans-serif; }
+.settings .font span { white-space: nowrap; font-size: 0.86rem; }
+
+.vault-detail .detail-actions { gap: 4px; }
+.vault-detail .detail-primary { padding: 0 14px; }
+.vault-detail .detail-secondary { padding: 0 8px; }
+
+/* Every reader-bar control is a true circle, including the active Aa state. */
+.reader-bar .bar-back,
+.reader-bar .reader-actions > button,
+.reader-bar .reader-more-btn,
+.reader-bar .aa,
+.reader-bar .aa.on,
+.reader-bar .margin-btn,
+.reader-bar .questions-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 0;
+  flex: 0 0 40px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+/* Save to Vault lives in the lookup popover footer. */
+.pop-lookup-head { flex-direction: row; align-items: center; }
+.pop-save-foot {
+  display: flex;
+  justify-content: stretch;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--read) 10%, transparent);
+}
+.pop-save-foot .save-chip,
+.pop-save-foot .pop-save-done {
+  width: 100%;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 999px;
+  font-weight: 560;
+}
+.pop-save-foot .pop-save-done {
+  color: var(--read);
+  background: color-mix(in srgb, var(--read) 6%, transparent);
+}
+.pop-save-foot .pop-save-done svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+/* Keep phone reader-bar actions square: the 44px min-width must not beat the 40px circle. */
+.reader > .reader-bar .bar-back,
+.reader > .reader-bar .reader-actions > button,
+.reader > .reader-bar .reader-more-btn,
+.reader > .reader-bar .reader-actions:not(:has(.margin-btn)) button {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+  aspect-ratio: 1 / 1;
+}
+
+/* Keep phone reader-bar actions square: the 44px min-width must not beat the 40px circle. */
+.reader > .reader-bar .bar-back,
+.reader > .reader-bar .reader-actions > button,
+.reader > .reader-bar .reader-more-btn,
+.reader > .reader-bar .reader-actions:not(:has(.margin-btn)) button {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+  aspect-ratio: 1 / 1;
+  border-radius: 50% !important;
+  padding: 0 !important;
+  flex: 0 0 40px !important;
+  box-sizing: border-box;
+}
+
+/* iPhone Aa: a bottom sheet flush to the screen edges, not a floating card. */
+@media (max-width: 640px) {
+  .settings {
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    padding: 2px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .settings-backdrop { background: rgba(0, 0, 0, 0.28); }
+}

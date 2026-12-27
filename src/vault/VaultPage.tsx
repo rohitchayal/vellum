@@ -842,9 +842,21 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
         {isOneField(item) ? null : (
-        <div className="detail-section">
-          <h3>Your comment</h3>
-          {item.note ? <p className="detail-text">{renderComment(item.note, (text) => text)}</p> : <p className="detail-empty">No comment yet.</p>}
+        <div className="detail-section detail-comment">
+          <h3>Comment</h3>
+          {editing === item.id && !phoneSheet ? (
+            <form className="note-edit detail-note-edit" onSubmit={(event) => { event.preventDefault(); void saveDraft(item).then(() => setEditing("")); }}>
+              <textarea ref={noteRef} autoFocus value={draft} aria-label="Comment" placeholder="Add a comment — #tags and [[links]] work" autoCapitalize="sentences"
+                onChange={(event) => { setDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); growNote(event.currentTarget); }}
+                onKeyDown={(event) => { if (suggestNote.onKeyDown(event)) return; if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void saveDraft(item).then(() => setEditing("")); } if (event.key === "Escape") setEditing(""); }} />
+              {suggestNote.list}
+              <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
+            </form>
+          ) : (
+            <button type="button" className="detail-comment-box" data-testid="detail-comment" onClick={() => { setEditing(item.id); setDraft(item.note || ""); }}>
+              {item.note ? <span className="detail-text">{renderComment(item.note, (text) => text)}</span> : <span className="detail-empty">Add a comment</span>}
+            </button>
+          )}
         </div>
         )}
         {item.answer?.text ? (
@@ -870,7 +882,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className="detail-actions">
           {inbox ? ((item.url && !youtubeId(item.url)) || item.articleId ? <button type="button" className="detail-primary" onClick={() => onJump(item)}>{item.articleId ? "Read article" : "Open link"}</button> : null)
             : <button type="button" className="detail-primary" data-testid="detail-open" disabled={removedIds.has(item.bookId)} onClick={() => onJump(item)}>Open in book</button>}
-          <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(isOneField(item) ? item.text : item.note || ""); listRef.current?.querySelector(`[data-card="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>{isOneField(item) ? "Edit the note" : item.note ? "Edit the comment" : "Write a comment"}</button>
+          {isOneField(item) ? <button type="button" className="detail-secondary" onClick={() => { setEditing(item.id); setDraft(item.text); }}>{ "Edit the note" }</button> : null}
+          <button type="button" className="detail-secondary" data-testid="detail-copy" onClick={() => { void navigator.clipboard?.writeText(item.note?.trim() || item.text || ""); }}>Copy</button>
+          <button type="button" className="detail-secondary danger" data-testid="detail-delete" onClick={() => { setSelected(""); void remove(item); }}>Delete</button>
         </div>
       </article>
     );

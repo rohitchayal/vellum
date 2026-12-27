@@ -12,6 +12,8 @@ export function selectionKind(text: string): SelectionKind {
     return word.length > 1 && capitalized(word) ? "person" : "word";
   }
   if (words.length <= 3 && words.every((word) => { const c = clean(word); return c.length > 0 && capitalized(c); })) return "person";
-  if (words.length <= 4) return "phrase";
+  // 2–5 words that are not a full sentence are a short phrase.
+  const sentence = /[.!?…]["'”’)]*$/.test(text.trim());
+  if (words.length <= 5 && !sentence) return "phrase";
   return "passage";
 }
