@@ -259,6 +259,71 @@ type ConvertedRecord = {
 
 const convertedMetaKey = (bookId: string, spineIndex: number) => `margin-converted:${bookId}:${spineIndex}`;
 
+/**
+ * Standalone handwriting in the empty space below the last line of text on the chapter's last page:
+ * a free note about the chapter, not a note beside a line.
+ */
+
+const CHAPTER_WORDS = /\b(?:chapter|part|book|canto|letter|stave)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\b(?:prologue|epilogue|preface|introduction|foreword|appendix|conclusion|afterword)\b/i;
+
+/** Whether a heading (or the text that opens the next window) reads as the start of a chapter. */
+export function looksLikeChapterStart(text: string): boolean {
+  const head = text.replace(/\s+/g, " ").trim().slice(0, 220);
+  return CHAPTER_WORDS.test(head);
+}
+
+type ChapterHead = { offset: number; page: number; title: string };
+
+/** Headings inside the rendered window, with the page each one starts on. */
+function chapterHeadsInChunk(doc: Document, root: HTMLElement, scroller: HTMLElement, box: DOMRect, step: number, chunkTextStart: number): ChapterHead[] {
+  const out: ChapterHead[] = [];
+  for (const el of root.querySelectorAll("h1, h2, h3")) {
+    const title = (el.textContent || "").replace(/\s+/g, " ").trim();
+    if (el.tagName !== "H1" && !looksLikeChapterStart(title)) continue;
+    const range = doc.createRange();
+    range.selectNodeContents(root);
+    try { range.setEndBefore(el); } catch { continue; }
+    // An illustrated heading can start with a caption at the bottom of the previous page; the chapter
+    // itself starts where its "CHAPTER …" label is, so place the heading by that label when it has one.
+    let rect: DOMRect | null = null;
+    const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node: Text | null;
+    while ((node = walker.nextNode() as Text | null)) {
+      const m = /(?:chapter|part|book)\s+(?:[ivxlcdm]+|\d+)\b/i.exec(node.data);
+      if (!m) continue;
+      const lr = doc.createRange();
+      lr.setStart(node, m.index);
+      lr.setEnd(node, Math.min(node.data.length, m.index + m[0].length));
+      rect = [...lr.getClientRects()].find((r) => r.width > 0.5 || r.height > 0.5) || null;
+      if (rect) break;
+    }
+    if (!rect) rect = el.getBoundingClientRect();
+    if (rect.width < 0.5 && rect.height < 0.5) continue;
+    const page = Math.max(0, Math.floor((rect.left + Math.min(rect.width / 2, 4) - box.left + scroller.scrollLeft) / Math.max(1, step)));
+    out.push({ offset: chunkTextStart + range.toString().length, page, title });
+  }
+  return out.sort((a, b) => a.offset - b.offset);
+}
+
+/**
+ * The page is the last page of a chapter when the next chapter starts on the following page,
+ * or when this is the last page of the window and the window ends the chapter
+ * (end of the spine file, or the next window opens a new chapter).
+ */
+export function pageEndsChapter(page: number, lastPage: number, headingPages: number[], chunkEnd: number, fullText: string): boolean {
+  if (headingPages.some((hp) => hp === page + 1)) return true;
+  if (page < lastPage) return false;
+  const rest = fullText.slice(chunkEnd);
+  if (!rest.trim()) return true;
+  return looksLikeChapterStart(rest);
+}
+
+export function isBelowChapterEnd(clusterTopUnits: number, pageWords: { y1: number }[], lastPageOfChapter: boolean, lineHeight: number): boolean {
+  if (!lastPageOfChapter || !pageWords.length) return false;
+  const lastBottom = Math.max(...pageWords.map((w) => w.y1));
+  return clusterTopUnits > lastBottom + lineHeight * 0.25;
+}
+
 export type ConversionResult = {
   created: number;
   updated: number;
@@ -305,6 +370,25 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
   let queuedOcr = 0;
   const newJobs: MarginOcrJob[] = [];
 
+  const lastPage = Math.max(0, Math.ceil(ctx.scroller.scrollWidth / Math.max(1, ctx.geo.step)) - 1);
+  const chunkText = ctx.root.textContent || "";
+    // A spine file can hold several chapters, so "end of chapter" = the page before the next chapter heading
+  // (or the last page of the spine file). Chapter headings come from the book's contents, plus heading elements.
+  const heads = chapterHeadsInChunk(ctx.doc, ctx.root, ctx.scroller, ctx.box, ctx.geo.step, ctx.chunkTextStart);
+  const chunkEnd = ctx.chunkTextStart + chunkText.length;
+  const endsChapterOn = (page: number) => pageEndsChapter(page, lastPage, heads.map((h) => h.page), chunkEnd, ctx.fullText);
+  /** Title of the chapter that ends on this page: the last heading at or before it, else the spine title. */
+  const chapterTitleFor = (page: number) => {
+    const before = heads.filter((h) => h.page <= page);
+    const title = before.length ? before[before.length - 1].title : "";
+    const named = title.match(/(?:chapter|part|book)\s+(?:[ivxlcdm]+|\d+)\.?/i);
+    return (named ? named[0].replace(/\.$/, "") : title) || ctx.chapterTitle || "Chapter note";
+  };
+  const chapterKeyFor = (page: number) => {
+    const before = heads.filter((h) => h.page <= page);
+    return before.length ? before[before.length - 1].offset : ctx.chunkTextStart;
+  };
+
   for (const [page, placedNotes] of byPage) {
     const pageWords = wordsByPage.get(page) || [];
     if (!pageWords.length) continue;
@@ -313,6 +397,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
 
     for (const mark of marks) {
       let spanStart = -1;
+      let chapterNote = false;
       let spanEnd = -1;
       const circledWords: string[] = [];
       let clusters: HandwritingCluster[] = [];
@@ -337,6 +422,12 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         spanEnd = Math.max(...cw.map((w) => w.end));
         circledWords.push(cw.map((w) => w.text).join(" "));
         clusters = mark.handwriting;
+      } else if (isBelowChapterEnd(mark.cluster.box.y0, pageWords, endsChapterOn(page), lineHeight)) {
+        // Free-writing below the chapter's last line: a chapter-level note (no passage highlighted).
+        chapterNote = true;
+        clusters = [mark.cluster];
+        spanStart = 0;
+        spanEnd = 0;
       } else {
         const mw = wordsForMarginAnchor(pageWords, mark.cluster.box.cy, lineHeight);
         if (!mw.length) continue;
@@ -345,13 +436,16 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         clusters = [mark.cluster];
       }
 
-      if (spanStart < 0 || spanEnd <= spanStart) continue;
-      const absStart = ctx.chunkTextStart + spanStart;
-      const absEnd = ctx.chunkTextStart + spanEnd;
+      if (!chapterNote && (spanStart < 0 || spanEnd <= spanStart)) continue;
+      const chapterEnd = ctx.chunkTextStart + chunkText.length;
+      const absStart = chapterNote ? chapterEnd : ctx.chunkTextStart + spanStart;
+      const absEnd = chapterNote ? chapterEnd : ctx.chunkTextStart + spanEnd;
       const passage = rootText.slice(spanStart, spanEnd).replace(/\s+/g, " ").trim();
-      if (!passage) continue;
+      if (!passage && !chapterNote) continue;
 
-      const highlightId = marginHighlightId(ctx.book.id, ctx.spineIndex, absStart, absEnd);
+      const highlightId = chapterNote
+        ? `${marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1)}-ch-${chapterKeyFor(page)}`
+        : marginHighlightId(ctx.book.id, ctx.spineIndex, absStart, absEnd);
       const sig = markSignature(mark);
       const existingRaw = await getHighlightRaw(highlightId);
 
@@ -380,7 +474,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
             spineIndex: ctx.spineIndex,
             start: absStart,
             end: absEnd,
-            text: passage,
+            text: chapterNote ? chapterTitleFor(page) : passage,
             chapterTitle: ctx.chapterTitle,
             createdAt: now,
             updatedAt: now,

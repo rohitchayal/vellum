@@ -53,6 +53,8 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     img,svg{max-height:calc(100vh - 40px);object-fit:contain;}
     img.vfig,svg.vfig{display:block;margin:0 auto .9em;width:auto;max-width:100%;}
     svg.vfig{width:100%;height:calc(100vh - 40px);}
+    /* Margin Mode ink layers span every page of the chapter: never capped to one page like book pictures. */
+    svg.vm-layer,svg.vm-layer svg{max-width:none!important;max-height:none!important;}
     #flow.vsolo img.vfig{max-height:calc(100vh - 40px);}
     figure{margin:0 0 .9em;} figcaption{font-size:.8em;opacity:.7;}
     /* Figures can be drawn on (tap); one that carries ink has a faint gold outline. */

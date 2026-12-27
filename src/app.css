@@ -1551,7 +1551,7 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .palette-item.on, .palette-item:hover { background: color-mix(in srgb, var(--fg) 6%, var(--card)); }
 .palette-item kbd { font: inherit; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
 .palette-empty { padding: 12px; color: var(--muted); font-size: 0.9375rem; }
-.nav-laptop .capture-toast { left: 260px; }
+.nav-laptop .capture-toast { left: 112px; }
 
 /* Search by meaning: a marked "Similar meaning" tag on a match that has no keyword hit, and the offline hint. */
 .meaning-tag { color: var(--muted); font-size: 0.8125rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; line-height: 1.5; white-space: nowrap; }
@@ -1836,7 +1836,7 @@ html[data-theme="grey"] .vsheet-actions .bin-empty-btn, html[data-theme="dark"] 
 .passages .scan-read { border: 0; background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); font-weight: 520; font-size: 0.875rem; }
 .passages .scan-read:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
 /* Laptop: the three columns hold their widths when a passage opens (the iPad's two-column rule is more specific otherwise). */
-.nav-sidebar .vault-grid.split.triple { grid-template-columns: minmax(180px, 220px) minmax(0, 1.15fr) minmax(280px, 0.95fr); }
+.nav-sidebar .vault-grid.split.triple, .nav-laptop .vault-grid.split.triple { grid-template-columns: minmax(180px, 220px) minmax(0, 1.15fr) minmax(280px, 0.95fr); }
 
 /* A newer version is out (the installed app was only resumed): a quiet pill that reloads into it. */
 .update-pill {

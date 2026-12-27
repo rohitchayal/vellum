@@ -317,6 +317,7 @@ export class MarginInkController {
       if (!svg) {
         svg = c.doc.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.id = id;
+        svg.setAttribute("class", "vm-layer");
         svg.setAttribute("aria-hidden", "true");
         c.scroller.appendChild(svg);
       }

@@ -102,10 +102,10 @@ describe("follow-up prompt and models", () => {
     expect(prompt.match(/^Q: /gm)).toHaveLength(MAX_TURNS);
     expect(prompt).toContain("Reader's follow-up: simpler?");
   });
-  it("routes follow-ups to 3.6-flash and handwriting OCR to flash-lite", () => {
+  it("routes follow-ups and handwriting OCR to 3.6-flash", () => {
     const route = parseRoutes(DEFAULT_ROUTES);
     expect(route("followup").model).toBe("gemini-3.6-flash");
-    expect(route("ocr").model).toBe("gemini-3.5-flash-lite");
+    expect(route("ocr").model).toBe("gemini-3.6-flash");
   });
 });
 

@@ -51,7 +51,7 @@ export function parseRoutes(spec: string | undefined, fallback: Route = { model:
  * the short chips; the two interpretive chips use a regular Flash. Summaries run in the background,
  * so they keep MODEL. VELLUM_GEMINI_MODELS replaces this table ("" or "none" routes everything to MODEL).
  */
-export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.5-flash-lite:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL,marks=gemini-3.6-flash:LOW,transcribe=gemini-3.5-flash-lite:MINIMAL";
+export const DEFAULT_ROUTES = "meaning=gemini-3.5-flash-lite:MINIMAL,explain=gemini-3.5-flash-lite:MINIMAL,example=gemini-3.5-flash-lite:MINIMAL,author-intent=gemini-3.6-flash:MINIMAL,learn=gemini-3.6-flash:MINIMAL,followup=gemini-3.6-flash:MINIMAL,ocr=gemini-3.6-flash:MINIMAL,scan=gemini-3.5-flash-lite:MINIMAL,marks=gemini-3.6-flash:LOW,transcribe=gemini-3.5-flash-lite:MINIMAL";
 const ROUTES = process.env.VELLUM_GEMINI_MODELS ?? (process.env.VELLUM_GEMINI_MODEL ? "" : DEFAULT_ROUTES);
 export const routeFor = parseRoutes(ROUTES === "none" ? "" : ROUTES);
 

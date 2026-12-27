@@ -240,10 +240,10 @@ function Screens() {
 
   const params = new URLSearchParams(search);
   const frame = (place: NavPlace, screen: React.ReactNode) => (
-    <div className={pad ? `app-shell nav-${pad}` : laptop ? "app-shell nav-sidebar nav-laptop" : phone ? "app-shell has-tabs" : "app-shell"}>
+    <div className={pad ? `app-shell nav-${pad}` : laptop ? "app-shell nav-rail nav-laptop" : phone ? "app-shell has-tabs" : "app-shell"}>
       {DEMO ? <DemoBar pathname={pathname} hasTabs={Boolean(phone && !capturing && !hideFab)} go={go} /> : null}
       {pad ? <SideNav mode={pad} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
-      {laptop ? <SideNav mode="sidebar" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
+      {laptop ? <SideNav mode="rail" items={LAPTOP_ITEMS} active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       <div className="shell-main">{screen}</div>
       {phone && !capturing && !hideFab ? <TabBar active={place} go={go} onCapture={() => setCapturing(true)} /> : null}
       {capturing ? <CaptureSheet onClose={() => setCapturing(false)} onAdded={captured} onKept={kept} onRead={readPhoto} onPages={sendPages} onSaveArticle={saveArticle} /> : null}
