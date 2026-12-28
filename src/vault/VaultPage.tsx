@@ -43,6 +43,11 @@ const PAGE = 80;
 /** Fewer rows on the first paint of search results keeps typing smooth on slower iPads; more load on scroll. */
 const FIRST_HITS = 30;
 
+function youtubeBoilerplate(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.startsWith("Auf YouTube findest du die angesagtesten Videos") || t.startsWith("Enjoy the videos and music you love, upload original content");
+}
+
 export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, onOpenBook, onShortcut, onSettings, onOpenVideo, split = false, initialKind, focusSearch = false, scanId, onScanDone, skipMetaK = false, triple = false, todo = false }: {
   /** The Inbox: the to-do pile of shared links (pinned first, then newest), each with its progress. */
   todo?: boolean;
@@ -101,6 +106,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
   }, [menu]);
   const [editing, setEditing] = useState("");
+  const [inlineEdit, setInlineEdit] = useState("");
+  const [inlineDraft, setInlineDraft] = useState("");
+  const inlineCancel = useRef(false);
   const [draft, setDraft] = useState("");
   const [inkEditing, setInkEditing] = useState("");
   const [inkDraft, setInkDraft] = useState("");
@@ -472,7 +480,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               <span>{meta.date}</span>
             </div>
             <button type="button" className="todo-title" data-testid="inbox-card-link" onClick={openItem}>{mark(linkLabel(item.text, item.url))}</button>
-            {item.excerpt ? <p className="todo-snip">{mark(item.excerpt)}</p> : null}
+            {item.excerpt && !youtubeBoilerplate(item.excerpt) ? <p className="todo-snip">{mark(item.excerpt)}</p> : null}
             {item.note ? <p className="todo-saved-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
             {!(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
           </div>
@@ -497,7 +505,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     }
     return (
       <li key={item.id} data-testid="vault-item" data-index={position} data-card={item.id}
-        className={[todo ? "todo-card" : "", position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
+        className={[todo ? "todo-card" : "", item.bookId !== INBOX_ID && !todo ? "vault-pattern" : "", position === active && filtering && keyboard ? "active" : "", focused === item.id ? "focused" : "", split && selected === item.id ? "selected" : "", menu === item.id ? "menu-open" : ""].filter(Boolean).join(" ") || undefined}
         aria-current={split && selected === item.id ? "true" : undefined}
         onContextMenu={(event) => { if ((event.target as HTMLElement).closest("a, input, textarea, select, .more-menu, audio") || window.getSelection()?.toString()) return; event.preventDefault(); setMenu(item.id); }}
         onClick={split ? (event) => { if (!(event.target as HTMLElement).closest("button, a, [role=button], input, textarea, select, summary, audio, label, form, .more-menu")) setSelected(item.id); } : undefined}>
@@ -513,9 +521,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         )}
 
         {todo && !(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
-        <div className="meta-line">
+        <div className={item.bookId !== INBOX_ID && !todo ? "meta-line vault-card-head" : "meta-line"}>
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
-          <span className="meta-text">{item.bookId !== INBOX_ID ? <><b className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</b>{(source?.author || item.sourceAuthor) ? "" : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).map((part) => " · " + part)}</> : [todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>
+          {item.bookId !== INBOX_ID && !todo ? <>
+            <span className="meta-text"><span className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</span>{item.chapterTitle ? " · " + item.chapterTitle : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</span>
+            <time className="meta-date" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time>
+          </> : <span className="meta-text">{item.bookId !== INBOX_ID ? <><b className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</b>{removedIds.has(item.bookId) ? " · Removed from library" : ""}{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).map((part) => " · " + part)}</> : [todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>}
           <span className="more-wrap card-more">
             <button type="button" className="more-btn" aria-label="More actions for this card" aria-expanded={menu === item.id} data-testid="card-more" onClick={() => setMenu((value) => (value === item.id ? "" : item.id))}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
@@ -543,6 +554,33 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             {suggestNote.list}
             <div><button type="submit" className="quiet strong">Save</button><button type="button" className="quiet" onClick={() => setEditing("")}>Cancel</button></div>
           </form>
+        ) : item.bookId !== INBOX_ID && !todo ? (
+          inlineEdit === item.id ? (
+            <textarea
+              className="item-note card-comment-edit"
+              data-testid="card-comment-edit"
+              autoFocus
+              rows={1}
+              value={inlineDraft}
+              aria-label="Comment"
+              placeholder="Add a note…"
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+              onChange={(event) => { setInlineDraft(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = event.currentTarget.scrollHeight + "px"; }}
+              onFocus={(event) => { event.currentTarget.style.height = "auto"; event.currentTarget.style.height = event.currentTarget.scrollHeight + "px"; }}
+              onBlur={() => { if (inlineCancel.current) { inlineCancel.current = false; setInlineEdit(""); return; } const next = inlineDraft.trim(); setInlineEdit(""); if (next !== (item.note || "").trim()) void patch(item, { note: next || undefined }); }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.blur(); }
+                if (event.key === "Escape") { event.preventDefault(); inlineCancel.current = true; setInlineDraft(item.note || ""); event.currentTarget.blur(); }
+              }}
+            />
+          ) : item.note ? (
+            <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(item.note || ""); }} onPointerDown={(event) => event.stopPropagation()}>
+              {renderComment(item.note, mark)}
+            </button>
+          ) : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : (
+            <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(""); }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
+          )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.ink && inkBounds(item.ink) && (!item.id.startsWith("mhl-") || !item.note?.trim()) ? (
@@ -624,7 +662,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             // A newsletter by email has no web address: its title opens the saved article.
             <button type="button" className="inbox-card-title no-url" data-testid="inbox-card-link" disabled={!saved} onClick={() => onOpenBook?.(item.articleId!)}>{mark(linkLabel(item.text, item.url))}</button>
           )}
-          {item.excerpt ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
+          {item.excerpt && !youtubeBoilerplate(item.excerpt) ? <p className="inbox-card-excerpt">{mark(item.excerpt)}</p> : null}
           {todo && item.note ? <p className="todo-saved-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
           <div className="inbox-card-actions">
             {!saved && onSaveArticle && item.readable !== false ? <button type="button" className="quiet" data-testid="inbox-card-article" onClick={() => void saveLinkAsArticle(item)}>{articleBusy === item.id ? "Saving…" : "Save as article"}</button> : null}

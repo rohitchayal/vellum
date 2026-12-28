@@ -2403,8 +2403,10 @@ export function ReaderPage({
 
   /** The pen icon: a writing card on phones; beside the passage elsewhere. */
   function handwrite(item: Highlight) {
+    // The phone writing card ("Write with your finger") is not offered on phones.
+    if (phone) return;
     const anchor = anchorOf(item) || { left: 24, top: 120 };
-    startInk(item, anchor, undefined, phone ? "pad" : "page");
+    startInk(item, anchor, undefined, "page");
   }
 
   function dismissToast() {
@@ -3157,8 +3159,7 @@ export function ReaderPage({
         <div className="kept-menu" data-testid="kept-menu" role="menu">
           <button type="button" role="menuitem" {...activate(() => removeKept(saved))} data-testid="kept-delete" className="danger">Delete</button>
           <button type="button" role="menuitem" {...activate(() => { focusComment.current = true; setKeptMode("open"); })}>{saved.note ? "Edit comment" : "Comment"}</button>
-          {phone ? <button type="button" role="menuitem" data-testid="kept-handwrite" {...activate(() => handwrite(saved))}>{saved.ink ? "Edit handwriting" : "Handwrite"}</button> : null}
-          <button type="button" role="menuitem" {...activate(() => setKeptMode("open"))}>Ask</button>
+                    <button type="button" role="menuitem" {...activate(() => setKeptMode("open"))}>Ask</button>
           {onVault ? <button type="button" role="menuitem" {...activate(onVault)}>Open in Vault</button> : null}
         </div>
       ) : null}
@@ -3325,7 +3326,7 @@ export function ReaderPage({
             <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span>
             <div className="pop-actions">
               {!saved.voice ? <button type="button" className="pop-icon" data-testid="voice-record" aria-label="Record a voice note" title="Record a voice note" disabled={rec.state === "recording" || rec.state === "asking"} {...activate(() => { recTarget.current = saved.id; void rec.start(); })}>{micIcon}</button> : null}
-              <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>
+              {phone ? null : <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>}
               {onVault ? <button type="button" className="pop-icon" data-testid="open-vault" aria-label="Open Vault" title="Open Vault" {...activate(onVault)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8h8.2A1.8 1.8 0 0 1 16 5.6v10.6H6.2A1.7 1.7 0 0 1 4.5 14.5V5.5A1.7 1.7 0 0 1 6.2 3.8Z" /><path d="M4.5 14.6A1.7 1.7 0 0 1 6.2 13H16" /></svg></button> : null}
             </div>
           </div>
@@ -3553,11 +3554,11 @@ export function ReaderPage({
           onText={() => setMarginSetupOpen((open) => !open)}
         />
       ) : null}
-      <ReadingTime ready={ready} place={readingPlace()} />
       <footer className={`reader-foot${chrome ? " shown" : ""}`}>
         <div className="reader-foot-track" aria-hidden="true"><i style={{ width: `${Math.max(1, Math.round(percent * 100))}%` }} /></div>
         <div className="reader-foot-row">
           <span className="reader-foot-chap">{displayTitle(chapterTitle)}</span>
+          <ReadingTime ready={ready} place={readingPlace()} />
           <span className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1} · ${percentLabel(percent)}`) : "Opening"}</span>
         </div>
       </footer>
@@ -3605,7 +3606,7 @@ export function ReaderPage({
           {toast.undo ? <button type="button" data-testid="toast-undo" {...activate(() => { const undo = toast.undo; dismissToast(); undo?.(); })}>Undo</button> : null}
         </div>
       ) : null}
-      {visitBack !== null && !elsewhere && !inkTarget && !popPos?.sheet && !selection ? (
+      {visitBack !== null && !highlightsOpen && !elsewhere && !inkTarget && !popPos?.sheet && !selection ? (
         <div className="resume jump-back" role="status" data-testid="jump-back" style={{ bottom: `calc(${toast ? 96 : 46}px + env(safe-area-inset-bottom))` }}>
           <div className="resume-actions">
             <button type="button" className="resume-go" data-testid="jump-back-go" {...activate(() => void backFromVisit())}>← {visitBack >= 0.005 ? `Back to ${percentLabel(visitBack)}` : "Back to where you were"}</button>
@@ -3708,18 +3709,22 @@ export function ReaderPage({
             <main className="hl-empty" data-testid="highlights-empty">
               <div className="hl-empty-glyph" aria-hidden="true"><EmptyBookIcon /></div>
               <h1>No highlights yet</h1>
-              <p>Select a line in the text to keep a passage. Anything you write in the margins shows up here too.</p>
+              <p>Select text or write in the margins to save highlights here.</p>
             </main>
           ) : (
-          <main className="empty" style={{ width: "min(680px, 100%)", margin: "0 auto" }}>
+          <main className="empty hl-page">
             <div className="kicker">This {article ? "article" : "book"}</div>
             <h1>Highlights</h1>
             <p className="lede">{highlights.length ? `${highlights.length} passages kept from the pages.` : "No passages kept yet. Select a line in the text."}</p>
             <div className="hl-list">
               {highlights.map((item) => (
-                <button key={item.id} onClick={() => { setHighlightsOpen(false); void jumpTo(item); }}>
-                  <b>{item.text}</b>
-                  <span className="note">{item.chapterTitle}</span>
+                <button key={item.id} className="hl-row" onClick={() => { setHighlightsOpen(false); void jumpTo(item); }}>
+                  <span className="hl-row-head">
+                    <span className="hl-row-chapter">{item.chapterTitle || ""}</span>
+                    {item.createdAt ? <time className="hl-row-date" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time> : null}
+                  </span>
+                  <span className="hl-passage">{item.text}</span>
+                  {item.note?.trim() ? <span className="hl-comment">{item.note}</span> : null}
                 </button>
               ))}
             </div>
