@@ -19,6 +19,8 @@ import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
 import { swallowGhostClick } from "../ghostClick";
 import { contextWindow, LATER_AFTER, LATER_BEFORE, plainAnswer } from "../../shared/prompts";
 import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
+import { passageText } from "../../shared/passageText";
+import { PassageText } from "../vault/PassageText";
 import { lookup, synonymsFor, warmDictionary } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
@@ -1643,7 +1645,7 @@ export function ReaderPage({
     let last = "";
     const report = () => {
       const sel = doc.getSelection();
-      const text = sel?.toString().replace(/\s+/g, " ").trim() || "";
+      const text = sel && sel.rangeCount ? passageText(sel.getRangeAt(0)) : "";
       if (!text || !sel || sel.rangeCount === 0) return;
       const range = sel.getRangeAt(0);
       const box = frame.getBoundingClientRect();
@@ -3723,7 +3725,7 @@ export function ReaderPage({
                     <span className="hl-row-chapter">{item.chapterTitle || ""}</span>
                     {item.createdAt ? <time className="hl-row-date" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time> : null}
                   </span>
-                  <span className="hl-passage">{item.text}</span>
+                  <span className="hl-passage"><PassageText text={item.text} /></span>
                   {item.note?.trim() ? <span className="hl-comment">{item.note}</span> : null}
                 </button>
               ))}

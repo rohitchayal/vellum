@@ -629,7 +629,7 @@ export class PdfView {
       const next = span?.nextSibling as Element | null;
       if (next && next.nodeName === "BR") out += "\n";
     }
-    return out.replace(/(\w)-\n(\w)/g, "$1$2").replace(/\s*\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+    return out.replace(/(\w)-\n(\w)/g, "$1$2").replace(/[ \t\r]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{2,}/g, "\n\n").trim();
   }
 
   /** The whole text of a page (for the context around a kept passage). */

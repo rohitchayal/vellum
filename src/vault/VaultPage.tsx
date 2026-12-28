@@ -1,5 +1,6 @@
 import { DataSection } from "../sync/DataSection";
 import { QuestionsBanner } from "../questions/QuestionsBanner";
+import { PassageText } from "./PassageText";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -516,7 +517,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         ) : null}
         {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
           <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
-            <span>{mark(item.text)}</span>
+            <span><PassageText text={item.text} mark={mark} /></span>
           </button>
         )}
 
@@ -874,7 +875,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "file" ? "File" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
-        {item.text ? <><blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : item.text}</blockquote>
+        {item.text ? <><blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : <PassageText text={item.text} />}</blockquote>
         {item.attribution || item.work ? <cite className="card-source" data-testid="detail-source">— {[item.attribution, item.work].filter(Boolean).join(" · ")}</cite> : null}</> : null}
         {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}

@@ -3740,3 +3740,17 @@ html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { disp
     margin-right: auto;
   }
 }
+
+/* Inbox answered-questions banner shares the 16px page edge on phones. */
+@media (max-width: 640px) {
+  .questions-banner {
+    margin-left: 0;
+    margin-right: 0;
+    width: 100%;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+
+.passage-para { display: block; }
+.passage-para + .passage-para { margin-top: 0.55em; }
