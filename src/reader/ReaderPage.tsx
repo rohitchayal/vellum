@@ -849,12 +849,11 @@ export function ReaderPage({
       box: c.box,
       placed,
     }).catch(() => ({ created: 0, updated: 0, queuedOcr: 0 }));
-    if (res.created || res.updated) {
-      const rows = await listHighlights(book.id).catch(() => null);
-      if (rows) {
-        highlightsRef.current = rows;
-        setHighlights(rows);
-      }
+    const rows = await listHighlights(book.id).catch(() => null);
+    if (rows) {
+      highlightsRef.current = rows;
+      setHighlights(rows);
+      repaint(frameRef.current, spineIndexRef.current, rows);
     }
     return res;
   }
@@ -2708,6 +2707,11 @@ export function ReaderPage({
   }
 
   /** Offline (or the network failed): keep the question, mark the passage with a dotted underline, and say so briefly. */
+  function readerHighlightNote(): string | undefined {
+    const note = noteDraft.trim() || saved?.note?.trim() || "";
+    return note || undefined;
+  }
+
   async function queueQuestion(kind: Intent, label: string, text: string, freeform?: string, pageLevel = false) {
     const parts = await chapterParts(spineIndex).catch(() => null);
     let sel = selectionRef.current as { start: number; end: number; text: string } | null;
@@ -2742,6 +2746,7 @@ export function ReaderPage({
       question: action === "who_is_this" ? "Who is this?" : label,
       prompt: freeform,
       intent: kind,
+      note: readerHighlightNote(),
       status: "queued",
       createdAt: Date.now(),
     };
@@ -2818,6 +2823,7 @@ export function ReaderPage({
         bookId: book.id,
         contextMode: "window",
         dictionary,
+        ...(readerHighlightNote() ? { note: readerHighlightNote() } : {}),
         allowLater,
       }, (delta) => {
         if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);
@@ -2949,6 +2955,7 @@ export function ReaderPage({
         history,
         bookId: book.id,
         contextMode: "window",
+        ...(readerHighlightNote() ? { note: readerHighlightNote() } : {}),
         allowLater,
       }, (delta) => {
         if (firstAiMs === undefined) firstAiMs = Math.round(performance.now() - tapped);

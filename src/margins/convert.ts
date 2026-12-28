@@ -21,9 +21,10 @@ import {
   type HandwritingCluster,
   type PageStroke,
   type PairedMark,
+  type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { getHighlight, getHighlightRaw, getMeta, listHighlights, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -383,6 +384,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
     ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
     : MARGIN_FONT * 1.6;
 
+  const existingHighlights = await listHighlights(ctx.book.id).catch(() => [] as Highlight[]);
   const metaKey = convertedMetaKey(ctx.book.id, ctx.spineIndex);
   const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
   const rootText = ctx.root.textContent || "";
@@ -415,7 +417,25 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
     const pageWords = wordsByPage.get(page) || [];
     // Measure words FIRST: underlines & circles only exist when they actually sit on/enclose real words.
     const strokes = extractPageStrokes(placedNotes, pageWords, lineHeight);
-    const rawMarks: PairedMark[] = pairPageMarks(strokes, lineHeight);
+    const anchors: ExistingHighlightAnchor[] = [];
+    for (const item of existingHighlights) {
+      if (item.deleted || item.spineIndex !== ctx.spineIndex) continue;
+      if (!(item.start < item.end)) continue;
+      if (item.id.startsWith("mhl-") && item.id.includes("-ch-")) continue;
+      const localStart = item.start - ctx.chunkTextStart;
+      const localEnd = item.end - ctx.chunkTextStart;
+      const hit = pageWords.filter((w) => w.end > localStart && w.start < localEnd);
+      if (!hit.length) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const w of hit) {
+        if (w.x0 < x0) x0 = w.x0;
+        if (w.y0 < y0) y0 = w.y0;
+        if (w.x1 > x1) x1 = w.x1;
+        if (w.y1 > y1) y1 = w.y1;
+      }
+      anchors.push({ id: item.id, start: item.start, end: item.end, box: { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 } });
+    }
+    const rawMarks: PairedMark[] = pairPageMarks(strokes, lineHeight, anchors);
     // Merge all free-writing clusters below the chapter's last line on this page into one unified chapter note.
     const endsHere = endsChapterOn(page);
     const chapterClusters: HandwritingCluster[] = [];
@@ -477,6 +497,35 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           if (cw.length) circledWords.push(cw.map((w) => w.text).join(" "));
         }
         clusters = mark.group.handwriting;
+      } else if (mark.kind === "existing") {
+        const target = await getHighlightRaw(mark.highlightId);
+        if (!target || target.deleted) continue;
+        const clustersForNote = mark.handwriting;
+        const clusterSig = clustersForNote.map((c) => c.id).sort().join("||");
+        const cachedComment = clusterSig ? state.ocr[clusterSig] : undefined;
+        const note = composeMarginNote({ existing: target.note, comment: cachedComment });
+        const now = Date.now();
+        const inkPreview = clustersForNote.length ? handwritingInkFromClusters(clustersForNote, now) : undefined;
+        const sig = markSignature(mark);
+        if (state.marks[target.id] === sig && note === target.note) continue;
+        await putHighlight({ ...target, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now }, { silent: true });
+        state.marks[target.id] = sig;
+        updated++;
+        if (clustersForNote.length && clusterSig && cachedComment === undefined) {
+          const image = renderHandwritingPng(clustersForNote);
+          if (image) {
+            newJobs.push({
+              id: `ocr-${target.id}-${clusterSig.slice(0, 24)}`,
+              highlightId: target.id,
+              bookId: ctx.book.id,
+              image,
+              clusterSig,
+              createdAt: now,
+            });
+            queuedOcr++;
+          }
+        }
+        continue;
       } else if (mark.kind === "circle") {
         const cw = wordsForCircle(pageWords, mark.circle.box);
         if (!cw.length) {

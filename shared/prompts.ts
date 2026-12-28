@@ -30,6 +30,8 @@ export type CompanionRequest = {
   canAskLater?: boolean;
   /** Meaning: the offline dictionary line already shown, so the model adds only the nuance. */
   dictionary?: string;
+  /** The reader's own comment on this saved highlight, when there is one. */
+  note?: string;
   /** Follow-up: earlier questions and answers about this selection (at most MAX_TURNS). */
   history?: { q: string; a: string }[];
 };
@@ -131,6 +133,7 @@ export function userPrompt(input: CompanionRequest): string {
       ? `Passage (the selection is marked ⟦like this⟧; what follows the selection is later text the reader has not reached, shown because they chose to see spoilers): ${clip(input.surroundingText, SURROUNDING_MAX)}`
       : `Passage up to the selection (marked ⟦like this⟧; the text ends there, the reader has read nothing after it): ${clip(boundSurrounding(input.surroundingText, false), SURROUNDING_MAX)}`,
   );
+  if (input.note?.trim()) lines.push(`Reader's note on this passage: ${clip(input.note.trim(), 800)}`);
   const turns = (input.history || []).slice(-MAX_TURNS);
   if (turns.length) lines.push(`Conversation so far about the selection:\n${turns.map((turn) => `Q: ${clip(turn.q, 300)}\nA: ${clip(turn.a, 700)}`).join("\n")}`);
   lines.push(`Task: ${question}${phraseFocus}`);

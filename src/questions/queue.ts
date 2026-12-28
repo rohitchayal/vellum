@@ -19,6 +19,7 @@ export async function askCompanion(q: AiQuestion, allowLater = false, followUp?:
       question: followUp ? followUp.question : q.prompt || (q.action === "ask" ? q.question : undefined),
       history: followUp ? followUpHistory(q, followUp.index) : undefined,
       bookId: q.itemId,
+      ...(q.note?.trim() ? { note: q.note.trim() } : {}),
       contextMode: "window",
     }),
   });

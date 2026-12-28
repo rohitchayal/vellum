@@ -31,6 +31,8 @@ export type AiQuestion = {
   suffix?: string;
   cfi?: string;
   passage: string;
+  /** The reader's comment on the saved highlight this question was asked from, if any. */
+  note?: string;
   action: QuestionAction;
   /** The chip label or the typed question, shown on the card. */
   question: string;

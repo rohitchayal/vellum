@@ -24,7 +24,7 @@ export type Box = { x0: number; y0: number; x1: number; y1: number; w: number; h
 /** Minimal measured word rectangle in page-space margin units. */
 export type TextWordBox = { x0: number; y0: number; x1: number; y1: number; cy: number };
 
-export type StrokeKind = "underline" | "circle" | "handwriting";
+export type StrokeKind = "underline" | "circle" | "connector" | "handwriting";
 
 export type PageStroke = {
   noteId: string;
@@ -57,10 +57,18 @@ export type HandwritingCluster = {
   box: Box;
 };
 
+export type ExistingHighlightAnchor = {
+  id: string;
+  start: number;
+  end: number;
+  box: Box;
+};
+
 export type PairedMark =
   | { kind: "underline"; group: UnderlineGroup }
   | { kind: "circle"; circle: PageStroke; handwriting: HandwritingCluster[] }
-  | { kind: "margin"; cluster: HandwritingCluster };
+  | { kind: "margin"; cluster: HandwritingCluster }
+  | { kind: "existing"; highlightId: string; box: Box; handwriting: HandwritingCluster[] };
 
 export function boxOf(points: [number, number][]): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -228,6 +236,64 @@ export function classifyStroke(
 }
 
 /** Convert placed MarginInk notes on one page into classified PageStrokes (word-first when pageWords provided). */
+
+function pathLengthOf(points: [number, number][]): number {
+  let len = 0;
+  for (let i = 1; i < points.length; i++) len += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  return len;
+}
+
+function crossesMarginEdge(points: [number, number][]): boolean {
+  let left = false, inside = false, right = false;
+  for (const [x] of points) {
+    if (x < 0) left = true;
+    else if (x > MARGIN_COLUMN) right = true;
+    else inside = true;
+  }
+  return (left && inside) || (right && inside);
+}
+
+function inMargin(x: number): boolean {
+  return x < 0 || x > MARGIN_COLUMN;
+}
+
+/** Open stroke that crosses from the text column into a side margin. */
+export function isConnectorStroke(points: [number, number][]): boolean {
+  if (points.length < 2 || !crossesMarginEdge(points)) return false;
+  const box = boxOf(points);
+  const len = pathLengthOf(points);
+  const startEnd = Math.hypot(points[points.length - 1][0] - points[0][0], points[points.length - 1][1] - points[0][1]);
+  if (len < 36 || startEnd < 28) return false;
+  if (startEnd < len * 0.45) return false;
+  const a = points[0];
+  const b = points[points.length - 1];
+  if (inMargin(a[0]) === inMargin(b[0])) return false;
+  if (box.w < 24) return false;
+  return true;
+}
+
+function markConnectors(strokes: PageStroke[]): void {
+  for (const stroke of strokes) {
+    if ((stroke.kind === "handwriting" || stroke.kind === "underline") && isConnectorStroke(stroke.points)) stroke.kind = "connector";
+  }
+  const connectors = strokes.filter((s) => s.kind === "connector");
+  for (const stroke of strokes) {
+    if (stroke.kind !== "handwriting") continue;
+    const len = pathLengthOf(stroke.points);
+    const span = Math.hypot(stroke.points[stroke.points.length - 1][0] - stroke.points[0][0], stroke.points[stroke.points.length - 1][1] - stroke.points[0][1]);
+    // Arrowhead ticks are short and nearly straight. Cursive letters zig-zag, so they stay handwriting.
+    if (len > 42 || span < len * 0.72 || stroke.box.w > 36 || stroke.box.h > 36) continue;
+    for (const connector of connectors) {
+      const tips = [connector.points[0], connector.points[connector.points.length - 1]];
+      const near = tips.some(([x, y]) => Math.hypot(stroke.box.cx - x, stroke.box.cy - y) <= 28);
+      if (near) {
+        stroke.kind = "connector";
+        break;
+      }
+    }
+  }
+}
+
 export function extractPageStrokes(
   placed: { note: MarginInk; originYUnits: number }[],
   pageWords?: TextWordBox[],
@@ -254,6 +320,7 @@ export function extractPageStrokes(
       });
     });
   }
+  markConnectors(out);
   return out;
 }
 
@@ -350,21 +417,21 @@ export function clusterHandwriting(strokes: PageStroke[], maxDx = 38, maxDy = 34
 }
 
 /** Pair circles and side-margin handwriting clusters with underline groups on the same page. */
-export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 1.6): PairedMark[] {
+export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 1.6, existing: ExistingHighlightAnchor[] = []): PairedMark[] {
   const underlines = groupUnderlines(strokes.filter((s) => s.kind === "underline"), lineHeight);
   const circles = strokes.filter((s) => s.kind === "circle");
+  const connectors = strokes.filter((s) => s.kind === "connector");
   const hwClusters = clusterHandwriting(strokes.filter((s) => s.kind === "handwriting"));
 
   const standaloneCircles: { circle: PageStroke; handwriting: HandwritingCluster[] }[] = [];
+  const existingMarks = existing.map((item) => ({ highlightId: item.id, box: item.box, handwriting: [] as HandwritingCluster[] }));
 
-  // 1. Pair each circle with an overlapping or nearby underline.
   for (const circle of circles) {
     let best: UnderlineGroup | null = null;
     let bestDist = Infinity;
     for (const u of underlines) {
       const dy = Math.max(0, Math.max(circle.box.y0 - u.box.y1, u.box.y0 - circle.box.y1));
       const dx = Math.max(0, Math.max(circle.box.x0 - u.box.x1, u.box.x0 - circle.box.x1));
-      // Overlapping or immediately above/within the underline.
       if (dy <= lineHeight * 1.1 && dx <= 32) {
         const d = dy * 2 + dx;
         if (d < bestDist) { bestDist = d; best = u; }
@@ -374,17 +441,54 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
     else standaloneCircles.push({ circle, handwriting: [] });
   }
 
-  const standaloneMargin: HandwritingCluster[] = [];
+  const linked = new Set<string>();
+  const attach = (cluster: HandwritingCluster, target: { handwriting: HandwritingCluster[] }) => {
+    if (linked.has(cluster.id)) return;
+    target.handwriting.push(cluster);
+    linked.add(cluster.id);
+  };
 
-  // 2. Pair a handwriting cluster with an underline/circle ONLY when it sits beside that mark
-  // in a side margin on the same line band — never absorb a tall free-writing block below text.
+  for (const connector of connectors) {
+    const a = connector.points[0];
+    const b = connector.points[connector.points.length - 1];
+    const textEnd = inMargin(a[0]) ? b : a;
+    const marginEnd = inMargin(a[0]) ? a : b;
+    let cluster: HandwritingCluster | null = null;
+    let clusterDist = Infinity;
+    for (const candidate of hwClusters) {
+      if (linked.has(candidate.id)) continue;
+      const d = Math.hypot(candidate.box.cx - marginEnd[0], candidate.box.cy - marginEnd[1]);
+      const nearBox = Math.hypot(
+        Math.max(0, Math.max(candidate.box.x0 - marginEnd[0], marginEnd[0] - candidate.box.x1)),
+        Math.max(0, Math.max(candidate.box.y0 - marginEnd[1], marginEnd[1] - candidate.box.y1)),
+      );
+      const dist = Math.min(d, nearBox);
+      if (dist < clusterDist) { clusterDist = dist; cluster = candidate; }
+    }
+    if (!cluster || clusterDist > 90) continue;
+
+    type Target = { handwriting: HandwritingCluster[]; box: Box };
+    let best: Target | null = null;
+    let bestDist = Infinity;
+    const consider = (target: Target) => {
+      const dx = Math.max(0, Math.max(target.box.x0 - textEnd[0], textEnd[0] - target.box.x1));
+      const dy = Math.max(0, Math.max(target.box.y0 - textEnd[1], textEnd[1] - target.box.y1));
+      const dist = Math.hypot(dx, dy);
+      if (dist < bestDist) { bestDist = dist; best = target; }
+    };
+    for (const u of underlines) consider(u);
+    for (const c of standaloneCircles) consider({ handwriting: c.handwriting, box: c.circle.box });
+    for (const e of existingMarks) consider(e);
+    if (best && bestDist <= 80) attach(cluster, best);
+  }
+
+  const standaloneMargin: HandwritingCluster[] = [];
   for (const cluster of hwClusters) {
-    const isSideMargin = cluster.side !== "text";
-    if (!isSideMargin) {
+    if (linked.has(cluster.id)) continue;
+    if (cluster.side === "text") {
       standaloneMargin.push(cluster);
       continue;
     }
-
     let bestU: UnderlineGroup | null = null;
     let bestScore = -Infinity;
     for (const u of underlines) {
@@ -397,6 +501,20 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
         const score = overlap * 2 - centerDist;
         if (score > bestScore) { bestScore = score; bestU = u; }
       }
+    }
+    let bestE: { highlightId: string; box: Box; handwriting: HandwritingCluster[] } | null = null;
+    let bestEScore = -Infinity;
+    for (const e of existingMarks) {
+      const overlap = Math.min(cluster.box.y1 + 18, e.box.y1 + 18) - Math.max(cluster.box.y0 - 18, e.box.y0 - 18);
+      const centerDist = Math.abs(cluster.box.cy - e.box.cy);
+      if (overlap > 0 || centerDist <= lineHeight * 1.8) {
+        const score = overlap * 2 - centerDist;
+        if (score > bestEScore) { bestEScore = score; bestE = e; }
+      }
+    }
+    if (bestE && (!bestU || bestEScore > bestScore)) {
+      bestE.handwriting.push(cluster);
+      continue;
     }
     if (bestU) {
       bestU.handwriting.push(cluster);
@@ -413,12 +531,12 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
     else standaloneMargin.push(cluster);
   }
 
-  const out: PairedMark[] = [
+  return [
     ...underlines.map((group) => ({ kind: "underline" as const, group })),
     ...standaloneCircles.map((sc) => ({ kind: "circle" as const, circle: sc.circle, handwriting: sc.handwriting })),
+    ...existingMarks.filter((e) => e.handwriting.length).map((e) => ({ kind: "existing" as const, highlightId: e.highlightId, box: e.box, handwriting: e.handwriting })),
     ...standaloneMargin.map((cluster) => ({ kind: "margin" as const, cluster })),
   ];
-  return out;
 }
 
 /** Deterministic, URL/sync-safe ID for a highlight created from margin ink. */
@@ -478,6 +596,10 @@ export function markSignature(mark: PairedMark): string {
     const c = mark.group.circles.map((s) => s.key).sort().join(",");
     const h = mark.group.handwriting.flatMap((cl) => cl.strokes.map((s) => s.key)).sort().join(",");
     return `u:${u}|c:${c}|h:${h}`;
+  }
+  if (mark.kind === "existing") {
+    const h = mark.handwriting.flatMap((cl) => cl.strokes.map((s) => s.key)).sort().join(",");
+    return `e:${mark.highlightId}|h:${h}`;
   }
   if (mark.kind === "circle") {
     const h = mark.handwriting.flatMap((cl) => cl.strokes.map((s) => s.key)).sort().join(",");

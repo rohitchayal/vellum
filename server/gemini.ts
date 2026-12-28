@@ -334,6 +334,7 @@ function normalize(raw: unknown): CompanionRequest | null {
     storySoFar: body.storySoFar ? String(body.storySoFar).slice(0, STORY_MAX + 200) : undefined,
     question: body.question ? String(body.question).slice(0, 500) : undefined,
     dictionary: body.dictionary ? String(body.dictionary).slice(0, 400) : undefined,
+    note: body.note ? String(body.note).slice(0, 800) : undefined,
     history: Array.isArray(body.history)
       ? body.history.slice(-MAX_TURNS).map((turn) => ({ q: String(turn?.q || "").slice(0, 500), a: String(turn?.a || "").slice(0, 1200) })).filter((turn) => turn.q && turn.a)
       : undefined,
