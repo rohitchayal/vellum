@@ -56,7 +56,7 @@ function principalAxis(points: [number, number][]): [number, number] {
 export function isScratchOutShape(points: [number, number][]): boolean {
   if (points.length < 6) return false;
   const len = pathLength(points);
-  if (len < 45) return false;
+  if (len < 80) return false;
 
   const [ax, ay] = principalAxis(points);
   const bx = -ay;
@@ -78,16 +78,21 @@ export function isScratchOutShape(points: [number, number][]): boolean {
 
   const extentU = maxU - minU;
   const extentV = maxV - minV;
-  if (extentU < 16) return false;
+  if (extentU < 20) return false;
 
   // High path-length-to-extent ratio: scribbling back & forth covers >= 2.6x the span.
-  if (len / Math.max(extentU, extentV) < 2.6) return false;
+  if (len / Math.max(extentU, extentV) < 3.8) return false;
+
+  // Compact scribble band: the stroke stays close to its principal axis.
+  if (extentV / Math.max(extentU, 1e-6) > 0.65) return false;
 
   // Count clear direction reversals along the principal axis, ignoring micro-jitter.
   const minSwing = Math.max(5, extentU * 0.16);
   let dir = 0; // +1 or -1
   let anchor = us[0];
   let reversals = 0;
+  const swings: number[] = [];
+  let swingStart = us[0];
 
   for (let i = 1; i < us.length; i++) {
     const u = us[i];
@@ -96,14 +101,17 @@ export function isScratchOutShape(points: [number, number][]): boolean {
       else if (anchor - u >= minSwing) { dir = -1; anchor = u; }
     } else if (dir === 1) {
       if (u > anchor) anchor = u;
-      else if (anchor - u >= minSwing) { reversals++; dir = -1; anchor = u; }
+      else if (anchor - u >= minSwing) { reversals++; swings.push(Math.abs(anchor - swingStart)); swingStart = anchor; dir = -1; anchor = u; }
     } else {
       if (u < anchor) anchor = u;
-      else if (u - anchor >= minSwing) { reversals++; dir = 1; anchor = u; }
+      else if (u - anchor >= minSwing) { reversals++; swings.push(Math.abs(anchor - swingStart)); swingStart = anchor; dir = 1; anchor = u; }
     }
   }
 
-  return reversals >= 3;
+  // Deliberate scribble: 5+ reversals, or 4 full-amplitude passes (each swing covers most of the span).
+  if (reversals >= 5) return true;
+  if (reversals < 4) return false;
+  return swings.length >= 4 && swings.every((swing) => swing >= extentU * 0.55);
 }
 
 function boxesNear(a: Box, b: Box, pad: number): boolean {
@@ -168,6 +176,53 @@ function strokesIntersect(a: [number, number][], b: [number, number][], radius: 
   return false;
 }
 
+
+function intersectionCount(a: [number, number][], b: [number, number][], radius: number): number {
+  let count = 0;
+  let lastI = -9;
+  const aSegs = Math.max(1, a.length - 1);
+  const bSegs = Math.max(1, b.length - 1);
+  for (let i = 0; i < aSegs; i++) {
+    const a0 = a[i];
+    const a1 = a[Math.min(i + 1, a.length - 1)];
+    let hit = false;
+    for (let j = 0; j < bSegs; j++) {
+      const b0 = b[j];
+      const b1 = b[Math.min(j + 1, b.length - 1)];
+      if (segmentsIntersect(a0, a1, b0, b1)) { hit = true; break; }
+      const r2 = radius * radius;
+      if (
+        pointToSegmentDistSq(a0[0], a0[1], b0, b1) <= r2 ||
+        pointToSegmentDistSq(a1[0], a1[1], b0, b1) <= r2 ||
+        pointToSegmentDistSq(b0[0], b0[1], a0, a1) <= r2 ||
+        pointToSegmentDistSq(b1[0], b1[1], a0, a1) <= r2
+      ) { hit = true; break; }
+    }
+    if (hit && i - lastI > 1) {
+      count++;
+      lastI = i;
+    } else if (hit) {
+      lastI = i;
+    }
+  }
+  return count;
+}
+
+function boxOverlapRatio(target: Box, scribble: Box): number {
+  const x0 = Math.max(target.x0, scribble.x0);
+  const y0 = Math.max(target.y0, scribble.y0);
+  const x1 = Math.min(target.x1, scribble.x1);
+  const y1 = Math.min(target.y1, scribble.y1);
+  const area = Math.max(0, target.x1 - target.x0) * Math.max(0, target.y1 - target.y0);
+  if (area <= 0) return 0;
+  return (Math.max(0, x1 - x0) * Math.max(0, y1 - y0)) / area;
+}
+
+function realScribbleOverlap(candidate: [number, number][], target: [number, number][], radius: number): boolean {
+  if (intersectionCount(candidate, target, radius) >= 2) return true;
+  return boxOverlapRatio(boxOf(target), boxOf(candidate)) >= 0.3 && strokesIntersect(candidate, target, radius);
+}
+
 /**
  * If `candidate` is a scratch-out scribble over existing strokes, returns all intersected targets.
  * Returns an empty array when `candidate` is normal writing or does not touch any existing stroke.
@@ -184,7 +239,7 @@ export function findScratchOutTargets(
     if (!stroke.points.length) continue;
     const sBox = boxOf(stroke.points);
     if (!boxesNear(candBox, sBox, hitRadius)) continue;
-    if (strokesIntersect(candidate, stroke.points, hitRadius)) {
+    if (realScribbleOverlap(candidate, stroke.points, hitRadius)) {
       hits.push({ noteId: stroke.noteId, strokeIndex: stroke.strokeIndex });
     }
   }

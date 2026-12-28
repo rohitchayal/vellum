@@ -451,6 +451,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
       const mark = marks[mi];
       let spanStart = -1;
       let chapterNote = false;
+      let standaloneSide = false;
       let spanEnd = -1;
       const circledWords: string[] = [];
       let clusters: HandwritingCluster[] = [];
@@ -498,29 +499,30 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         spanStart = 0;
         spanEnd = 0;
       } else {
+        // Standalone margin handwriting, with no underline, circle, or marker on the text:
+        // a note beside the page, never a yellow highlight on a nearby line.
+        chapterNote = true;
+        standaloneSide = true;
+        clusters = [mark.cluster];
         const mw = wordsForMarginAnchor(pageWords, mark.cluster.box.cy, lineHeight);
-        if (!mw.length) {
-          chapterNote = true;
-          clusters = [mark.cluster];
-          spanStart = 0;
-          spanEnd = 0;
-        } else {
-          spanStart = Math.min(...mw.map((w) => w.start));
-          spanEnd = Math.max(...mw.map((w) => w.end));
-          clusters = [mark.cluster];
-        }
+        const anchor = mw.length ? Math.min(...mw.map((w) => w.start)) : 0;
+        spanStart = anchor;
+        spanEnd = anchor;
       }
 
       if (!chapterNote && (spanStart < 0 || spanEnd <= spanStart)) continue;
       const chapterEnd = ctx.chunkTextStart + chunkText.length;
-      const absStart = chapterNote ? chapterEnd : ctx.chunkTextStart + spanStart;
-      const absEnd = chapterNote ? chapterEnd : ctx.chunkTextStart + spanEnd;
+      const absStart = standaloneSide ? ctx.chunkTextStart + spanStart : chapterNote ? chapterEnd : ctx.chunkTextStart + spanStart;
+      const absEnd = standaloneSide ? absStart : chapterNote ? chapterEnd : ctx.chunkTextStart + spanEnd;
       const passage = rootText.slice(spanStart, spanEnd).replace(/\s+/g, " ").trim();
       if (!passage && !chapterNote) continue;
 
-      const highlightId = chapterNote
-        ? `${marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1)}-ch-${chapterKeyFor(page)}`
-        : marginHighlightId(ctx.book.id, ctx.spineIndex, absStart, absEnd);
+      const clusterKey = mark.kind === "margin" ? mark.cluster.strokes.map((stroke) => stroke.key).sort().join(",") : "";
+      const highlightId = standaloneSide
+        ? `${marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1)}-ch-${chapterKeyFor(page)}-side-${clusterKey.slice(0, 48)}`
+        : chapterNote
+          ? `${marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1)}-ch-${chapterKeyFor(page)}`
+          : marginHighlightId(ctx.book.id, ctx.spineIndex, absStart, absEnd);
       const sig = markSignature(mark);
       const existingRaw = await getHighlightRaw(highlightId);
 
@@ -550,7 +552,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
             spineIndex: ctx.spineIndex,
             start: absStart,
             end: absEnd,
-            text: chapterNote ? chapterTitleFor(page) : passage,
+            text: standaloneSide ? "" : chapterNote ? chapterTitleFor(page) : passage,
             chapterTitle: ctx.chapterTitle,
             createdAt: now,
             updatedAt: now,

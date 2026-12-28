@@ -96,4 +96,30 @@ describe("Margin Mode scratch-to-erase", () => {
     expect(isScratchOutShape(loop)).toBe(false);
     expect(isScratchOutStroke(loop, existing)).toBe(false);
   });
+
+  it("does not erase the previous letter when cursive hat loops touch the tail of w", () => {
+    // "w" ends at the right, and "hat" starts by touching that tail, then loops up and down.
+    const w: ExistingStroke = { noteId: "word", strokeIndex: 0, points: [[20, 70], [28, 48], [36, 68], [44, 46], [52, 66]] };
+    const hat: [number, number][] = [];
+    // start at the tail of w, then h ascender and a/t loops that reverse vertically but progress right
+    for (let i = 0; i <= 48; i++) {
+      const x = 52 + i * 1.6;
+      const y = 58 + Math.sin((i / 48) * Math.PI * 6) * 16;
+      hat.push([x, y]);
+    }
+    expect(isScratchOutShape(hat)).toBe(false);
+    expect(findScratchOutTargets(hat, [w])).toEqual([]);
+  });
+
+  it("does not erase tight cursive minimum loops", () => {
+    const cursive = makeCursiveMinimum(40, 58);
+    expect(isScratchOutShape(cursive)).toBe(false);
+    expect(findScratchOutTargets(cursive, existing)).toEqual([]);
+  });
+
+  it("erases a word under a deliberate back-and-forth scribble", () => {
+    const scribble = makeHorizontalScribble(35, 95, 50, 68, 6);
+    expect(isScratchOutShape(scribble)).toBe(true);
+    expect(findScratchOutTargets(scribble, existing).map((hit) => hit.strokeIndex)).toEqual([0, 1]);
+  });
 });
