@@ -18,7 +18,7 @@ import { deviceId, deviceName } from "../sync/device";
 import { linkWorldChanged, useLinkSuggest } from "../vault/LinkSuggest";
 import { swallowGhostClick } from "../ghostClick";
 import { contextWindow, LATER_AFTER, LATER_BEFORE, plainAnswer } from "../../shared/prompts";
-import { cfiFor, locateQuote, quoteContext } from "../../shared/vault";
+import { appendAiClip, cfiFor, formatClipTime, locateQuote, quoteContext, type AiClip } from "../../shared/vault";
 import { passageText } from "../../shared/passageText";
 import { PassageText } from "../vault/PassageText";
 import { lookup, synonymsFor, warmDictionary } from "../dict/lookup";
@@ -254,6 +254,9 @@ export function ReaderPage({
   useEffect(() => { setPopAskDraft(""); }, [popAskKey]);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
+  const [askSel, setAskSel] = useState<{ origin: "chip" | "panel"; text: string; left: number; top: number; below: boolean } | null>(null);
+  const [aiSaveSheet, setAiSaveSheet] = useState<{ origin: "chip" | "panel"; text: string; note: string; quote?: string } | null>(null);
+  const aiSaveTextRef = useRef<HTMLTextAreaElement>(null);
   // Voice notes on a kept passage. The bar floats over the reader, so the recording survives the pop closing;
   // it is attached to the passage it was started on.
   const recTarget = useRef<string>("");
@@ -2907,6 +2910,142 @@ export function ReaderPage({
     if (!coarse) focusComment.current = true;
   }
 
+  // Track text selection inside any Ask Q&A thread (works with iOS touch handles and desktop mouse).
+  useEffect(() => {
+    const updateAskSelection = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) { setAskSel(null); return; }
+      const range = sel.getRangeAt(0);
+      const elOf = (node: Node): Element | null => (node.nodeType === 1 ? (node as Element) : node.parentElement);
+      const startEl = elOf(range.startContainer);
+      const endEl = elOf(range.endContainer);
+      if (!startEl || !endEl) { setAskSel(null); return; }
+      if (startEl.closest("input, textarea, button") || endEl.closest("input, textarea, button")) { setAskSel(null); return; }
+      const startBox = startEl.closest<HTMLElement>("[data-ask-selectable]");
+      const endBox = endEl.closest<HTMLElement>("[data-ask-selectable]");
+      if (!startBox || startBox !== endBox) { setAskSel(null); return; }
+      const origin = startBox.dataset.askSelectable === "chip" ? "chip" : "panel";
+      const text = passageText(range) || sel.toString().trim();
+      if (!text) { setAskSel(null); return; }
+      const rect = range.getBoundingClientRect();
+      const firstRect = rect.width || rect.height ? rect : range.getClientRects()[0];
+      if (!firstRect || (!firstRect.width && !firstRect.height)) { setAskSel(null); return; }
+      const pillHalf = 78;
+      const cx = firstRect.left + firstRect.width / 2;
+      const left = Math.max(12 + pillHalf, Math.min(window.innerWidth - 12 - pillHalf, cx));
+      const below = firstRect.top < 72;
+      const top = below ? Math.min(window.innerHeight - 52, firstRect.bottom + 10) : Math.max(12, firstRect.top - 46);
+      setAskSel({ origin, text, left, top, below });
+    };
+    const onScroll = () => updateAskSelection();
+    document.addEventListener("selectionchange", updateAskSelection);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("selectionchange", updateAskSelection);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = aiSaveTextRef.current;
+    if (!el || !aiSaveSheet) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [aiSaveSheet?.text, Boolean(aiSaveSheet)]);
+
+  function openAiSaveSheet(origin: "chip" | "panel", text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    window.getSelection()?.removeAllRanges();
+    setAskSel(null);
+    const quote = origin === "chip" ? (saved?.text || selectionRef.current?.text || "").trim() : "";
+    setAiSaveSheet({ origin, text: clean, note: "", quote: quote || undefined });
+  }
+
+  async function confirmAiSave() {
+    const sheet = aiSaveSheet;
+    if (!sheet || !sheet.text.trim()) return;
+    const now = Date.now();
+    const clip: AiClip = {
+      id: crypto.randomUUID(),
+      text: sheet.text.trim(),
+      ...(sheet.note.trim() ? { note: sheet.note.trim() } : {}),
+      createdAt: now,
+    };
+    if (sheet.origin === "chip") {
+      if (saved) {
+        const updated = appendAiClip(saved, clip, now);
+        await putHighlight(updated);
+        const next = highlightsRef.current.map((item) => (item.id === updated.id ? updated : item));
+        highlightsRef.current = next;
+        setHighlights(next);
+        setSaved(updated);
+        repaint(frameRef.current, spineIndex, next);
+      } else {
+        const sel = selectionRef.current;
+        if (!sel) { setAiSaveSheet(null); return; }
+        const parts = await chapterParts(spineIndex).catch(() => null);
+        const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
+        const highlight: Highlight = {
+          id: crypto.randomUUID(),
+          bookId: book.id,
+          spineIndex,
+          start: sel.start,
+          end: sel.end,
+          text: sel.text,
+          chapterTitle,
+          createdAt: now,
+          href: book.spine[spineIndex]?.href,
+          prefix: context.prefix,
+          suffix: context.suffix,
+          cfi: cfiFor(spineIndex, sel.start, sel.end),
+          sourceTitle: book.title,
+          sourceAuthor: book.author,
+          sourceKind: article ? "article" : "book",
+          url: book.url,
+          note: noteDraft.trim() || undefined,
+          aiClips: [clip],
+        };
+        await putHighlight(highlight);
+        const next = [...highlightsRef.current, highlight];
+        highlightsRef.current = next;
+        setHighlights(next);
+        setSaved(highlight);
+        repaint(frameRef.current, spineIndex, next);
+        frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
+      }
+    } else {
+      const parts = await chapterParts(spineIndex).catch(() => null);
+      const curChunk = parts?.chunks.find((entry) => entry.textStart === chunk.current.textStart);
+      const anchorOffset = parts && curChunk
+        ? Math.min(parts.fullText.length, chunk.current.textStart + Math.round((page / Math.max(1, pages)) * curChunk.textLength))
+        : chunk.current.textStart;
+      const highlight: Highlight = {
+        id: crypto.randomUUID(),
+        bookId: book.id,
+        spineIndex,
+        start: anchorOffset,
+        end: anchorOffset,
+        text: "",
+        chapterTitle,
+        createdAt: now,
+        href: book.spine[spineIndex]?.href,
+        cfi: cfiFor(spineIndex, anchorOffset, anchorOffset),
+        sourceTitle: book.title,
+        sourceAuthor: book.author,
+        sourceKind: article ? "article" : "book",
+        url: book.url,
+        aiClips: [clip],
+      };
+      await putHighlight(highlight);
+      const next = [...highlightsRef.current, highlight];
+      highlightsRef.current = next;
+      setHighlights(next);
+    }
+    setAiSaveSheet(null);
+    showToast("Saved to Vault");
+  }
+
   // After the sheet with the comment field has rendered (a timeout could run before React commits).
   const focusComment = useRef(false);
   useEffect(() => {
@@ -3237,6 +3376,7 @@ export function ReaderPage({
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
             </button>}
           </div>
+          <div className="ask-selectable" data-ask-selectable="chip">
           {chipAsk.error ? (
             <div className="pop-error-row">
               <p className="pop-error" data-testid="answer">{chipAsk.error}</p>
@@ -3266,6 +3406,7 @@ export function ReaderPage({
               ) : <>{turn.later ? <SpoilerTag /> : null}<Streamed testId="turn-answer" text={turn.a} streaming={turn.streaming} /></>}
             </div>
           ))}
+          </div>
           {answerDone && aiReady !== false && !chipAsk.thread?.some((turn) => turn.streaming) ? (
             <form className="follow" onSubmit={(event) => { event.preventDefault(); void runFollowUp(followDraft); }}>
               <input
@@ -3376,7 +3517,7 @@ export function ReaderPage({
           <SpoilerWarning onShow={() => void runAsk("panel", "freeform", "Question", panelAsk.text ?? "", panelAsk.freeform, true)} onSkip={() => setAsk(null)} />
         </div>
       ) : panelAsk || notice || aiReady === false ? (
-        <div className="answer" data-testid="panel-answer">{panelAsk?.later && panelAsk.answer ? <SpoilerTag /> : null}{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
+        <div className="answer" data-testid="panel-answer" data-ask-selectable="panel">{panelAsk?.later && panelAsk.answer ? <SpoilerTag /> : null}{panelAsk?.error || (panelAsk?.answer ? plainAnswer(panelAsk.answer) : "") || (aiReady === false ? "AI not configured." : "")}{panelAsk?.streaming ? <span className="caret" /> : null}</div>
       ) : (
         <p className="companion-empty">Highlight a passage, or type a question.</p>
       )}
@@ -3665,7 +3806,7 @@ export function ReaderPage({
                 <SpoilerWarning onShow={() => void runAsk("panel", "freeform", "Question", panelAsk.text ?? "", panelAsk.freeform, true)} onSkip={() => setAsk(null)} />
               </div>
             ) : panelAsk ? (
-              <div className="ask-thread">
+              <div className="ask-thread" data-ask-selectable="panel">
                 {panelAsk.freeform ? <p className="question-q typed">“{panelAsk.freeform}”</p> : null}
                 <div className="answer" data-testid="panel-answer">{panelAsk.later && panelAsk.answer ? <SpoilerTag /> : null}{panelAsk.error || (panelAsk.answer ? plainAnswer(panelAsk.answer) : "")}{panelAsk.streaming ? <span className="caret" /> : null}</div>
               </div>
@@ -3708,6 +3849,87 @@ export function ReaderPage({
           </form>
         </Sheet>
       ) : null}
+      {askSel && !aiSaveSheet ? (
+        <button
+          type="button"
+          className={`ai-save-pill${askSel.below ? " below" : ""}`}
+          data-testid="ai-save-pill"
+          style={{ left: askSel.left, top: askSel.top }}
+          onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
+          onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openAiSaveSheet(askSel.origin, askSel.text);
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            <path d="M12 7v6M9 10h6" />
+          </svg>
+          <span>Save to Vault</span>
+        </button>
+      ) : null}
+      {aiSaveSheet ? (
+        <Sheet onClose={() => setAiSaveSheet(null)} label="Save to Vault" testId="ai-save-sheet" className="ai-save-sheet">
+          <SheetHeader title="Save to Vault" sub={[book.title, chapterTitle].filter(Boolean).join(" · ")}>
+            <button type="button" className="vsheet-round" aria-label="Close" data-testid="ai-save-close" onClick={() => setAiSaveSheet(null)}>{closeIcon}</button>
+          </SheetHeader>
+          <div className="ai-save-body">
+            {aiSaveSheet.quote ? (
+              <blockquote className="ai-save-quote"><PassageText text={aiSaveSheet.quote} /></blockquote>
+            ) : null}
+            <div className="ai-clip-box ai-clip-box-sheet">
+              <div className="ai-clip-head"><span className="ai-clip-label">AI</span></div>
+              <textarea
+                ref={aiSaveTextRef}
+                className="ai-clip-edit"
+                data-testid="ai-save-text"
+                aria-label="AI excerpt"
+                rows={2}
+                value={aiSaveSheet.text}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setAiSaveSheet((prev) => (prev ? { ...prev, text: val } : prev));
+                  event.currentTarget.style.height = "auto";
+                  event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                }}
+              />
+            </div>
+            <label className="ai-save-label" htmlFor="ai-save-comment">
+              <span>Your comment</span>
+              <em>Optional</em>
+            </label>
+            <textarea
+              id="ai-save-comment"
+              className="ai-save-input"
+              data-testid="ai-save-comment"
+              rows={3}
+              placeholder="Add your thoughts…"
+              value={aiSaveSheet.note}
+              onChange={(event) => {
+                const val = event.target.value;
+                setAiSaveSheet((prev) => (prev ? { ...prev, note: val } : prev));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  void confirmAiSave();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="ai-save-primary"
+              data-testid="ai-save-confirm"
+              disabled={!aiSaveSheet.text.trim()}
+              onClick={() => void confirmAiSave()}
+            >
+              {aiSaveSheet.origin === "chip" ? "Save to highlight" : "Save to Vault"}
+            </button>
+          </div>
+        </Sheet>
+      ) : null}
       {highlightsOpen ? (
         <div className="app" data-testid="highlights" style={{ position: "absolute", inset: 0, zIndex: 20 }}>
           <header className="bar hl-bar">
@@ -3732,8 +3954,21 @@ export function ReaderPage({
                     <span className="hl-row-chapter">{item.chapterTitle || ""}</span>
                     {item.createdAt ? <time className="hl-row-date" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time> : null}
                   </span>
-                  <span className="hl-passage"><PassageText text={item.text} /></span>
+                  {item.text.trim() ? <span className="hl-passage"><PassageText text={item.text} /></span> : null}
                   {item.note?.trim() ? <span className="hl-comment">{item.note}</span> : null}
+                  {item.aiClips?.length ? (
+                    <span className="hl-ai-clips">
+                      {item.aiClips.map((clip) => (
+                        <span key={clip.id} className="hl-ai-entry">
+                          <span className="ai-clip-box">
+                            <span className="ai-clip-head"><span className="ai-clip-label">{item.aiClips!.length >= 2 ? `AI · ${formatClipTime(clip.createdAt)}` : "AI"}</span></span>
+                            <span className="ai-clip-body"><PassageText text={clip.text} /></span>
+                          </span>
+                          {clip.note?.trim() ? <span className="hl-comment">{clip.note}</span> : null}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
                 </button>
               ))}
             </div>

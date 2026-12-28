@@ -10,6 +10,8 @@ import type { Ink } from "./ink";
 export type VaultAnswer = { intent: string; label: string; text: string };
 /** A follow-up question asked under an answer, and its reply. */
 export type VaultTurn = { q: string; a: string };
+/** A snippet saved from an Ask AI reply onto a highlight (or standalone page note). */
+export type AiClip = { id: string; text: string; note?: string; createdAt: number };
 
 export type VaultItem = {
   id: string;
@@ -83,6 +85,8 @@ export type VaultItem = {
   answer?: VaultAnswer;
   /** Follow-up questions under the answer, oldest first. */
   thread?: VaultTurn[];
+  /** Excerpts saved from Ask AI replies, in chronological order. */
+  aiClips?: AiClip[];
   /** Handwritten note (Apple Pencil), with its recognised text. */
   ink?: Ink;
   updatedAt?: number;
@@ -97,6 +101,47 @@ export type VaultItem = {
 };
 
 export type NoteVersion = { text: string; at: number };
+
+/** Append a saved AI excerpt onto a highlight (preserving existing note and prior clips in chronological order). */
+export function appendAiClip(item: VaultItem, clip: AiClip, now = Date.now()): VaultItem {
+  const clean: AiClip = {
+    id: clip.id,
+    text: clip.text.trim(),
+    ...(clip.note?.trim() ? { note: clip.note.trim() } : {}),
+    createdAt: clip.createdAt || now,
+  };
+  return {
+    ...item,
+    aiClips: [...(item.aiClips || []), clean],
+    updatedAt: now,
+  };
+}
+
+/** Update an existing AI clip's text and/or note in place. */
+export function updateAiClip(item: VaultItem, clipId: string, patch: { text?: string; note?: string }, now = Date.now()): VaultItem {
+  const clips = item.aiClips || [];
+  let changed = false;
+  const next = clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    const nextText = patch.text !== undefined ? (patch.text.trim() || clip.text) : clip.text;
+    const nextNote = patch.note !== undefined ? (patch.note.trim() || undefined) : clip.note;
+    if (nextText === clip.text && nextNote === clip.note) return clip;
+    changed = true;
+    return {
+      id: clip.id,
+      text: nextText,
+      ...(nextNote ? { note: nextNote } : {}),
+      createdAt: clip.createdAt,
+    };
+  });
+  if (!changed) return item;
+  return { ...item, aiClips: next, updatedAt: now };
+}
+
+/** Short local time label for multi-clip cards, e.g. "9:32 AM". */
+export function formatClipTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
 
 /** How long the Bin keeps an item before it drops out of the list (the record itself is never removed). */
 export const BIN_DAYS = 30;
@@ -294,9 +339,10 @@ export function isOneField(item: { bookId?: string; kind?: string; image?: unkno
 }
 
 /** Everything the reader wrote on a card, where #tags and [[links]] are read from. */
-export function writing(item: { bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[] }): (string | undefined)[] {
+export function writing(item: { bookId?: string; kind?: string; image?: unknown; text?: string; note?: string; aiClips?: AiClip[]; ink?: { text?: string }; voice?: { transcript?: string }; tags?: string[] }): (string | undefined)[] {
   const linked = Array.isArray(item.tags) && item.tags.length ? item.tags.filter((tag) => typeof tag === "string").map((tag) => "#" + tag).join(" ") : undefined;
-  return [isOneField(item) ? item.text : undefined, item.note, item.ink?.text, item.voice?.transcript, linked];
+  const clipNotes = (item.aiClips || []).map((clip) => clip.note);
+  return [isOneField(item) ? item.text : undefined, item.note, ...clipNotes, item.ink?.text, item.voice?.transcript, linked];
 }
 
 /**
@@ -363,7 +409,7 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
     const inbox = item.bookId === INBOX_ID;
     // A one-field note: its first paragraph is the block, the paragraphs after it are child blocks (Logseq style).
     const [lead, ...more] = isOneField(item) ? item.text.replace(/\r/g, "").split(/\n[ \t]*\n/).filter((part) => part.trim()) : [item.text];
-    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(lead || "")}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "file" ? `- File: ${norm(item.text)}${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : `- > ${norm(lead || "")}`];
+    const lines = [inbox && item.kind === "link" && item.url ? `- [${norm(item.text)}](${item.url})` : inbox && item.kind === "idea" ? `- ${norm(lead || "")}` : inbox && item.kind === "voice" ? `- Voice note (${duration(item.voice?.ms || 0)}): ${norm(item.voice?.transcript || item.text) || "(not transcribed)"}` : inbox && item.kind === "file" ? `- File: ${norm(item.text)}${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : inbox && item.kind === "image" ? `- Image${item.capturedFrom ? ` shared from ${item.capturedFrom}` : ""} (kept in Vellum)` : !lead?.trim() && item.aiClips?.length ? "- AI note" : `- > ${norm(lead || "")}`];
     if (inbox) {
       const source = [item.attribution, item.work ? `*${norm(item.work)}*` : ""].filter(Boolean).join(", ");
       if (source) lines.push(`  - Source: ${norm(source)}`);
@@ -382,6 +428,16 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
     if (item.voice && !(inbox && item.kind === "voice")) lines.push(`  - Voice note (${duration(item.voice.ms)})${item.voice.transcript.trim() ? `: ${norm(item.voice.transcript)}` : " (not transcribed)"}`);
     if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
     for (const turn of item.thread || []) lines.push(`    - Q: ${norm(turn.q)}\n      A: ${norm(turn.a)}`);
+    for (const clip of item.aiClips || []) {
+      if (clip.text?.trim()) {
+        const [first, ...rest] = clip.text.trim().replace(/\r/g, "").split("\n");
+        lines.push([`  - AI: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));
+        if (clip.note?.trim()) {
+          const [nFirst, ...nRest] = clip.note.trim().replace(/\r/g, "").split("\n");
+          lines.push([`    - Note: ${nFirst}`, ...nRest.map((line) => `      ${line}`)].join("\n"));
+        }
+      }
+    }
     if (item.ink?.strokes.length) {
       lines.push(`  - Handwritten note${item.ink.text?.trim() ? `: ${norm(item.ink.text)}` : " (not transcribed)"}`);
       const image = options.inkImages?.get(item.id);

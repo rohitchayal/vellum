@@ -3754,3 +3754,302 @@ html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { disp
 
 .passage-para { display: block; }
 .passage-para + .passage-para { margin-top: 0.55em; }
+
+/* ── AI-to-Vault: selectable Ask thread, floating pill, Save sheet, and Vault AI clips ── */
+.ask-selectable,
+.ask-thread[data-ask-selectable],
+.answer[data-ask-selectable] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ai-save-pill {
+  position: fixed;
+  z-index: 80;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 15px 0 13px;
+  border-radius: 999px;
+  background: #1E1B18;
+  color: #FBF9F5;
+  font: 500 14px/1 Outfit, system-ui, sans-serif;
+  box-shadow: 0 5px 16px rgba(30, 27, 24, 0.24);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-save-pill::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: #1E1B18;
+  transform: translateX(-50%) rotate(45deg);
+  border-radius: 1px;
+}
+.ai-save-pill.below::after {
+  bottom: auto;
+  top: -5px;
+}
+html[data-theme="dark"] .ai-save-pill,
+html[data-theme="black"] .ai-save-pill,
+html[data-theme="ink"] .ai-save-pill,
+html[data-theme="moon"] .ai-save-pill,
+html[data-theme="grey"] .ai-save-pill {
+  background: #F4F1EC;
+  color: #1A1816;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="dark"] .ai-save-pill::after,
+html[data-theme="black"] .ai-save-pill::after,
+html[data-theme="ink"] .ai-save-pill::after,
+html[data-theme="moon"] .ai-save-pill::after,
+html[data-theme="grey"] .ai-save-pill::after {
+  background: #F4F1EC;
+}
+
+/* Confirmation sheet sits cleanly above Ask sheets and popovers */
+.vsheet-backdrop:has(+ .ai-save-sheet) { z-index: 88; }
+.ai-save-sheet { z-index: 90 !important; }
+.ai-save-sheet .vsheet-head {
+  align-items: flex-start;
+  padding-bottom: 10px;
+}
+.ai-save-sheet .vsheet-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ai-save-sheet .vsheet-title {
+  font-family: Newsreader, Georgia, serif;
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+}
+.ai-save-sheet .vsheet-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ai-save-body {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 6px;
+}
+.ai-save-quote {
+  margin: 0 0 12px;
+  border-left: 3px solid color-mix(in srgb, #c08a2e 78%, transparent);
+  padding: 1px 0 1px 12px;
+  font: 400 15px/1.4 Newsreader, Georgia, serif;
+  color: var(--muted);
+}
+.ai-save-quote p { margin: 0; }
+.ai-save-quote p + p { margin-top: 8px; }
+.ai-save-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 500 13px/1.3 Outfit, system-ui, sans-serif;
+  color: var(--fg);
+  margin: 16px 0 8px;
+}
+.ai-save-label em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+.ai-save-input {
+  width: 100%;
+  min-height: 76px;
+  border: 1px solid color-mix(in srgb, var(--fg) 26%, transparent);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--fg);
+  padding: 11px 13px;
+  font: 400 15px/1.45 Outfit, system-ui, sans-serif;
+  resize: none;
+  outline: none;
+}
+.ai-save-input:focus {
+  border-color: color-mix(in srgb, var(--fg) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.ai-save-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 48px;
+  margin-top: 16px;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--card);
+  font: 600 15px/1 Outfit, system-ui, sans-serif;
+  cursor: pointer;
+}
+.ai-save-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Cool muted slate-blue AI clip box (Vault cards, Detail, Book Highlights, Save sheet) */
+.ai-clip-box {
+  display: block;
+  border-left: 3px solid #8296AD;
+  background: #F2F5F9;
+  border-radius: 0 7px 7px 0;
+  padding: 8px 10px 9px 12px;
+  color: #303A45;
+  font: 400 14px/1.42 Outfit, system-ui, sans-serif;
+  text-wrap: pretty;
+}
+.ai-clip-box.ai-clip-box-sheet {
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 10px 12px 11px 12px;
+}
+.ai-clip-box.is-clickable {
+  cursor: text;
+}
+.ai-clip-box.is-editing {
+  box-shadow: 0 0 0 1.5px rgba(130, 150, 173, 0.45);
+}
+.ai-clip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+  color: #5D7086;
+  font: 500 11px/14px Outfit, system-ui, sans-serif;
+}
+.ai-clip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ai-clip-body {
+  display: block;
+  white-space: pre-wrap;
+}
+.ai-clip-body p { margin: 0; }
+.ai-clip-body p + p { margin-top: 6px; }
+.ai-clip-edit {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  resize: none;
+  outline: none;
+  overflow: hidden;
+}
+
+/* Sepia & dark theme tints for AI clip box */
+html[data-theme="sepia"] .ai-clip-box {
+  background: #ECEBE6;
+  border-left-color: #7D8E9E;
+  color: #2E343B;
+}
+html[data-theme="sepia"] .ai-clip-head { color: #5C6B7A; }
+
+html[data-theme="dark"] .ai-clip-box,
+html[data-theme="black"] .ai-clip-box,
+html[data-theme="ink"] .ai-clip-box,
+html[data-theme="moon"] .ai-clip-box,
+html[data-theme="grey"] .ai-clip-box,
+html[data-theme="dusk"] .ai-clip-box {
+  background: rgba(130, 150, 173, 0.14);
+  border-left-color: #7F98B3;
+  color: #DCE4EE;
+}
+html[data-theme="dark"] .ai-clip-head,
+html[data-theme="black"] .ai-clip-head,
+html[data-theme="ink"] .ai-clip-head,
+html[data-theme="moon"] .ai-clip-head,
+html[data-theme="grey"] .ai-clip-head,
+html[data-theme="dusk"] .ai-clip-head {
+  color: #9BB0C6;
+}
+
+/* Chronological AI clips inside Vault Pattern 1 cards */
+.passages > li.vault-pattern > .vault-ai-clips {
+  order: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.passages > li.vault-pattern > .quote {
+  margin-bottom: 2px;
+}
+.passages > li.vault-pattern > .vault-card-head + .vault-ai-clips {
+  margin-top: 2px;
+}
+.vault-ai-clips.in-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.vault-ai-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.vault-ai-entry .ai-clip-note,
+.vault-ai-entry .ai-clip-note-edit {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-family: Outfit, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--fg);
+  cursor: text;
+}
+.vault-ai-entry .ai-clip-note.is-empty {
+  color: var(--muted);
+  opacity: 0;
+  height: 10px;
+  margin-top: 4px;
+  overflow: hidden;
+  transition: opacity 0.15s ease, height 0.15s ease;
+}
+.vault-ai-entry:hover .ai-clip-note.is-empty,
+.vault-ai-entry:focus-within .ai-clip-note.is-empty,
+.vault-ai-clips.in-detail .ai-clip-note.is-empty {
+  opacity: 0.65;
+  height: auto;
+  margin-top: 6px;
+}
+.vault-ai-entry .ai-clip-note-edit {
+  resize: none;
+  outline: none;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  padding: 4px 6px;
+}
+
+/* Book Highlights list AI clips */
+.hl-ai-clips {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.hl-ai-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

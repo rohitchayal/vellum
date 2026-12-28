@@ -4,7 +4,7 @@ import { PassageText } from "./PassageText";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { groupBySource, sourceMarkdown, vaultMarkdownFiles, fileName, tagsOf, writing, isOneField, INBOX_ID, type Source } from "../../shared/vault";
+import { formatClipTime, groupBySource, sourceMarkdown, updateAiClip, vaultMarkdownFiles, fileName, tagsOf, writing, isOneField, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
 import { fileUrl } from "./images";
 import { useScrollLock } from "../shell/sheet";
@@ -110,6 +110,9 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [inlineEdit, setInlineEdit] = useState("");
   const [inlineDraft, setInlineDraft] = useState("");
   const inlineCancel = useRef(false);
+  const [clipEdit, setClipEdit] = useState<{ itemId: string; clipId: string; field: "text" | "note" } | null>(null);
+  const [clipDraft, setClipDraft] = useState("");
+  const clipCancel = useRef(false);
   const [draft, setDraft] = useState("");
   const [inkEditing, setInkEditing] = useState("");
   const [inkDraft, setInkDraft] = useState("");
@@ -515,11 +518,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               <svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(45 12 12)"><path d="M9 2.5h6" /><path d="M10 2.5v6.2L7.5 12h9L14 8.7V2.5" /><path d="M12 12v9.5" /></g></svg>
             </button>
         ) : null}
-        {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : (
+        {item.bookId === INBOX_ID ? renderInboxBody(item, mark) : item.text?.trim() ? (
           <button className="quote" onClick={() => onJump(item)} disabled={removedIds.has(item.bookId)} title={removedIds.has(item.bookId) ? "This book was removed from your library" : "Open at this passage"}>
             <span><PassageText text={item.text} mark={mark} /></span>
           </button>
-        )}
+        ) : null}
 
         {todo && !(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
         <div className={item.bookId !== INBOX_ID && !todo ? "meta-line vault-card-head" : "meta-line"}>
@@ -579,10 +582,11 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(item.note || ""); }} onPointerDown={(event) => event.stopPropagation()}>
               {renderComment(item.note, mark)}
             </button>
-          ) : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : (
+          ) : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : item.aiClips?.length ? null : (
             <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(""); }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
+        {renderAiClips(item, mark)}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.ink && inkBounds(item.ink) && (!item.id.startsWith("mhl-") || !item.note?.trim()) ? (
           <div className="item-ink" data-testid="item-ink">
@@ -861,6 +865,147 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   );
 
   /** iPad detail pane: the whole passage, its comment, handwriting and AI answer, with Open in book. */
+  function renderAiClips(item: Highlight, markFn: (text: string) => ReactNode, inDetail = false) {
+    const clips = item.aiClips;
+    if (!clips?.length) return null;
+    const showTime = clips.length >= 2;
+    return (
+      <div className={inDetail ? "vault-ai-clips in-detail" : "vault-ai-clips"} data-testid="vault-ai-clips">
+        {clips.map((clip) => {
+          const label = showTime ? `AI · ${formatClipTime(clip.createdAt)}` : "AI";
+          const editingText = clipEdit?.itemId === item.id && clipEdit.clipId === clip.id && clipEdit.field === "text";
+          const editingNote = clipEdit?.itemId === item.id && clipEdit.clipId === clip.id && clipEdit.field === "note";
+          return (
+            <div className="vault-ai-entry" key={clip.id} data-testid="vault-ai-entry">
+              {editingText ? (
+                <div className="ai-clip-box is-editing" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                  <div className="ai-clip-head"><span className="ai-clip-label">{label}</span></div>
+                  <textarea
+                    className="ai-clip-edit"
+                    data-testid="ai-clip-text-edit"
+                    autoFocus
+                    rows={2}
+                    value={clipDraft}
+                    aria-label="AI excerpt"
+                    onChange={(event) => {
+                      setClipDraft(event.target.value);
+                      event.currentTarget.style.height = "auto";
+                      event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                    }}
+                    onFocus={(event) => {
+                      event.currentTarget.style.height = "auto";
+                      event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                    }}
+                    onBlur={() => {
+                      if (clipCancel.current) { clipCancel.current = false; setClipEdit(null); return; }
+                      const next = clipDraft.trim();
+                      setClipEdit(null);
+                      if (next && next !== clip.text) {
+                        const updated = updateAiClip(item, clip.id, { text: next });
+                        void patch(item, { aiClips: updated.aiClips });
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.blur(); }
+                      if (event.key === "Escape") { event.preventDefault(); clipCancel.current = true; setClipDraft(clip.text); event.currentTarget.blur(); }
+                    }}
+                  />
+                </div>
+              ) : (
+                <div
+                  className="ai-clip-box is-clickable"
+                  role="button"
+                  tabIndex={0}
+                  data-testid="ai-clip-box"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setClipEdit({ itemId: item.id, clipId: clip.id, field: "text" });
+                    setClipDraft(clip.text);
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setClipEdit({ itemId: item.id, clipId: clip.id, field: "text" });
+                      setClipDraft(clip.text);
+                    }
+                  }}
+                >
+                  <div className="ai-clip-head"><span className="ai-clip-label">{label}</span></div>
+                  <div className="ai-clip-body"><PassageText text={clip.text} mark={markFn} /></div>
+                </div>
+              )}
+              {editingNote ? (
+                <textarea
+                  className="item-note card-comment-edit ai-clip-note-edit"
+                  data-testid="ai-clip-note-edit"
+                  autoFocus
+                  rows={1}
+                  value={clipDraft}
+                  aria-label="Comment on AI excerpt"
+                  placeholder="Add a note…"
+                  onClick={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onChange={(event) => {
+                    setClipDraft(event.target.value);
+                    event.currentTarget.style.height = "auto";
+                    event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                  }}
+                  onFocus={(event) => {
+                    event.currentTarget.style.height = "auto";
+                    event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                  }}
+                  onBlur={() => {
+                    if (clipCancel.current) { clipCancel.current = false; setClipEdit(null); return; }
+                    const next = clipDraft.trim();
+                    setClipEdit(null);
+                    if (next !== (clip.note || "").trim()) {
+                      const updated = updateAiClip(item, clip.id, { note: next });
+                      void patch(item, { aiClips: updated.aiClips });
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.blur(); }
+                    if (event.key === "Escape") { event.preventDefault(); clipCancel.current = true; setClipDraft(clip.note || ""); event.currentTarget.blur(); }
+                  }}
+                />
+              ) : clip.note?.trim() ? (
+                <button
+                  type="button"
+                  className="item-note card-comment ai-clip-note"
+                  data-testid="ai-clip-note"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setClipEdit({ itemId: item.id, clipId: clip.id, field: "note" });
+                    setClipDraft(clip.note || "");
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  {renderComment(clip.note, markFn)}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="item-note card-comment ai-clip-note is-empty"
+                  data-testid="ai-clip-add-note"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setClipEdit({ itemId: item.id, clipId: clip.id, field: "note" });
+                    setClipDraft("");
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  Add a note…
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   function renderDetail(item: Highlight) {
     const source = titles.get(item.bookId);
     const inbox = item.bookId === INBOX_ID;
@@ -898,6 +1043,12 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           )}
         </div>
         )}
+        {item.aiClips?.length ? (
+          <div className="detail-section">
+            <h3>Saved AI notes</h3>
+            {renderAiClips(item, (text) => text, true)}
+          </div>
+        ) : null}
         {item.answer?.text ? (
           <div className="detail-section">
             <h3>{item.answer.label || "AI answer"}</h3>

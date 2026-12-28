@@ -14,8 +14,8 @@ export function docOf(item: VaultItem, title = "", author = ""): VaultDoc {
   return {
     id: item.id,
     text: item.text,
-    note: [item.note, item.excerpt, item.url, item.voice?.transcript].filter(Boolean).join(" "),
-    answer: item.answer?.text || "",
+    note: [item.note, ...(item.aiClips || []).map((c) => c.note), item.excerpt, item.url, item.voice?.transcript].filter(Boolean).join(" "),
+    answer: [item.answer?.text, ...(item.aiClips || []).map((c) => c.text)].filter(Boolean).join(" "),
     thread: (item.thread || []).map((turn) => `${turn.q} ${turn.a}`).join(" "),
     ink: item.ink?.text || "",
     tags: tagsOf(...writing(item)).join(" "),

@@ -50,6 +50,7 @@ export type BookRecord = {
 
 /** A highlight is a Vault item: quote, source, location, note, saved answer. */
 export type Highlight = VaultItem;
+export type { AiClip } from "../../shared/vault";
 
 export type ChapterSummary = { key: string; bookId: string; spineIndex: number; summary: string; createdAt: number };
 
