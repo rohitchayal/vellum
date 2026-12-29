@@ -39,7 +39,7 @@ describe("comment handwriting", () => {
     ocr.mockResolvedValueOnce({ text: "First handwriting" });
     await closeNoteInk(id, ["a"]);
     let row = (await getHighlight(id))!;
-    expect(row.note).toBe("Existing comment\nFirst handwriting");
+    expect(row.note).toBe("Existing comment\nOld recording\nMargin\nFirst handwriting");
 
     await mutateHighlight(id, (current) => ({ ...current, note: "Edited comment" }));
     await saveNoteInk(id, block("b", 20, 3));
@@ -69,7 +69,7 @@ describe("comment handwriting", () => {
     ocr.mockResolvedValueOnce({ text: "Read now" });
     await transcribeNoteInk(id);
     row = (await getHighlight(id))!;
-    expect(row.note).toBe("Existing comment\nRead now");
+    expect(row.note).toBe("Existing comment\nOld recording\nMargin\nRead now");
   });
 
   it("preserves comment ink when a stale copy of the highlight is written", async () => {
@@ -98,7 +98,7 @@ describe("comment handwriting", () => {
     const editor = openCommentEditor(id);
     await appendComment(id, "Dictated words");
     await saveComment(editor, id, "My unsaved typing");
-    expect((await getHighlight(id))!.note).toBe("My unsaved typing\nDictated words");
+    expect((await getHighlight(id))!.note).toBe("My unsaved typing\nOld recording\nMargin\nDictated words");
 
     closeCommentEditor(editor);
   });
@@ -113,9 +113,10 @@ describe("comment handwriting", () => {
     fake.addEventListener(COMMENT_CHANGED, (e) => events.push((e as CustomEvent<CommentChange>).detail));
     try {
       await appendComment(id, "Spoken");
-      const first = takeAdditions(editor, events[0]);
+      const first = takeAdditions(editor, events.find((e) => e.added)!);
       expect(first).toEqual(["Spoken"]);
-      expect(takeAdditions(editor, events[0])).toEqual([]);
+      expect(takeAdditions(editor, events.find((e) => e.added)!)).toEqual([]);
+      editor.integratedSeen = events.find((e) => e.integrated)!.integrated!.seq;
       await saveComment(editor, id, "Existing comment\nSpoken and edited");
       expect((await getHighlight(id))!.note).toBe("Existing comment\nSpoken and edited");
     } finally {

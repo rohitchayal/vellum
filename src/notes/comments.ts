@@ -1,16 +1,19 @@
 import { appendNoteText, mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { isOneField } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, listAllHighlights, mutateHighlight, type Highlight } from "../storage/db";
+import { commentTime, getHighlight, getHighlightRaw, listAllHighlights, mutateHighlight, type Highlight } from "../storage/db";
+import { integrateComment } from "../../shared/commentIntegration";
 import { recognise } from "../ink/Ink";
 
 export const COMMENT_CHANGED = "vellum:comment";
-export type CommentChange = { item: Highlight; added?: string; seq?: number };
+export type CommentChange = { item: Highlight; added?: string; seq?: number; integrated?: Integration };
+type Integration = { seq: number; before: Highlight; after: Highlight; noteAt?: number };
 
 type Addition = { seq: number; text: string };
+const integrations = new Map<string, Integration[]>();
 const additions = new Map<string, Addition[]>();
 let sequence = 0;
 
-export type CommentEditor = { id: string; seen: number };
+export type CommentEditor = { id: string; seen: number; integratedSeen: number };
 const editors = new Set<CommentEditor>();
 
 export const commentOf = (item: Highlight): string => (isOneField(item) ? item.text : item.note) || "";
@@ -19,8 +22,51 @@ function emit(change: CommentChange) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<CommentChange>(COMMENT_CHANGED, { detail: change }));
 }
 
+/** Apply transcript integrations that this editor has not seen yet to its unsaved draft. */
+export function integrateDraft(id: string, draft: string, seen: number, until = Infinity): string {
+  let text = draft;
+  for (const integration of integrations.get(id) || []) {
+    if (integration.seq <= seen || integration.seq > until) continue;
+    if (text === (integration.before.note || "")) {
+      text = integration.after.note || "";
+      continue;
+    }
+    const projected = integrateComment({
+      ...integration.before,
+      note: text,
+      commentTimeline: undefined,
+    }, integration.noteAt);
+    if (projected) text = projected.note || "";
+  }
+  return text;
+}
+
+function recordIntegration(id: string, before: Highlight, after: Highlight, noteAt?: number): Integration {
+  const integration = { seq: ++sequence, before, after, noteAt };
+  integrations.set(id, [...(integrations.get(id) || []), integration]);
+  return integration;
+}
+
+/** Move older voice and handwriting transcripts into one editable comment. */
+export async function combineComment(id: string): Promise<Highlight | undefined> {
+  const current = await getHighlight(id);
+  if (!current || !integrateComment(current)) return current;
+  const at = await commentTime(id);
+  let integration: Integration | undefined;
+  const row = await mutateHighlight(id, (latest) => {
+    const next = integrateComment(latest, at);
+    integration = next ? { seq: 0, before: latest, after: next, noteAt: at } : undefined;
+    return next;
+  });
+  if (row && integration) {
+    const recorded = recordIntegration(id, integration.before, row, at);
+    emit({ item: row, integrated: recorded });
+  }
+  return row;
+}
+
 export function openCommentEditor(id: string): CommentEditor {
-  const editor = { id, seen: sequence };
+  const editor = { id, seen: sequence, integratedSeen: sequence };
   editors.add(editor);
   return editor;
 }
@@ -43,15 +89,26 @@ function withComment(item: Highlight, text: string, clearOneFieldNote = false): 
 }
 
 /** Save an editor's text, keeping any transcription that reached the stored comment after the editor last saw it. */
-export async function saveComment(editor: CommentEditor | null, id: string, value: string, oneField = false): Promise<Highlight | undefined> {
+export async function saveComment(editor: CommentEditor | null, id: string, value: string, oneField = false, reader = false): Promise<Highlight | undefined> {
   const seen = editor?.id === id ? editor.seen : sequence;
+  const at = reader ? await commentTime(id) : undefined;
+  let integration: Integration | undefined;
   const row = await mutateHighlight(id, (current) => {
     if (oneField && isOneField(current) && !value.trim()) return null;
-    let text = value.trim();
+    let text = integrateDraft(id, value, editor?.id === id ? editor.integratedSeen : sequence).trim();
     for (const a of additions.get(id) || []) if (a.seq > seen) text = appendNoteText(text, a.text);
     if (commentOf(current) === text && !(oneField && isOneField(current) && current.note)) return null;
-    return withComment(current, text, oneField);
+    const next = withComment(current, text, oneField);
+    if (reader) {
+      const combined = integrateComment(next, at);
+      if (combined) {
+        integration = recordIntegration(id, next, combined, at);
+        return combined;
+      }
+    }
+    return next;
   });
+  if (row && integration) emit({ item: row, integrated: integration });
   return row;
 }
 
@@ -62,17 +119,26 @@ export async function appendComment(
   update?: (current: Highlight) => Highlight | null,
 ): Promise<Highlight | undefined> {
   let addition: Addition | undefined;
+  let integration: Integration | undefined;
+  const at = await commentTime(id);
   const row = await mutateHighlight(id, (current) => {
-    const base = update ? update(current) : current;
-    if (!base) return null;
     const add = text.trim();
+    // Existing separate transcripts belong before anything added now.
+    const combined = add ? integrateComment(current, at) : null;
+    const start = combined || current;
+    const base = update ? update(start) : start;
+    if (!base) return null;
+    if (combined) integration = recordIntegration(id, current, combined, at);
     if (add) {
       addition = { seq: ++sequence, text: add };
       additions.set(id, [...(additions.get(id) || []), addition]);
     }
     return add ? withComment(base, appendNoteText(commentOf(base), add)) : base;
   });
-  if (row) emit({ item: row, added: addition?.text, seq: addition?.seq });
+  if (row) {
+    if (integration) emit({ item: row, integrated: integration });
+    emit({ item: row, added: addition?.text, seq: addition?.seq });
+  }
   return row;
 }
 

@@ -1,3 +1,4 @@
+import type { CommentIntegration } from "./commentIntegration";
 /**
  * Tag pages (Logseq style): every #tag and [[link]] name is one page. A page is a synced "page" record holding
  * its written blocks and the order of the note cards placed among them. Notes stay standalone Vault items; a card
@@ -371,7 +372,8 @@ export type TagExportItem = {
   kind?: string;
   url?: string;
   ink?: { text?: string };
-  voice?: { transcript?: string };
+  voice?: { transcript?: string; audio?: string; at?: number };
+  commentIntegration?: CommentIntegration;
 };
 
 export function tagPageFileName(name: string): string {
@@ -402,7 +404,7 @@ function formatCardMarkdown(item: TagExportItem, titles: Map<string, string>): s
     if (source) parts.push("— " + source);
     if (note) parts.push(note);
   }
-  if (voice && voice !== text && voice !== note) parts.push(voice);
+  if (voice && voice !== text && voice !== note && !item.commentIntegration?.voices?.some((key) => key === (item.voice?.audio || String(item.voice?.at)))) parts.push(voice);
   if (inkText && inkText !== note) parts.push(inkText);
   return parts.join("\n\n");
 }

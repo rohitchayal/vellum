@@ -1,4 +1,4 @@
-import { clearSent, applyRemote, enqueueEverything, getMeta, listAllBooks, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
+import { clearSent, applyRemote, rememberCommentTimes, enqueueEverything, getMeta, listAllBooks, listBooks, onLocalWrite, outboxCount, outboxItems, queueFile, setClockOffset, setMeta, type OutboxItem } from "../storage/db";
 import { hasLocalBytes, loadLocalBytes, removeLocalFiles } from "../storage/files";
 import { ALL_BOOK_FILES, contentNames } from "../library/importArticle";
 import { noteChanged } from "./vectors";
@@ -59,7 +59,7 @@ async function probe(): Promise<Status> {
   return status;
 }
 
-async function post(body: unknown): Promise<{ serverTime: number; records?: SyncRecord[]; seq?: number; more?: boolean }> {
+async function post(body: unknown): Promise<{ serverTime: number; records?: SyncRecord[]; seq?: number; more?: boolean; commentTimes?: { id: string; at: number }[] }> {
   const response = await request("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new HttpError(response.status, `sync failed (${response.status})`);
   const out = await response.json();
@@ -179,12 +179,19 @@ async function backfillQuestions(): Promise<boolean> {
   return touched;
 }
 
+const COMMENT_HISTORY = "vellum.commentHistory.v1";
 async function pull() {
+  let history = !(await getMeta<boolean>(COMMENT_HISTORY));
   let since = (await getMeta<number>("cursor")) || 0;
   const touched = { books: false, highlights: false, settings: false, pages: false, questions: false };
   for (;;) {
-    const page = await post({ since, limit: 500, changes: [] });
+    const page = await post({ since, limit: 500, changes: [], ...(history ? { commentHistory: true } : {}) });
     const records = page.records || [];
+    if (page.commentTimes?.length) await rememberCommentTimes(page.commentTimes);
+    if (history && !page.more && page.commentTimes) {
+      await setMeta(COMMENT_HISTORY, true);
+      history = false;
+    }
     const result = await applyRemote(records);
     touched.books ||= result.books;
     touched.highlights ||= result.highlights;

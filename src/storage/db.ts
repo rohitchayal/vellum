@@ -5,6 +5,7 @@ import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
+import { trackComment, integrateComment } from "../../shared/commentIntegration";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
@@ -363,6 +364,20 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   if (before?.noteInk?.length && !row.purged) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
   // Suggestions and the reader's decisions have their own transactional writer. Ordinary saves of an older
   // copy of a note (for example from the note composer) must neither erase nor restore them.
+  if (before && !row.purged) {
+    // A stale copy must not forget a transcript that was already moved into the comment.
+    // If that copy changed the comment, bring the transcripts it never saw into its text.
+    if (before.commentIntegration) {
+      if (!highlight.commentIntegration && (row.note || "") !== (before.note || "")) {
+        const restored = integrateComment({ ...before, note: row.note || "", commentIntegration: undefined, commentTimeline: undefined });
+        if (restored) row.note = restored.note;
+      }
+      row.commentIntegration = before.commentIntegration;
+    }
+    Object.assign(row, trackComment(before, row, stamp()));
+  } else if (!before) {
+    Object.assign(row, trackComment(undefined, row, stamp()));
+  }
   if (before) {
     row.suggestedTags = before.suggestedTags;
     row.handledTagSuggestions = before.handledTagSuggestions;
@@ -395,7 +410,7 @@ export async function mutateHighlight(id: string, update: (current: Highlight) =
     await tx.done;
     return before;
   }
-  const row: Highlight = { ...changed, id: before.id };
+  const row: Highlight = { ...trackComment(before, { ...changed, id: before.id }, stamp()) };
   if (before.noteInk?.length) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
   if (before && !row.deleted) {
     const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
@@ -463,6 +478,19 @@ function announce(name: string, detail: unknown) {
 
 export async function listAllHighlights(): Promise<Highlight[]> {
   return live(await (await db()).getAll("highlights"));
+}
+
+/** Keep the server's time of the last comment edit for notes that have not yet been combined. */
+export async function rememberCommentTimes(records: { id: string; at: number }[]): Promise<void> {
+  if (!records.length) return;
+  const database = await db();
+  const tx = database.transaction("meta", "readwrite");
+  await Promise.all(records.map((r) => tx.store.put(r.at, "comment-time:" + r.id)));
+  await tx.done;
+}
+
+export async function commentTime(id: string): Promise<number | undefined> {
+  return getMeta<number>("comment-time:" + id);
 }
 
 export async function getHighlight(id: string): Promise<Highlight | undefined> {
