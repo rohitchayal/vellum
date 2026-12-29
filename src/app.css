@@ -3742,6 +3742,12 @@ html[data-margin-bar="1"] .demo-bar, html[data-margin-bar="1"] .demo-chip { disp
   }
 }
 
+/* The hidden reading time keeps its own blank tap target in the same place, between or beside the other labels. */
+.reader-foot-row .reading-time:not(.on) {
+  width: 100px;
+  height: 28px;
+}
+
 /* Inbox answered-questions banner shares the 16px page edge on phones. */
 @media (max-width: 640px) {
   .questions-banner {
