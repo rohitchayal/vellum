@@ -1,15 +1,16 @@
 import type { VoiceNote } from "./vault";
+import { voiceInComment, type CommentIntegration } from "./commentIntegration";
 
 /**
  * Earlier voice recordings kept their transcript beside the audio instead of in the comment.
  * Read it from there: the original recording and transcript stay as they are, with no second copy.
  */
 export function savedVoiceTranscript(
-  item: { kind?: string; text?: string; voice?: VoiceNote } | null | undefined,
+  item: { kind?: string; text?: string; voice?: VoiceNote; commentIntegration?: CommentIntegration } | null | undefined,
   comment: string,
 ): string {
   const voice = item?.voice;
-  if (!voice) return "";
+  if (!voice || voiceInComment(item)) return "";
   if (voice.state === "transcribing" && !voice.transcript?.trim()) return "Transcribing saved recording…";
   if (voice.state === "failed" && !voice.transcript?.trim()) return "Not transcribed yet · open the Vault to retry";
   const text = (voice.transcript || "").replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, name: string, label?: string) => label || name).trim();

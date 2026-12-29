@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, isValidElement, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
+import { palmSuppressed } from "../ink/palm";
+import { inkInComment } from "../../shared/commentIntegration";
 import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { isIPad, isIPhone } from "../device";
@@ -63,12 +66,8 @@ type Active = {
   pointer?: number;
   points: InkPoint[];
   block: NoteInk;
-  /** Drawn over an empty text field; moves below the text when the note closes. */
+  /** Written on a previously empty note. */
   overlay: boolean;
-  /** Offset from the lower surface when the Pencil started above it. */
-  mapped: { x: number; y: number } | null;
-  originX: number;
-  originY: number;
 };
 
 function makeBlock(previous: NoteInk, strokes: string[]): NoteInk {
@@ -95,15 +94,50 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   const voiceItem = useSavedVoice(id);
   const voiceText = savedVoiceTranscript(voiceItem, value);
   const hasVoice = Boolean(voiceText);
+  // WebKit finds editable elements across the whole area around a Pencil stroke, even beneath an overlay.
+  // On iPad, keep the textarea out of the document until the reader taps with a finger.
+  const [typing, setTyping] = useState(false);
+  const typingRef = useRef(false);
+  const lastPointer = useRef("");
 
 
   const legacyStatus = useLegacyInkStatus(id, reader ? legacyInk : undefined, voiceItem);
   const hasLegacy = Boolean(legacyInk?.strokes.length && inkBounds(legacyInk)) && !phoneReader &&
     (!reader || (legacyStatus.loaded && !legacyStatus.converted));
-  const legacyText = reader && legacyStatus.loaded && legacyStatus.converted ? separateLegacyText(legacyInk, voiceItem, value) : "";
+  const legacyText = reader && legacyStatus.loaded && legacyStatus.converted && !inkInComment(voiceItem) ? separateLegacyText(legacyInk, voiceItem, value) : "";
   const hasSeparateText = Boolean(savedVoiceTranscript(voiceItem, value) || legacyText);
   const pencilAt = useRef(-1e9);
   const finger = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
+  const touchActivated = useRef(-1e9);
+  useEffect(() => {
+    const node = root.current;
+    if (!node || !pencil) return;
+    const touchEnd = (event: TouchEvent) => {
+      const touch = Array.from(event.changedTouches)[0] as (Touch & { touchType?: string }) | undefined;
+      if (!touch || touch.touchType === "stylus" || performance.now() - touchActivated.current > 700) return;
+      touchActivated.current = -1e9;
+      const ta = node.querySelector("textarea");
+      if (typingRef.current && ta) {
+        const top = scroll.current?.scrollTop ?? 0;
+        ta.focus({ preventScroll: true });
+        if (scroll.current) scroll.current.scrollTop = top;
+        if (event.cancelable) event.preventDefault();
+      }
+    };
+    const touchStart = (event: TouchEvent) => {
+      const stylus = Array.from(event.changedTouches).some((t) => (t as Touch & { touchType?: string }).touchType === "stylus");
+      if (!stylus || !node.contains(event.target as Node)) return;
+      if ((event.target as Element).closest?.("button, a")) return;
+      stopTypingRef.current();
+      if (event.cancelable) event.preventDefault();
+    };
+    window.addEventListener("touchend", touchEnd, { passive: false });
+    node.addEventListener("touchstart", touchStart, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener("touchend", touchEnd);
+      node.removeEventListener("touchstart", touchStart, true);
+    };
+  }, [pencil]);
   const root = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const textArea = useRef<HTMLDivElement>(null);
@@ -116,6 +150,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   const chain = useRef<Promise<void>>(Promise.resolve());
   const valueRef = useRef(value);
   valueRef.current = value;
+  const stopTypingRef = useRef<() => void>(() => undefined);
 
   function merge(next: NoteInk[] | undefined) {
     const merged = mergeNoteInk(blocksRef.current, next);
@@ -169,6 +204,43 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     return saved.then(() => closeNoteInk(id, ids));
   }
 
+  /** Coordinates of the whole scrollable note, independent of scroll position, card size and scale. */
+  function contentPoint(clientX: number, clientY: number, pressure = 0.5): InkPoint | null {
+    const container = scroll.current;
+    if (!container) return null;
+    const rect = container.getBoundingClientRect();
+    const sx = container.offsetWidth && rect.width ? rect.width / container.offsetWidth : 1;
+    const sy = container.offsetHeight && rect.height ? rect.height / container.offsetHeight : 1;
+    return [
+      (clientX - rect.left) / sx - container.clientLeft + container.scrollLeft,
+      (clientY - rect.top) / sy - container.clientTop + container.scrollTop,
+      pressure || 0.5,
+    ];
+  }
+
+  function stopTyping() {
+    if (!pencil || !typingRef.current) return;
+    const ta = root.current?.querySelector("textarea");
+    const top = scroll.current?.scrollTop ?? 0;
+    ta?.blur();
+    typingRef.current = false;
+    flushSync(() => setTyping(false));
+    if (scroll.current) scroll.current.scrollTop = top;
+  }
+
+  function startTyping(caret?: number) {
+    if (!pencil) return;
+    const top = scroll.current?.scrollTop ?? 0;
+    typingRef.current = true;
+    flushSync(() => setTyping(true));
+    const ta = root.current?.querySelector("textarea");
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    const position = caret ?? ta.value.length;
+    ta.setSelectionRange(position, position);
+    if (scroll.current) scroll.current.scrollTop = top;
+  }
+
   function down(event: ReactPointerEvent<HTMLDivElement>) {
     if (!pencil || event.pointerType !== "pen") return;
     const target = event.target as Element;
@@ -181,6 +253,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     finger.current = null;
     window.getSelection()?.removeAllRanges();
     onInkStart?.();
+    stopTyping();
     const focused = document.activeElement as HTMLElement | null;
     if (focused && root.current?.contains(focused) && focused.matches("textarea, input, [contenteditable=true]")) focused.blur();
 
@@ -189,42 +262,14 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     if (!a) {
       const overlay = !valueRef.current.trim() && !blocksRef.current.some((b) => !reader || !b.transcribed) && !hasLegacy && !hasSeparateText;
       const blockId = crypto.randomUUID();
-      a = { id: blockId, points: [], overlay, mapped: null, block: { id: blockId, w: 0, h: 0, strokes: [], createdAt: Date.now() }, originX: 0, originY: 0 };
+      a = { id: blockId, points: [], overlay, block: { id: blockId, w: 0, h: 0, strokes: [], createdAt: Date.now() } };
       active.current = a;
     }
-    if (a.overlay && valueRef.current.trim()) {
-      // Typed or dictated text arrived: the earlier writing is shown below it.
-      a.overlay = false;
-    }
-
-    const surface = a.overlay ? textArea.current : lower.current;
-    const fallback = scroll.current;
-    if (!surface && !fallback) return;
-    const container = fallback!.getBoundingClientRect();
-
-    if (a.overlay && surface) {
-      const rect = surface.getBoundingClientRect();
-      a.originX = rect.left;
-      a.originY = rect.top;
-    } else {
-      const rect = surface?.getBoundingClientRect();
-      const inside = rect && event.clientY >= rect.top - 4 && event.clientY <= rect.bottom + 4;
-      if (!a.mapped && !inside) {
-        // Started over existing text or ink: write the new stroke in the area below everything.
-        const bounds = inkBounds(a.block);
-        a.mapped = { x: 0, y: event.clientY - (bounds ? bounds.y + bounds.h + 12 : 12) - (rect?.top ?? container.bottom) };
-      }
-      if (a.mapped) {
-        a.originX = rect?.left ?? container.left;
-        a.originY = (rect?.top ?? container.bottom) + a.mapped.y;
-      } else {
-        a.originX = rect!.left;
-        a.originY = rect!.top;
-      }
-    }
-
+    if (a.overlay && valueRef.current.trim()) a.overlay = false;
+    const point = contentPoint(event.clientX, event.clientY, event.pressure);
+    if (!point) return;
     a.pointer = event.pointerId;
-    a.points = [[event.clientX - a.originX, event.clientY - a.originY, event.pressure || 0.5]];
+    a.points = [point];
     try { root.current?.setPointerCapture(event.pointerId); } catch { /* synthetic or finished pointer */ }
     redraw((n) => n + 1);
   }
@@ -234,12 +279,16 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     if (!a || a.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopPropagation();
-    const samples = event.nativeEvent.getCoalescedEvents?.() || [];
-    for (const sample of samples.length ? samples : [event.nativeEvent]) {
-      a.points.push([sample.clientX - a.originX, sample.clientY - a.originY, sample.pressure || 0.5]);
+    const coalesced = event.nativeEvent.getCoalescedEvents?.() || [];
+    const samples = coalesced.length ? coalesced : [event.nativeEvent];
+    for (const sample of samples) {
+      const point = contentPoint(sample.clientX, sample.clientY, sample.pressure);
+      if (point) a.points.push(point);
     }
     redraw((n) => n + 1);
   }
+
+  stopTypingRef.current = stopTyping;
 
   function up(event: ReactPointerEvent<HTMLDivElement>) {
     const a = active.current;
@@ -250,26 +299,48 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   }
 
   function downAny(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.pointerType === "touch") {
+    if (!pencil) {
+      // Phone and desktop keep their own editor.
+      lastPointer.current = event.pointerType;
+    } else lastPointer.current = event.pointerType;
+    if (event.pointerType === "touch" || (pencil && event.pointerType === "mouse" && event.button === 0)) {
+      if (event.pointerType === "touch" && palmSuppressed()) {
+        finger.current = null;
+        return;
+      }
       pencilAt.current = -1e9;
       const target = event.target as Element;
-      // Direct taps on the textarea use the browser's own caret placement and keyboard.
-      finger.current = pencil && !target.closest("textarea, input, button, a, .note-dictation-status, .note-ink-status")
+      // Direct taps on an active textarea use the browser's own caret placement and keyboard.
+      finger.current = pencil && event.isPrimary && !target.closest("textarea, input, button, a, .note-dictation-status, .note-ink-status")
         ? { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() }
         : null;
     }
     down(event);
   }
 
+  function activateAt(x: number, y: number) {
+    const preview = root.current?.querySelector<HTMLElement>("[data-testid=comment-preview]");
+    let caret = valueRef.current.length;
+    if (preview && valueRef.current) {
+      const rect = preview.getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        caret = caretFromPoint(preview, x, y, valueRef.current.length);
+      }
+    }
+    startTyping(caret);
+  }
+
   function fingerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "pen") return;
     const f = finger.current;
     finger.current = null;
     if (!f || f.id !== event.pointerId) return;
     if (performance.now() - f.t > 600 || Math.hypot(event.clientX - f.x, event.clientY - f.y) > 10) return;
-    const ta = root.current?.querySelector("textarea");
-    if (ta) {
-      ta.focus({ preventScroll: true });
-      ta.setSelectionRange(ta.value.length, ta.value.length);
+    if (event.pointerType === "touch" && palmSuppressed()) return;
+    activateAt(event.clientX, event.clientY);
+    if (event.pointerType === "touch") {
+      // Safari opens the keyboard only for focus requested during the end of a touch.
+      touchActivated.current = performance.now();
     }
   }
 
@@ -281,33 +352,39 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   // On iPad, converted handwriting leaves free writing space directly below the typed text.
   const shownBlocks = shownCount > 0 || (reader && pencil && !phoneReader &&
     (blocks.length > 0 || Boolean(legacyInk?.strokes.length)) && Boolean(value.trim()));
+  const readerHasContent = reader && Boolean(value.trim() || shownCount || hasLegacy || hasSeparateText);
 
   useLayoutEffect(() => {
     const container = scroll.current;
     if (!container || !card) return;
     const ta = container.querySelector("textarea");
-    if (!ta) return;
-    if (!((shownBlocks || hasLegacy || hasSeparateText) && !overlay)) {
-      ta.style.removeProperty("--note-comment-height");
+    const preview = container.querySelector<HTMLElement>("[data-testid=comment-preview]");
+    const field = ta || preview;
+    if (!field) return;
+    if (!((shownBlocks || hasLegacy || hasSeparateText || readerHasContent) && !overlay)) {
+      field.style.removeProperty("--note-comment-height");
       return;
     }
     const fit = () => {
-      ta.style.setProperty("--note-comment-height", "auto");
-      ta.style.setProperty("--note-comment-height", Math.max(64, ta.scrollHeight) + "px");
+      const top = container.scrollTop;
+      field.style.setProperty("--note-comment-height", "auto");
+      const height = ta ? ta.scrollHeight : preview!.scrollHeight;
+      field.style.setProperty("--note-comment-height", Math.max(reader ? 40 : 64, Math.ceil(height)) + "px");
+      container.scrollTop = top;
     };
     fit();
     // The card can change width with rotation, and web fonts can load after the first measurement.
-    let width = ta.clientWidth;
+    let width = field.clientWidth;
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
-      if (ta.clientWidth !== width) { width = ta.clientWidth; fit(); }
+      if (field.clientWidth !== width) { width = field.clientWidth; fit(); }
     }) : null;
-    observer?.observe(ta);
+    observer?.observe(field);
     document.fonts?.addEventListener("loadingdone", fit);
     return () => {
       observer?.disconnect();
       document.fonts?.removeEventListener("loadingdone", fit);
     };
-  }, [shownBlocks, hasLegacy, hasSeparateText, value, card, overlay]);
+  }, [shownBlocks, hasLegacy, hasSeparateText, readerHasContent, reader, value, card, overlay, typing]);
 
   const latest = useRef({ finishStroke, closeWriting });
   latest.current = { finishStroke, closeWriting };
@@ -386,38 +463,83 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     wasCard.current = card;
   }, [card]);
 
-  const stacked = (shownBlocks || hasLegacy || hasSeparateText) && !overlay;
+  const stacked = (shownBlocks || hasLegacy || hasSeparateText || readerHasContent) && !overlay;
   const previous = overlay || phoneReader ? [] : blocks.filter((b) => b.id !== active.current?.id && (!reader || !b.transcribed));
   const showLower = pencil && !overlay && (hasLegacy || hasSeparateText || blocks.length > 0 || Boolean(legacyInk?.strokes.length) || Boolean(value.trim()));
-  const activeBounds = a && !overlay ? (() => {
+  const activeBounds = a ? (() => {
     const pts = [...a.block.strokes.flatMap(decodeStroke), ...a.points];
     return pts.length ? Math.max(...pts.map((p) => p[1])) : 0;
   })() : 0;
 
+  // Keep enough scrollable space after strokes written anywhere in the note.
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!container || !a) return;
+    const lowerNode = lower.current;
+    if (lowerNode) {
+      const offset = lowerNode.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+      lowerNode.style.minHeight = Math.max(card ? 120 : 72, activeBounds - offset + 24) + "px";
+    }
+  });
+
+  const passive = pencil && !typing;
+  const placeholder = isValidElement<{ placeholder?: string }>(children) ? children.props.placeholder || "Add a note…" : "Add a note…";
+
   return (
     <div
       ref={root}
-      className={`pop-composer note-composer${card ? " in-card" : " compact"}${stacked ? " has-ink" : ""}${overlay ? " writing-overlay" : ""}`}
+      className={["pop-composer note-composer", card ? "in-card" : "compact", stacked ? "has-ink" : "", overlay ? "writing-overlay" : "", reader ? "reader-note" : ""].filter(Boolean).join(" ")}
       data-testid="note-composer"
+      data-typing={pencil ? (typing ? "true" : "false") : undefined}
       onPointerDownCapture={downAny}
       onPointerMove={move}
       onPointerMoveCapture={(event) => {
         const f = finger.current;
         if (f && f.id === event.pointerId && Math.hypot(event.clientX - f.x, event.clientY - f.y) > 10) finger.current = null;
       }}
+      onPointerOverCapture={(event) => {
+        // A hovering Pencil ends typing before it touches down.
+        if (pencil && event.pointerType === "pen" && typingRef.current) {
+          const target = event.target as Element;
+          if (!target.closest("button")) stopTyping();
+        }
+      }}
       onPointerUp={(event) => { up(event); fingerUp(event); }}
       onPointerCancel={(event) => { finger.current = null; up(event); }}
       onLostPointerCapture={up}
+      onBlur={(event) => {
+        if (!pencil || !typingRef.current || !(event.target instanceof HTMLTextAreaElement)) return;
+        typingRef.current = false;
+        setTyping(false);
+      }}
     >
       <div className="note-field-scroll" ref={scroll}>
         <div className="note-text-area" ref={textArea}>
-          {children}
-          {overlay && a ? <NoteInkDrawing overlay ink={{ strokes: a.block.strokes }} live={a.points} /> : null}
+          {passive ? (
+            <div
+              className={"pop-comment note-comment-preview" + (value ? "" : " is-empty")}
+              data-testid="comment-preview"
+              role="textbox"
+              aria-label="Comment"
+              aria-readonly="true"
+              aria-multiline="true"
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  startTyping();
+                } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                  startTyping();
+                }
+              }}
+            >{value ? value + (value.endsWith("\n") ? "\n" : "") : placeholder}</div>
+          ) : children}
         </div>
         {legacyText ? <div className="note-voice-transcript" data-testid="legacy-ink-text"><p>{legacyText}</p></div> : null}
         {hasVoice ? (
           <div className="note-voice-transcript" data-testid="note-voice-transcript">
-            <div className="note-voice-label">Voice transcript</div>
+            {reader ? null : <div className="note-voice-label">Voice transcript</div>}
             <p>{voiceText}</p>
           </div>
         ) : null}
@@ -433,15 +555,37 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
           </div>
         ) : null}
         {showLower ? (
-          <div className={`note-ink-new${previous.length ? " after-ink" : ""}`} ref={lower} data-testid="note-ink-new" style={{ minHeight: Math.max(card ? 120 : 72, activeBounds + 24) }}>
-            {a ? <NoteInkDrawing overlay ink={{ strokes: a.block.strokes }} live={a.points} /> : null}
-          </div>
-        ) : null}
+          <div className={"note-ink-new" + (previous.length ? " after-ink" : "")} ref={lower} data-testid="note-ink-new" style={{ minHeight: card ? 120 : 72 }} />
+        ) : reader && stacked ? <div className="note-writing-space" data-testid="note-writing-space" aria-hidden="true" /> : null}
+        {a ? <div className="note-ink-surface" data-testid="note-ink-surface"><NoteInkDrawing overlay ink={{ strokes: a.block.strokes }} live={a.points} /></div> : null}
       </div>
       <Dictation id={id} onStart={onInkStart} />
       {error ? <div className="note-save-error" role="alert">{error}</div> : null}
     </div>
   );
+}
+
+/** Offset in the displayed text nearest to a finger tap. */
+function caretFromPoint(preview: HTMLElement, x: number, y: number, fallback: number): number {
+  const d = preview.ownerDocument as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  if (d.caretPositionFromPoint) {
+    const pos = d.caretPositionFromPoint(x, y);
+    node = pos?.offsetNode || null;
+    offset = pos?.offset || 0;
+  } else if (d.caretRangeFromPoint) {
+    const range = d.caretRangeFromPoint(x, y);
+    node = range?.startContainer || null;
+    offset = range?.startOffset || 0;
+  }
+  if (!node || !preview.contains(node)) return fallback;
+  const range = d.createRange();
+  range.selectNodeContents(preview);
+  range.setEnd(node, offset);
+  return Math.min(fallback, range.toString().length);
 }
 
 /** Current saved recording, including a transcript that arrives while the card is open. */

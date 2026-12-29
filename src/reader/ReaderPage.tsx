@@ -53,7 +53,9 @@ import { decodeStroke } from "../../shared/ink";
 import { isIPad, isIPhone } from "../device";
 import { startCurl, type Curl } from "./curl";
 import { turnStyle } from "./turnStyle";
-import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
+import { RecordingBar, micIcon } from "../voice/Voice";
+import { combineComment } from "../notes/comments";
+import { integrateComment, voiceInComment } from "../../shared/commentIntegration";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
 import { isDesktopNote, useNoteCard } from "../notes/NoteCard";
@@ -320,9 +322,52 @@ export function ReaderPage({
     const rows = highlightsRef.current.map((row) => (row.id === item.id ? item : row));
     highlightsRef.current = rows;
     setHighlights(rows);
+  }, (transform, change) => {
+    const item = change.item;
+    if (noteLive.current.saved?.id === item.id) {
+      const draft = transform(noteLive.current.draft);
+      noteLive.current = { saved: item, draft };
+      setNoteDraft(draft);
+    }
+    setSaved((prev) => (prev?.id === item.id ? item : prev));
+    const rows = highlightsRef.current.map((row) => (row.id === item.id ? item : row));
+    highlightsRef.current = rows;
+    setHighlights(rows);
   });
+  // Older recordings and page handwriting kept their text separately. Combine them once, before editing.
+  useEffect(() => {
+    if (!saved) return;
+    const id = saved.id;
+    let alive = true;
+    const combine = () => {
+      void combineComment(id).then(async () => {
+        if (!alive) return;
+        const row = await getHighlight(id);
+        if (!alive || !row) return;
+        // Another device may already have combined this note.
+        const liveNote = noteLive.current;
+        if (liveNote.saved?.id === id && !liveNote.saved.commentIntegration && row.commentIntegration) {
+          const projected = integrateComment({ ...liveNote.saved, note: liveNote.draft, commentTimeline: undefined });
+          const draft = liveNote.draft === (liveNote.saved.note || "") ? row.note || "" : projected?.note ?? liveNote.draft;
+          noteLive.current = { saved: row, draft };
+          setNoteDraft(draft);
+          setSaved((prev) => prev?.id === id ? row : prev);
+        }
+      }).catch(() => undefined);
+    };
+    if (integrateComment(saved) || saved.voice) combine();
+    const voice = (event: Event) => { if ((event as CustomEvent).detail?.id === id) combine(); };
+    window.addEventListener("vellum:voice", voice);
+    window.addEventListener("vellum:synced", combine);
+    return () => {
+      alive = false;
+      window.removeEventListener("vellum:voice", voice);
+      window.removeEventListener("vellum:synced", combine);
+    };
+  }, [saved?.id, saved?.voice?.audio, saved?.voice?.transcript, saved?.voice?.state, saved?.ink?.text]);
+
   function saveReaderComment(id: string, value: string) {
-    return saveComment(commentEditor.current, id, value).then((row) => {
+    return saveComment(commentEditor.current, id, value, false, true).then((row) => {
       if (!row) return;
       linkWorldChanged();
       setSaved((prev) => (prev?.id === id ? row : prev));
@@ -3703,11 +3748,6 @@ export function ReaderPage({
             />
           </NoteComposer>
           {noteSheet ? null : <div className="note-compact-done"><button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button></div>}
-          {saved.voice ? (
-            <div className="pop-voice" data-testid="pop-voice">
-              <VoicePlayer cardId={saved.id} voice={saved.voice} compact />
-            </div>
-          ) : null}
           {noteSheet ? <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span> : null}
           {noteSheet ? null : <div className="pop-foot">
             <span className="pop-ink-slot" aria-hidden="true" />

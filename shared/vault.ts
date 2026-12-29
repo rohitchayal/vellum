@@ -8,6 +8,8 @@
 import type { Ink } from "./ink";
 import type { NoteInk } from "./noteInk";
 import type { MarginTranscription } from "./inkTranscription";
+import type { CommentIntegration, TimedComment } from "./commentIntegration";
+import { voiceInComment } from "./commentIntegration";
 import type { SuggestedTag } from "./tagSuggestions";
 
 export type VaultAnswer = { intent: string; label: string; text: string };
@@ -85,6 +87,10 @@ export type VaultItem = {
   url?: string;
   /** The reader's own comment (typed). #tags inside it are tags. */
   note?: string;
+  /** Separately stored transcripts already copied into the editable comment. */
+  commentIntegration?: CommentIntegration;
+  /** When each line of the comment was written, for transcripts that arrive later. */
+  commentTimeline?: TimedComment[];
   /** Page keys linked with a tag page's chain button (kept apart from the text, which is never edited for them). */
   tags?: string[];
   /** Automatic suggestions, separate from the reader's writing until confirmed. */
@@ -438,7 +444,8 @@ export function sourceMarkdown(source: Source, origin: string, options: Markdown
       const [first, ...rest] = item.note.trim().replace(/\r/g, "").split("\n");
       lines.push([`  - Note: ${first}`, ...rest.map((line) => `    ${line}`)].join("\n"));
     }
-    if (item.voice && !(inbox && item.kind === "voice")) lines.push(`  - Voice note (${duration(item.voice.ms)})${item.voice.transcript.trim() ? `: ${norm(item.voice.transcript)}` : " (not transcribed)"}`);
+    if (voiceInComment(item) && item.voice && !(inbox && item.kind === "voice")) lines.push(`  - Voice note (${duration(item.voice.ms)})`);
+    if (!voiceInComment(item) && item.voice && !(inbox && item.kind === "voice")) lines.push(`  - Voice note (${duration(item.voice.ms)})${item.voice.transcript.trim() ? `: ${norm(item.voice.transcript)}` : " (not transcribed)"}`);
     if (item.answer?.text?.trim()) lines.push(`  - ${item.answer.label}: ${norm(item.answer.text)}`);
     for (const turn of item.thread || []) lines.push(`    - Q: ${norm(turn.q)}\n      A: ${norm(turn.a)}`);
     for (const clip of item.aiClips || []) {

@@ -1,3 +1,4 @@
+import { voiceInComment } from "../../shared/commentIntegration";
 import { DataSection } from "../sync/DataSection";
 import { QuestionsBanner } from "../questions/QuestionsBanner";
 import { PassageText } from "./PassageText";
@@ -617,7 +618,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
-        {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
+        {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} /></div> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
@@ -1055,7 +1056,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
         {item.text ? <><blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : <PassageText text={item.text} />}</blockquote>
         {item.attribution || item.work ? <cite className="card-source" data-testid="detail-source">— {[item.attribution, item.work].filter(Boolean).join(" · ")}</cite> : null}</> : null}
-        {item.voice?.transcript ? <p className="detail-text">{item.voice.transcript}</p> : null}
+        {item.voice?.transcript && !voiceInComment(item) ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
         {isOneField(item) ? null : (

@@ -1,4 +1,6 @@
 import type { Hono } from "hono";
+import type { VaultItem } from "../shared/vault";
+import { materialize } from "../shared/sync";
 import { ID_NAME, FILE_NAME, type Change } from "../shared/sync";
 import { MAX_FILE_BYTES, Store, StoreError } from "./store";
 
@@ -9,13 +11,24 @@ export function mountSync(app: Hono, store: Store | null) {
 
   app.post("/api/sync", async (c) => {
     if (Number(c.req.header("content-length") || 0) > 32 * 1024 * 1024) return c.json({ message: "Too much at once." }, 413);
-    const body = (await c.req.json().catch(() => null)) as { since?: number; changes?: Change[]; limit?: number; pull?: boolean } | null;
+    const body = (await c.req.json().catch(() => null)) as { since?: number; changes?: Change[]; limit?: number; pull?: boolean; commentHistory?: boolean } | null;
     if (!body) return c.json({ message: "Bad request." }, 400);
     const changes = Array.isArray(body.changes) ? body.changes.slice(0, 500) : [];
     const applied = changes.length ? store.apply(changes) : 0;
     if (body.pull === false) return c.json({ serverTime: Date.now(), applied, accepted: changes.length });
     const page = store.pull(Math.max(0, Number(body.since) || 0), Math.min(1000, Math.max(1, Number(body.limit) || 500)));
-    return c.json({ serverTime: Date.now(), applied, accepted: changes.length, ...page });
+    // The browser keeps only field values. Send the original comment times for older separate transcripts.
+    const history = body.commentHistory && !page.more ? store.all() : page.records;
+    const commentTimes: { id: string; at: number }[] = [];
+    for (const record of history) {
+      if (record.kind !== "highlight" || !record.f.note) continue;
+      const voice = record.f.voice?.[0];
+      const ink = record.f.ink?.[0];
+      if (!voice && !ink) continue;
+      const item = materialize<VaultItem>(record.id, record.f);
+      if (!item.deleted && item.bookId !== "inbox" && item.note) commentTimes.push({ id: record.id, at: record.f.note[1] });
+    }
+    return c.json({ serverTime: Date.now(), applied, accepted: changes.length, ...page, commentTimes });
   });
 
   app.put("/api/files/:bookId/:name", async (c) => {
