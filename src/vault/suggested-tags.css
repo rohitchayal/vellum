@@ -91,7 +91,7 @@
 }
 .app.tag-page .tp-head-title {
   margin: 0;
-  padding: 18px 20px 0;
+  padding: 18px 20px 3px;
 }
 .app.tag-page .tp-head-title .tp-title {
   margin: 0;
@@ -162,8 +162,6 @@
   pointer-events: none;
 }
 .app.tag-page .hs-writing > .tp-block-wrap { flex: none; }
-/* Remove part of the first line's internal leading so the writing sits naturally under the title. */
-.app.tag-page .hs-writing > .tp-block-wrap:first-child { margin-top: -5px; }
 .app.tag-page .tp-block-wrap .link-suggest { margin-left: 16px; }
 
 .tag-page .hs-heading { margin: 10px 0 2px; }
