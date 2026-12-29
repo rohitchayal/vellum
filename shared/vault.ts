@@ -7,6 +7,7 @@
 
 import type { Ink } from "./ink";
 import type { NoteInk } from "./noteInk";
+import type { InkDeletions } from "./inkDeletion";
 import type { MarginTranscription } from "./inkTranscription";
 import type { CommentIntegration, TimedComment } from "./commentIntegration";
 import { voiceInComment } from "./commentIntegration";
@@ -108,6 +109,8 @@ export type VaultItem = {
   marginTranscription?: MarginTranscription;
   /** Handwriting written directly into the comment field. Independent of ink on the page. */
   noteInk?: NoteInk[];
+  /** Handwriting explicitly deleted by the reader; prevents stale copies from restoring it. */
+  inkDeleted?: InkDeletions;
   updatedAt?: number;
   /** Tombstone: the reader deleted it. Kept so the deletion reaches other devices. */
   deleted?: boolean;

@@ -2,10 +2,11 @@ import { appendNoteText, mergeNoteInk, type NoteInk } from "../../shared/noteInk
 import { isOneField } from "../../shared/vault";
 import { commentTime, getHighlight, getHighlightRaw, listAllHighlights, mutateHighlight, type Highlight } from "../storage/db";
 import { integrateComment } from "../../shared/commentIntegration";
+import { filterDeletedBlocks, withoutLegacyInk, withoutNoteInk, withoutNoteStrokes } from "../../shared/inkDeletion";
 import { recognise } from "../ink/Ink";
 
 export const COMMENT_CHANGED = "vellum:comment";
-export type CommentChange = { item: Highlight; added?: string; seq?: number; integrated?: Integration };
+export type CommentChange = { item: Highlight; inkDeleted?: boolean; added?: string; seq?: number; integrated?: Integration };
 type Integration = { seq: number; before: Highlight; after: Highlight; noteAt?: number };
 
 type Addition = { seq: number; text: string };
@@ -169,8 +170,10 @@ export async function saveNoteInk(id: string, block: NoteInk): Promise<Highlight
     if (!row) throw new Error("The note is no longer available.");
     const stored = await getHighlightRaw(id);
     const remaining = (readRecovery()[id] || []).filter((pending) => {
+      const kept = filterDeletedBlocks([pending], stored?.inkDeleted)[0];
+      if (!kept) return false;
       const saved = stored?.noteInk?.find((b) => b.id === pending.id);
-      return !saved || JSON.stringify(mergeNoteInk([saved], [pending])[0]) !== JSON.stringify(saved);
+      return !saved || JSON.stringify(mergeNoteInk([saved], [kept])[0]) !== JSON.stringify(saved);
     });
     const now = readRecovery();
     if (remaining.length) { now[id] = remaining; unsaved.set(id, remaining); }
@@ -182,6 +185,38 @@ export async function saveNoteInk(id: string, block: NoteInk): Promise<Highlight
     retryLater();
     throw error;
   }
+}
+
+export type HandwritingDeletion =
+  | { kind: "note"; blockId: string }
+  | { kind: "legacy" }
+  | { kind: "strokes"; targets: { blockId: string; strokes: string[] }[] };
+
+/** Delete stored handwriting and leave the comment unchanged. The deletion syncs as a permanent marker. */
+export async function deleteHandwriting(id: string, target: HandwritingDeletion): Promise<Highlight | undefined> {
+  const row = await mutateHighlight(id, (current) => {
+    const next = target.kind === "legacy" ? withoutLegacyInk(current)
+      : target.kind === "note" ? withoutNoteInk(current, target.blockId)
+      : withoutNoteStrokes(current, target.targets);
+    if (next === current) return null;
+    return { ...next, updatedAt: Date.now() };
+  });
+  if (!row) throw new Error("The note is no longer available.");
+  const recovery = readRecovery();
+  if (recovery[id]) {
+    recovery[id] = filterDeletedBlocks(recovery[id], row.inkDeleted);
+    if (!recovery[id].length) delete recovery[id];
+    writeRecovery(recovery);
+  }
+  const pending = unsaved.get(id);
+  if (pending) {
+    const kept = filterDeletedBlocks(pending, row.inkDeleted);
+    if (kept.length) unsaved.set(id, kept);
+    else unsaved.delete(id);
+  }
+  if (noteOcrStatus(id) === "failed" && !row.noteInk?.some((b) => !b.transcribed)) setStatus(id, undefined);
+  emit({ item: row, inkDeleted: true });
+  return row;
 }
 
 /** Keep a stroke synchronously when the page is being hidden. */
@@ -251,6 +286,10 @@ export function transcribeNoteInk(id: string): Promise<void> {
           setStatus(id, "reading");
           let text = "";
           try { text = (await recognise(block)).text.trim(); } catch { text = ""; }
+          // The reader may have erased or deleted some of this handwriting while it was being read.
+          const latest = await getHighlight(id);
+          const latestBlock = latest?.noteInk?.find((b) => b.id === block.id);
+          if (latest && (!latestBlock || JSON.stringify(latestBlock.strokes) !== JSON.stringify(block.strokes))) continue;
           if (!text) {
             setStatus(id, "failed");
             return;
@@ -258,6 +297,7 @@ export function transcribeNoteInk(id: string): Promise<void> {
           await appendComment(id, text, (current) => {
             const now = current.noteInk?.find((b) => b.id === block.id);
             if (!now || now.transcribed) return null;
+            if (JSON.stringify(now.strokes) !== JSON.stringify(block.strokes)) return null;
             return {
               ...current,
               noteInk: current.noteInk!.map((b) => b.id === block.id ? { ...b, text, transcribed: true, updatedAt: Date.now() } : b),

@@ -4,12 +4,14 @@ import { palmSuppressed } from "../ink/palm";
 import { inkInComment } from "../../shared/commentIntegration";
 import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
+import { filterDeletedBlocks, mergeInkDeletions, type InkDeletions } from "../../shared/inkDeletion";
+import { findScratchOutTargets, isScratchOutShape, type ExistingStroke } from "../margins/scratch";
 import { isIPad, isIPhone } from "../device";
 import { legacyInkConverted, type MarginTranscription } from "../../shared/inkTranscription";
 import { notePen } from "../ink/Ink";
 import { getHighlight, type Highlight } from "../storage/db";
 import { savedVoiceTranscript } from "../../shared/voiceTranscript";
-import { COMMENT_CHANGED, closeNoteInk, noteOcrStatus, rememberNoteInk, saveNoteInk, transcribeNoteInk, type CommentChange } from "./comments";
+import { COMMENT_CHANGED, closeNoteInk, deleteHandwriting, type HandwritingDeletion, noteOcrStatus, rememberNoteInk, saveNoteInk, transcribeNoteInk, type CommentChange } from "./comments";
 import { Dictation } from "./Dictation";
 
 /** Original handwriting, cropped to its strokes and scaled down only when wider than the card. */
@@ -43,13 +45,18 @@ export function useNoteOcrStatus(id: string) {
 }
 
 /** Saved comment handwriting, shown below the typed comment. */
-export function SavedNoteInk({ id, blocks }: { id: string; blocks?: NoteInk[] }) {
+export function SavedNoteInk({ id, blocks, renderDelete }: { id: string; blocks?: NoteInk[]; renderDelete?: (blockId: string, index: number) => ReactNode }) {
   const status = useNoteOcrStatus(id);
   if (!blocks?.length) return null;
   const pending = blocks.some((b) => !b.transcribed);
   return (
     <div className="note-ink-saved" data-testid="note-ink">
-      {blocks.map((b) => <NoteInkDrawing key={b.id} ink={b} />)}
+      {blocks.map((b, i) => renderDelete ? (
+        <div className="vault-ink-block" key={b.id} data-testid="vault-ink-block">
+          <div className="vault-ink-drawing"><NoteInkDrawing ink={b} /></div>
+          {renderDelete(b.id, i)}
+        </div>
+      ) : <NoteInkDrawing key={b.id} ink={b} />)}
       {pending ? (
         <div className="note-ink-status" role="status">
           {status === "reading" ? "Reading handwriting…" :
@@ -144,6 +151,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   const lower = useRef<HTMLDivElement>(null);
   const [blocks, setBlocks] = useState<NoteInk[]>(ink || []);
   const blocksRef = useRef(blocks);
+  const deletedRef = useRef<InkDeletions>({});
   const active = useRef<Active | null>(null);
   const [, redraw] = useState(0);
   const [error, setError] = useState("");
@@ -153,9 +161,22 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   const stopTypingRef = useRef<() => void>(() => undefined);
 
   function merge(next: NoteInk[] | undefined) {
-    const merged = mergeNoteInk(blocksRef.current, next);
+    const merged = filterDeletedBlocks(mergeNoteInk(blocksRef.current, next), deletedRef.current);
     blocksRef.current = merged;
     setBlocks(merged);
+  }
+
+  function receive(row: Highlight) {
+    if (row.inkDeleted) {
+      deletedRef.current = mergeInkDeletions(deletedRef.current, row.inkDeleted);
+      const a = active.current;
+      if (a) {
+        const kept = filterDeletedBlocks([a.block], deletedRef.current)[0];
+        if (deletedRef.current.blocks?.includes(a.id) || (!kept && a.block.strokes.length)) active.current = null;
+        else if (kept) a.block = kept;
+      }
+    }
+    if (row.noteInk || row.inkDeleted) merge(row.noteInk || []);
   }
 
   useEffect(() => { if (ink?.length) merge(ink); }, [ink]);
@@ -163,11 +184,17 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     let alive = true;
     const on = (event: Event) => {
       const item = (event as CustomEvent<CommentChange>).detail.item;
-      if (item.id === id && item.noteInk) merge(item.noteInk);
+      if (item.id === id) receive(item);
     };
+    const synced = () => { void getHighlight(id).then((row) => { if (alive && row) receive(row); }); };
     window.addEventListener(COMMENT_CHANGED, on);
-    void getHighlight(id).then((row) => { if (alive && row?.noteInk) merge(row.noteInk); });
-    return () => { alive = false; window.removeEventListener(COMMENT_CHANGED, on); };
+    window.addEventListener("vellum:synced", synced);
+    synced();
+    return () => {
+      alive = false;
+      window.removeEventListener(COMMENT_CHANGED, on);
+      window.removeEventListener("vellum:synced", synced);
+    };
   }, [id]);
 
   function persist(block: NoteInk) {
@@ -182,13 +209,77 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     });
   }
 
-  function finishStroke() {
+  /** Unconverted handwriting as it is displayed, in the coordinates of the scrollable note. */
+  function erasableStrokes(a: Active): { existing: ExistingStroke[]; source: Map<string, string[]> } {
+    const existing: ExistingStroke[] = [];
+    const source = new Map<string, string[]>();
+    const add = (id: string, strokes: string[], points: (p: InkPoint) => [number, number]) => {
+      source.set(id, strokes);
+      strokes.forEach((s, strokeIndex) => existing.push({ noteId: id, strokeIndex, points: decodeStroke(s).map(points) }));
+    };
+    if (!blocksRef.current.find((b) => b.id === a.id)?.transcribed) {
+      const own = filterDeletedBlocks([a.block], deletedRef.current)[0];
+      if (own?.strokes.length) add(a.id, own.strokes, (p) => [p[0], p[1]]);
+    }
+    for (const b of blocksRef.current) {
+      if (b.id === a.id || b.transcribed || phoneReader) continue;
+      const wrappers = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-ink-block]") || []);
+      const svg = wrappers.find((w) => w.dataset.inkBlock === b.id)?.querySelector("svg");
+      const matrix = svg?.getScreenCTM();
+      if (!svg || !matrix) continue;
+      add(b.id, b.strokes, (p) => {
+        const screen = new DOMPoint(p[0], p[1]).matrixTransform(matrix);
+        const local = contentPoint(screen.x, screen.y);
+        return local ? [local[0], local[1]] : [p[0], p[1]];
+      });
+    }
+    return { existing, source };
+  }
+
+  function finishStroke(allowErase = true) {
     const a = active.current;
     if (!a || a.pointer === undefined) return;
     const points = a.points;
     a.pointer = undefined;
     a.points = [];
     if (points.length) {
+      const candidate = points.map((p) => [p[0], p[1]] as [number, number]);
+      if (allowErase && isScratchOutShape(candidate)) {
+        const { existing, source } = erasableStrokes(a);
+        const hits = findScratchOutTargets(candidate, existing);
+        if (hits.length) {
+          const grouped = new Map<string, string[]>();
+          for (const hit of hits) {
+            const stroke = source.get(hit.noteId)?.[hit.strokeIndex];
+            if (stroke === undefined) continue;
+            grouped.set(hit.noteId, [...(grouped.get(hit.noteId) || []), stroke]);
+          }
+          const targets = Array.from(grouped, ([blockId, strokes]) => ({ blockId, strokes }));
+          const local: Record<string, string[]> = {};
+          const gone: string[] = [];
+          for (const t of targets) {
+            local[t.blockId] = t.strokes;
+            const all = source.get(t.blockId) || [];
+            if (all.every((s) => t.strokes.includes(s))) gone.push(t.blockId);
+          }
+          deletedRef.current = mergeInkDeletions(deletedRef.current, { strokes: local, blocks: gone });
+          const kept = filterDeletedBlocks([a.block], deletedRef.current)[0];
+          if (!kept || !kept.strokes.length) active.current = null;
+          else a.block = kept;
+          merge([]);
+          const deletion: HandwritingDeletion = { kind: "strokes", targets };
+          chain.current = chain.current.then(async () => {
+            try {
+              await deleteHandwriting(id, deletion);
+              setError("");
+            } catch {
+              setError("Handwriting couldn't be erased. Close and reopen the note to see the saved writing.");
+            }
+          });
+          redraw((n) => n + 1);
+          return;
+        }
+      }
       a.block = makeBlock(a.block, [...a.block.strokes, encodeStroke(simplify(points))]);
       persist(a.block);
     }
@@ -295,7 +386,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     if (event.pointerType === "pen" && a?.pointer === event.pointerId) pencilAt.current = performance.now();
     if (!a || a.pointer !== event.pointerId) return;
     event.stopPropagation();
-    finishStroke();
+    finishStroke(event.type !== "pointercancel");
   }
 
   function downAny(event: ReactPointerEvent<HTMLDivElement>) {
@@ -550,7 +641,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
         ) : null}
         {previous.length ? (
           <div className="note-ink-below" data-testid="note-ink">
-            {previous.map((b) => <div className="note-ink-block" key={b.id}><NoteInkDrawing ink={b} /></div>)}
+            {previous.map((b) => <div className="note-ink-block" key={b.id} data-ink-block={b.id}><NoteInkDrawing ink={b} /></div>)}
             <NoteInkStatus id={id} blocks={reader ? previous : blocks} />
           </div>
         ) : null}

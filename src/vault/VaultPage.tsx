@@ -11,8 +11,9 @@ import { fileUrl } from "./images";
 import { useScrollLock } from "../shell/sheet";
 import { NoteSheet } from "../shell/NoteSheet";
 import { SavedNoteInk } from "../notes/NoteComposer";
+import { DeleteHandwriting } from "./DeleteHandwriting";
 import { useCommentEditor } from "../notes/useCommentEditor";
-import { COMMENT_CHANGED, saveComment, type CommentChange } from "../notes/comments";
+import { COMMENT_CHANGED, deleteHandwriting, saveComment, type CommentChange, type HandwritingDeletion } from "../notes/comments";
 import { appendNoteText } from "../../shared/noteInk";
 import { VoicePlayer as NoteVoicePlayer } from "../voice/Voice";
 import { isIPad } from "../device";
@@ -438,6 +439,25 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
+  async function removeHandwriting(id: string, target: HandwritingDeletion) {
+    const next = await deleteHandwriting(id, target);
+    if (!next) return;
+    linkWorldChanged();
+    setItems((rows) => rows?.map((row) => (row.id === id ? next : row)) || rows);
+  }
+  function noteInkDelete(item: Highlight) {
+    const count = item.noteInk?.length || 0;
+    return (blockId: string, index: number) => (
+      <DeleteHandwriting
+        key={blockId}
+        label={count > 1 ? "Delete handwriting " + (index + 1) : "Delete handwriting"}
+        onDelete={() => removeHandwriting(item.id, { kind: "note", blockId })} />
+    );
+  }
+  function legacyInkDelete(item: Highlight) {
+    return <DeleteHandwriting label="Delete page handwriting" testId="delete-legacy-ink" onDelete={() => removeHandwriting(item.id, { kind: "legacy" })} />;
+  }
+
   async function remove(item: Highlight) {
     await deleteHighlight(item.id);
     setItems((rows) => rows?.filter((row) => row.id !== item.id) || rows);
@@ -619,7 +639,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
-        {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} /></div> : null}
+        {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} renderDelete={noteInkDelete(item)} /></div> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
@@ -634,6 +654,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 <button className="quiet" onClick={() => { setInkEditing(item.id); setInkDraft(item.ink?.text || ""); }}>{item.ink.text ? "Correct" : "Transcribe"}</button>
               </p>
             )}
+            {legacyInkDelete(item)}
           </div>
         ) : null}
         <SuggestedTags item={item} onOpen={openTagPage} />
@@ -1058,7 +1079,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {item.attribution || item.work ? <cite className="card-source" data-testid="detail-source">— {[item.attribution, item.work].filter(Boolean).join(" · ")}</cite> : null}</> : null}
         {item.voice?.transcript && !voiceInComment(item) ? <p className="detail-text">{item.voice.transcript}</p> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
-        {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}</div> : null}
+        {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}{legacyInkDelete(item)}</div> : null}
         {isOneField(item) ? null : (
         <div className="detail-section detail-comment">
           <h3>Comment</h3>
@@ -1075,10 +1096,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               {item.note ? <span className="detail-text">{renderComment(item.note, (text) => text)}</span> : <span className="detail-empty">Add a comment</span>}
             </button>
           )}
-          <SavedNoteInk id={item.id} blocks={item.noteInk} />
+          <SavedNoteInk id={item.id} blocks={item.noteInk} renderDelete={noteInkDelete(item)} />
         </div>
         )}
-        {isOneField(item) ? <SavedNoteInk id={item.id} blocks={item.noteInk} /> : null}
+        {isOneField(item) ? <SavedNoteInk id={item.id} blocks={item.noteInk} renderDelete={noteInkDelete(item)} /> : null}
         <SuggestedTags item={item} onOpen={openTagPage} />
         {item.aiClips?.length ? (
           <div className="detail-section">

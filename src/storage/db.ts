@@ -5,6 +5,7 @@ import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
+import { enforceInkDeletions, mergeInkDeletions, type InkDeletions } from "../../shared/inkDeletion";
 import { trackComment, integrateComment } from "../../shared/commentIntegration";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
@@ -216,6 +217,11 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
         if (union.length && JSON.stringify(row.noteInk) !== JSON.stringify(union)) { row.noteInk = union; changed = true; }
         continue;
       }
+      if (record.kind === "highlight" && name === "inkDeleted" && value) {
+        const deleted = mergeInkDeletions(row.inkDeleted as InkDeletions | undefined, value as InkDeletions);
+        if (JSON.stringify(row.inkDeleted) !== JSON.stringify(deleted)) { row.inkDeleted = deleted; changed = true; }
+        continue;
+      }
       if (mine && mine[1] > t) continue;
       if (value === null || value === undefined) {
         if (name in row) { delete row[name]; changed = true; }
@@ -223,6 +229,11 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
         row[name] = value;
         changed = true;
       }
+    }
+    if (record.kind === "highlight" && row.inkDeleted && !row.purged) {
+      const previousInk = JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.inkDeleted]);
+      enforceInkDeletions(row as never as Highlight);
+      if (previousInk !== JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.inkDeleted])) changed = true;
     }
     if (!changed) continue;
     await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "margins", "pages", "questions", "outbox"], Stores, "readwrite">).put(row as never, key as never);
@@ -362,6 +373,7 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   // Callers hold copies that may predate the history; never let a stale copy erase it.
   if (row.noteHistory === undefined && before?.noteHistory) row.noteHistory = before.noteHistory;
   if (before?.noteInk?.length && !row.purged) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
+  enforceInkDeletions(row, before?.inkDeleted);
   // Suggestions and the reader's decisions have their own transactional writer. Ordinary saves of an older
   // copy of a note (for example from the note composer) must neither erase nor restore them.
   if (before && !row.purged) {
@@ -412,6 +424,7 @@ export async function mutateHighlight(id: string, update: (current: Highlight) =
   }
   const row: Highlight = { ...trackComment(before, { ...changed, id: before.id }, stamp()) };
   if (before.noteInk?.length) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
+  enforceInkDeletions(row, before.inkDeleted);
   if (before && !row.deleted) {
     const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
     if (history !== row.noteHistory && JSON.stringify(history) !== JSON.stringify(row.noteHistory)) row.noteHistory = history;
