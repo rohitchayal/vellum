@@ -16,7 +16,8 @@ import { mountMail } from "./mail";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
-import { EmbedWorker, VectorStore, mountMeaning } from "./meaning";
+import { EmbedWorker, VectorStore, mountMeaning, MODEL as EMBED_MODEL_NAME, DIMS as EMBED_DIMS_COUNT } from "./meaning";
+import { TagSuggestionWorker } from "./tagSuggestions";
 import { companionResponse, keySource, MODEL, ocrResponse, routeFor, scanImage, scanMarks, summaryResponse, transcribeAudio, VOICE_MAX_BYTES, warm } from "./gemini";
 
 /** Requests per minute per IP across the API (VELLUM_RATE_LIMIT, default 30). */
@@ -70,9 +71,15 @@ mountMail(app, store);
 // Search by meaning: vectors for every Vault entry, made in the background whenever notes change (and once at start-up, which is the backfill).
 const vectors = store && process.env.VELLUM_EMBED !== "0" ? new VectorStore(process.env.VELLUM_DATA_DIR!) : null;
 const embedder = store && vectors ? new EmbedWorker(store, vectors) : null;
+// Hashtag suggestions use the stored vectors; one worker serves every synced device.
+const tagSuggester = store && vectors ? new TagSuggestionWorker(store, vectors, null, true, EMBED_MODEL_NAME + ":" + EMBED_DIMS_COUNT) : null;
 if (store && embedder) {
-  store.onChange = () => embedder.poke();
+  store.onChange = () => { embedder.poke(); tagSuggester?.poke(); };
   embedder.poke(Number(process.env.VELLUM_EMBED_START_MS ?? 8000));
+  if (tagSuggester) {
+    embedder.onDone = () => tagSuggester.poke(1000);
+    tagSuggester.poke(Number(process.env.VELLUM_EMBED_START_MS ?? 8000) + 1000);
+  }
 }
 mountMeaning(app, vectors, embedder);
 

@@ -8,6 +8,7 @@ import "@fontsource-variable/outfit/wght.css";
 import "@fontsource-variable/newsreader/wght-italic.css";
 import { App } from "./App";
 import "./app.css";
+import "./vault/suggested-tags.css";
 import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
 import { watchForUpdates } from "./update";

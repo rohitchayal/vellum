@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { youtubeId, youtubeUrlIn } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
-import { getPage, listAllHighlights, listPages, putHighlight, putPage, renameTagPage, type BookRecord, type Highlight } from "../storage/db";
+import { getPage, listAllHighlights, listPages, putHighlight, putPage, renameTagPage, resolveTagSuggestion, updateHighlightTags, type BookRecord, type Highlight } from "../storage/db";
 import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
-import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTag, removePageTag, tagPageFileName, tagPageMarkdown, type PageEntry, type PageRecord } from "../../shared/tagPages";
+import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTagPreservingText, removePageTag, tagPageFileName, tagPageMarkdown, type PageEntry, type PageRecord } from "../../shared/tagPages";
 import { saveFile } from "./exportVault";
-import { useMeaning } from "./meaning";
+import { SuggestionEditor } from "./SuggestedTags";
+import { establishedTags, isSuggestedPage, pendingTags } from "../../shared/tagSuggestions";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { SyncStatus } from "../sync/SyncStatus";
 
@@ -23,18 +24,16 @@ export function openTagPage(name: string) {
 }
 
 const SAVE_MS = 600;
-/** AI matches shown at most (they are hints, not a feed). */
-const AI_MAX = 6;
 
 export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; books: BookRecord[] | null; onBack: () => void; onOpenVideo?: (id: string) => void }) {
   const key = pageKey(name);
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [page, setPage] = useState<PageRecord | null>(null);
+  const [pages, setPages] = useState<PageRecord[]>([]);
+  const [suggestionEdit, setSuggestionEdit] = useState<{ id: string; tag: string } | null>(null);
   const [focus, setFocus] = useState<{ id: string; caret: number } | null>(null);
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
-  /** Cards unlinked here this visit: they stay in Unlinked (to link back) even if nothing else matches them. */
-  const [released, setReleased] = useState<string[]>([]);
   const [showHidden, setShowHidden] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportToast, setExportToast] = useState("");
@@ -43,7 +42,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const [renameToast, setRenameToast] = useState("");
   const renameRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (renaming) { renameRef.current?.focus(); renameRef.current?.select(); } }, [renaming]);
-  useEffect(() => { setRenaming(false); }, [key]);
+  useEffect(() => { setRenaming(false); setSuggestionEdit(null); }, [key]);
   useEffect(() => {
     if (!renameToast) return;
     const t = window.setTimeout(() => setRenameToast(""), 3200);
@@ -70,8 +69,9 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const timer = useRef(0);
 
   const load = async () => {
-    const [rows, stored] = await Promise.all([listAllHighlights(), getPage(pageId(key))]);
+    const [rows, stored, allStored] = await Promise.all([listAllHighlights(), getPage(pageId(key)), listPages()]);
     setItems(rows);
+    setPages(allStored);
     if (!dirty.current) setPage(stored && !stored.deleted ? stored : newPage(name));
   };
   useEffect(() => {
@@ -128,13 +128,14 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     if (JSON.stringify(pruned ?? null) !== JSON.stringify(page.dismissed ?? null)) change(page.body, page.hidden, true, pruned || []);
   }, [page, items, linked]);
 
-  const mentions = useMemo(() => (items ? keywordMentions(items, page?.name || name, linked) : []), [items, linked, page?.name]);
-  const candidates = useMemo(() => {
-    const skip = new Set(mentions);
-    return new Map((items || []).filter((item) => !linked.has(item.id) && !skip.has(item.id)).map((item) => [item.id, item]));
-  }, [items, linked, mentions]);
-  const meaning = useMeaning(key.replace(/-/g, " "), candidates);
-  const aiMatches = meaning.matches.slice(0, AI_MAX);
+  const mentions = useMemo(() => (items ? keywordMentions(items.filter((item) => !item.purged), page?.name || name, linked) : []), [items, linked, page?.name]);
+  const suggested = useMemo(() => (items || []).filter((item) => !linked.has(item.id) && pendingTags(item).some((row) => row.tag === key)), [items, linked, key]);
+  const suggestedIds = useMemo(() => new Set(suggested.map((item) => item.id)), [suggested]);
+  const existingTags = useMemo(() => {
+    const values = establishedTags(items || [], page ? [...pages.filter((p) => p.key !== key), page] : pages);
+    return [...values].map(([k, n]) => ({ key: k, name: n })).sort((a, b) => Number(b.key === key) - Number(a.key === key) || a.key.localeCompare(b.key));
+  }, [items, pages, page, key]);
+  const suggestedTitle = isSuggestedPage(key, items || [], page ? [page] : []);
 
   /** Change the page: shown at once, stored after a short pause (the order on screen is what gets kept). */
   function change(next: PageEntry[], hidden = page?.hidden, now = true, dismissed = page?.dismissed) {
@@ -155,23 +156,49 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     return next;
   }
 
+  function rememberNote(note: Highlight) {
+    linkWorldChanged();
+    setItems((rows) => rows?.map((row) => (row.id === note.id ? note : row)) || rows);
+  }
+
+  async function resolve(item: Highlight, original: string, action: "confirm" | "remove", chosen = original): Promise<boolean> {
+    flush();
+    const note = await resolveTagSuggestion(item.id, original, action, chosen);
+    if (!note || pendingTags(note).some((row) => row.tag === original)) return false;
+    rememberNote(note);
+    setSuggestionEdit(null);
+    await load();
+    return true;
+  }
+
   async function link(item: Highlight) {
     if (!page) return;
+    if (pendingTags(item).some((row) => row.tag === key)) {
+      await resolve(item, key, "confirm");
+      return;
+    }
     const after = linkInto({ ...page, body: entries }, item.id);
-    // The hashtag in the text is the only tag: write #<page> at the end of the comment (or the note text).
-    const note = await patchNote(item, appendPageTag(item, key));
-    // The note now carries the page; place its card after the last block.
-    setItems((rows) => rows?.map((row) => (row.id === note.id ? note : row)) || rows);
+    const note = await updateHighlightTags(item.id, (current) => {
+      const next = appendPageTagPreservingText(current, key);
+      return { note: next.note, text: next.text, tags: next.tags };
+    }, key);
+    if (!note) return;
+    rememberNote(note);
     change(after.body, after.hidden);
   }
 
   async function unlink(item: Highlight) {
     if (!page) return;
     // Take the hashtag out of his words; only if it survives elsewhere (a book passage) fall back to hiding the card.
-    const removed = removePageTag(item, key);
-    const after = unlinkFrom({ ...page, body: entries }, item.id, removed.stillCarried);
-    await patchNote(item, removed.patch);
-    setReleased((ids) => [item.id, ...ids.filter((id) => id !== item.id)]);
+    let stillCarried = false;
+    const note = await updateHighlightTags(item.id, (current) => {
+      const removed = removePageTag(current, key);
+      stillCarried = removed.stillCarried;
+      return removed.patch;
+    }, key);
+    if (!note) return;
+    const after = unlinkFrom({ ...page, body: entries }, item.id, stillCarried);
+    rememberNote(note);
     change(after.body, after.hidden, true, after.dismissed);
   }
 
@@ -223,37 +250,28 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     // A span, not a button: a tag wraps with the sentence instead of becoming a centred box.
     : <span key={i} role="button" tabIndex={0} className={(part.kind === "tag" ? "inline-tag" : "inline-link") + " tp-ref"} data-testid="page-ref" onClick={(event) => { event.stopPropagation(); flush(); openTagPage(part.value); }} onKeyDown={(event) => { if (event.key === "Enter") { event.stopPropagation(); flush(); openTagPage(part.value); } }}>{part.kind === "tag" ? part.text : part.value}</span>);
 
-  function card(item: Highlight, mode: "linked" | "mention" | "ai" | "released" | "dismissed") {
+  function card(item: Highlight, mode: "linked" | "mention" | "ai" | "dismissed") {
     const oneField = isOneField(item);
     const body = item.kind === "voice" ? item.voice?.transcript || item.text : item.text;
     const comment = oneField ? "" : item.note || "";
     return (
-      <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : mode === "dismissed" ? "hidden-card" : "unlinked-card"} data-card={item.id}>
+      <article key={item.id} className={"tp-card " + mode} data-testid={mode === "linked" ? "page-card" : mode === "dismissed" ? "hidden-card" : mode === "ai" ? "suggested-card" : "unlinked-card"} data-card={item.id}>
         <div className="tp-card-head">
           <span className="tp-head-text">
             <span className="tp-source">{sourceOf(item)}</span>
-            {mode === "ai" || mode === "mention" ? (
-              <span className="tp-why">
-                {mode === "ai"
-                  ? <span className="tp-ai" data-testid="ai-marker" title="Close in meaning to this page, found by AI">Similar meaning</span>
-                  : <span className="tp-mention" data-testid="mention-marker">Says #{title}</span>}
-              </span>
-            ) : null}
           </span>
           {mode === "dismissed" ? (
             <button type="button" className="tp-show" data-testid="show-again" aria-label="Show again in Unlinked" onClick={() => showAgain(item)}>Show again</button>
           ) : mode === "linked" ? null : (
             <button type="button" className="tp-dismiss" data-testid="dismiss" aria-label="Not for this page" title="Not for this page"
-              onClick={() => dismissCard(item)}>
+              onClick={() => { if (mode === "ai") void resolve(item, key, "remove"); else dismissCard(item); }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.2A9.6 9.6 0 0 1 12 5c5 0 9 4.5 9.8 6.2a1.8 1.8 0 0 1 0 1.6 15 15 0 0 1-2.6 3.3" /><path d="M6.6 6.7A14.6 14.6 0 0 0 2.2 11.2a1.8 1.8 0 0 0 0 1.6C3 14.5 7 19 12 19a9.4 9.4 0 0 0 5.4-1.7" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
             </button>
           )}
           {mode === "dismissed" ? null : <button type="button" className={mode === "linked" ? "tp-chain on" : "tp-chain"} data-testid={mode === "linked" ? "unlink" : "link"}
             aria-label={mode === "linked" ? "Unlink from this page" : "Link to this page"} title={mode === "linked" ? "Unlink (the note stays in your Vault)" : "Link to this page"}
             onClick={() => void (mode === "linked" ? unlink(item) : link(item))}>
-            {mode === "linked"
-              ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /><path d="M4 4l16 16" /></svg>
-              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>}
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />{mode === "linked" ? <path d="m3 3 18 18" /> : null}</svg>
           </button>}
         </div>
         {/* A YouTube link plays here as a video block, with the note under it, as in the Inbox. */}
@@ -271,6 +289,25 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
             {oneField ? parts(item.text) : comment ? parts(comment) : "Add a comment"}
           </div>
         )}
+        {pendingTags(item).length ? (
+          <div className="hs-tags hs-page-tags">
+            {pendingTags(item).map((suggestion) => (
+              <Fragment key={suggestion.tag}>
+                {suggestionEdit?.id === item.id && suggestionEdit.tag === suggestion.tag ? null : (
+                  <button type="button" className="hs-suggested" data-testid="suggested-tag"
+                    aria-label={"Review suggested hashtag #" + suggestion.tag}
+                    onClick={() => setSuggestionEdit({ id: item.id, tag: suggestion.tag })}>#{suggestion.tag}</button>
+                )}
+                {suggestionEdit?.id === item.id && suggestionEdit.tag === suggestion.tag ? (
+                  <SuggestionEditor original={suggestion.tag} existing={existingTags}
+                    onConfirm={(chosen) => resolve(item, suggestion.tag, "confirm", chosen)}
+                    onRemove={() => resolve(item, suggestion.tag, "remove")}
+                    onCancel={() => setSuggestionEdit(null)} />
+                ) : null}
+              </Fragment>
+            ))}
+          </div>
+        ) : null}
       </article>
     );
   }
@@ -278,12 +315,8 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const title = page?.name || name;
   const hidden = page && items ? hiddenIds(items, page, linked) : [];
   const gone = new Set(hidden);
-  const listed = new Set([...mentions, ...aiMatches.map((row) => row.id)]);
-  const unlinkedRows = [
-    ...released.filter((id) => !linked.has(id) && !listed.has(id)).map((id) => ({ id, mode: "released" as const })),
-    ...mentions.map((id) => ({ id, mode: "mention" as const })),
-    ...aiMatches.map((row) => ({ id: row.id, mode: "ai" as const })),
-  ].filter((row) => !gone.has(row.id));
+  // Each highlight appears once: Linked, then Suggested, then plain-word matches in Unlinked.
+  const unlinkedRows = mentions.filter((id) => !gone.has(id) && !suggestedIds.has(id)).map((id) => ({ id, mode: "mention" as const }));
   const buildExport = () => tagPageMarkdown({
     name: title,
     entries: shown,
@@ -328,6 +361,8 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     setExportToast("Exported " + fname);
   };
 
+  const linkedHeading = <h2 className="hs-heading" data-testid="linked-heading">Linked <span className="tp-count">{linked.size}</span></h2>;
+
   return (
     <div className="app tag-page" data-testid="tag-page">
       <header className="bar tp-head">
@@ -357,9 +392,9 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
               <button type="button" className="tp-rename-cancel" data-testid="tag-rename-cancel" onClick={() => setRenaming(false)}>Cancel</button>
             </form>
           ) : (
-            <h1 className="brand tp-title"><button type="button" className="tp-title-btn" data-testid="tag-title" title="Rename this page" aria-label={"#" + title + ", rename"} onClick={() => { setRenameDraft(title); setRenaming(true); }}><span className="tp-hash" aria-hidden="true">#</span>{title}</button></h1>
+            <h1 className={"brand tp-title" + (suggestedTitle ? " hs-suggested-title" : "")}><button type="button" className="tp-title-btn" data-testid="tag-title" title="Rename this page" aria-label={"#" + title + ", rename"} onClick={() => { setRenameDraft(title); setRenaming(true); }}><span className="tp-hash" aria-hidden="true">#</span>{title}</button></h1>
           )}
-          <div className="count">{linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
+          <div className="count">{suggestedTitle ? "Suggested hashtag · " + suggested.length + " suggested" : linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
         </div>
       </header>
       {exportToast ? <div className="tp-toast" role="status" data-testid="tag-export-toast">{exportToast}</div> : null}
@@ -367,27 +402,39 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
       <main className="tp-main">
         {page && items ? (
           <>
-            <section className="tp-body" aria-label="Page">
+            <section className={"tp-body" + (shown[0]?.t === "b" && !shown[0].text && shown.every((e, i) => i === 0 || e.t === "n") ? " hs-empty-writing" : "")} aria-label="Page">
               {shown.map((entry) => {
-                if (entry.t === "n") { const item = byId.get(entry.id); return item ? card(item, "linked") : null; }
+                if (entry.t === "n") {
+                  const item = byId.get(entry.id);
+                  if (!item) return null;
+                  const first = shown.find((row) => row.t === "n" && byId.has(row.id));
+                  return first?.id === entry.id ? <Fragment key={"linked-" + entry.id}>{linkedHeading}{card(item, "linked")}</Fragment> : card(item, "linked");
+                }
                 return <Block key={entry.id} entry={entry} placeholder={"Write about " + title + "…"} focus={focus?.id === entry.id ? focus.caret : null} onFocused={() => setFocus(null)}
                   render={parts}
                   onText={(text) => change(shown.map((row) => (row.t === "b" && row.id === entry.id ? { ...row, text } : row)), page.hidden, false)}
                   onKey={(event) => onBlockKey(event, entry)} />;
               })}
               <button type="button" className="tp-add" data-testid="add-block" onClick={addBlockAtEnd}>+ Write</button>
+              {!linked.size ? <>{linkedHeading}<p className="note hs-empty">No confirmed highlights yet.</p></> : null}
             </section>
             <section className="tp-unlinked" aria-label="Unlinked" data-testid="unlinked">
-              <h2>Unlinked <span className="tp-count">{unlinkedRows.length || ""}</span></h2>
+              <h2 className="hs-heading">Unlinked <span className="tp-count">{unlinkedRows.length}</span></h2>
               {unlinkedRows.length ? unlinkedRows.map((row) => { const item = byId.get(row.id); return item ? card(item, row.mode) : null; })
-                : <p className="note">{meaning.state === "waiting" ? "Looking for related notes…" : "No other notes mention " + title + "."}</p>}
-              {meaning.state === "offline" ? <p className="note">AI matches need a connection.</p> : null}
+                : <p className="note hs-empty">No other notes mention {title}.</p>}
               {hidden.length ? (
                 <div className="tp-hidden">
                   <button type="button" className="tp-hidden-toggle" data-testid="hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden((value) => !value)}>{hidden.length} hidden {showHidden ? "▴" : "▾"}</button>
                   {showHidden ? hidden.map((id) => { const item = byId.get(id); return item ? card(item, "dismissed") : null; }) : null}
                 </div>
               ) : null}
+            </section>
+            <section className="tp-unlinked hs-section" aria-label="Suggested" data-testid="suggested">
+              <h2 className="hs-heading hs-suggested-heading">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" /></svg>
+                Suggested <span className="tp-count">{suggested.length}</span>
+              </h2>
+              {suggested.length ? suggested.map((item) => card(item, "ai")) : <p className="note hs-empty">No suggested highlights for this page.</p>}
             </section>
           </>
         ) : <p className="note">Opening…</p>}
@@ -466,8 +513,8 @@ export function PagesList({ onBack, onOpen }: { onBack: () => void; onOpen: (nam
         <ul className="tp-pages">
           {list.map((row) => (
             <li key={row.key}><button type="button" data-testid="page-row" onClick={() => onOpen(row.name)}>
-              <span className="tp-page-name"><span className="tp-hash" aria-hidden="true">#</span>{row.name}</span>
-              <span className="tp-page-meta">{[row.notes ? (row.notes === 1 ? "1 note" : row.notes + " notes") : "", row.written ? "written" : ""].filter(Boolean).join(" · ")}</span>
+              <span className={"tp-page-name" + (row.suggested && !row.notes && !row.written ? " hs-list-suggested" : "")}><span className="tp-hash" aria-hidden="true">#</span>{row.name}</span>
+              <span className="tp-page-meta">{[row.notes ? (row.notes === 1 ? "1 note" : row.notes + " notes") : "", row.written ? "written" : "", row.suggested ? row.suggested + " suggested" : ""].filter(Boolean).join(" · ")}</span>
             </button></li>
           ))}
         </ul>

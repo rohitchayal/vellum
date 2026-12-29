@@ -4,6 +4,7 @@
  * on a page is only a reference to one. Pure helpers, for tests.
  */
 import { linksOf } from "./links";
+import type { SuggestedTag, TagCluster } from "./tagSuggestions";
 import { isOneField, tagsOf, writing } from "./vault";
 
 /** One paragraph of writing, or a reference to a Vault note. */
@@ -19,6 +20,10 @@ export type PageRecord = {
   body: PageEntry[];
   /** Notes unlinked by hand whose own text still carries the tag (their text is never edited for them). */
   hidden?: string[];
+  /** The page was proposed as a new hashtag; its title stays italic until the first confirmation. */
+  suggestedTag?: boolean;
+  /** Named groups of highlights pointing at this page. Stored once so a cluster keeps its name. */
+  tagClusters?: TagCluster[];
   /** Notes marked "Not for this page" from its Unlinked section: never shown there again on this page (per page only). */
   dismissed?: string[];
   createdAt: number;
@@ -141,10 +146,10 @@ export function keywordMentions(items: Note[], name: string, linked: Set<string>
   return items.filter((item) => !item.deleted && !linked.has(item.id) && re.test(plainText(item))).map((item) => item.id);
 }
 
-export type PageSummary = { key: string; name: string; notes: number; written: boolean; updatedAt: number };
+export type PageSummary = { key: string; name: string; notes: number; written: boolean; updatedAt: number; suggested?: number };
 
 /** Every page there is: named by a note, or written on. Most used first. */
-export function allPages(items: (Note & { updatedAt?: number; createdAt?: number })[], records: PageRecord[]): PageSummary[] {
+export function allPages(items: (Note & { updatedAt?: number; createdAt?: number; purged?: boolean; suggestedTags?: SuggestedTag[]; handledTagSuggestions?: string[] })[], records: PageRecord[]): PageSummary[] {
   const map = new Map<string, PageSummary>();
   for (const item of items) {
     if (item.deleted) continue;
@@ -177,6 +182,23 @@ export function allPages(items: (Note & { updatedAt?: number; createdAt?: number
     row.written = written;
     row.updatedAt = Math.max(row.updatedAt, page.updatedAt || 0);
     if (row.written || row.notes) map.set(page.key, row);
+  }
+  for (const item of items) {
+    if (item.deleted || item.purged || !Array.isArray(item.suggestedTags)) continue;
+    const carried = noteRefs(item);
+    const handled = new Set((item.handledTagSuggestions || []).map(pageKey));
+    const seen = new Set<string>();
+    for (const suggestion of item.suggestedTags) {
+      if (!suggestion || typeof suggestion.tag !== "string") continue;
+      const key = pageKey(suggestion.tag);
+      if (!key || carried.has(key) || handled.has(key) || seen.has(key)) continue;
+      if (seen.size >= 2) break;
+      seen.add(key);
+      const record = records.find((page) => !page.deleted && page.key === key);
+      const row = map.get(key) || { key, name: record?.name || key, notes: 0, written: false, updatedAt: 0 };
+      row.suggested = (row.suggested || 0) + 1;
+      map.set(key, row);
+    }
   }
   return [...map.values()].sort((a, b) => b.notes - a.notes || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
 }
@@ -263,6 +285,21 @@ export function appendPageTag<T extends Written>(item: T, key: string): T {
   // On its own last line, so unlinking can tell it from a circled word tagged inside a sentence.
   const next = carriesPage(before, key) ? before : before ? before + "\n#" + key : "#" + key;
   return { ...item, [field]: next, tags: undefined };
+}
+
+/** Tag-page linking that appends to the original writing without trimming or changing any of it. */
+export function appendPageTagPreservingText<T extends Written>(item: T, key: string): T {
+  let next: T = { ...item };
+  const legacy = (item.tags || []).filter((tag) => typeof tag === "string" && pageKey(tag)).map(pageKey);
+  for (const tag of [...legacy, key]) {
+    if (carriesPage(next[tagTarget(next)], tag)) continue;
+    if (tag !== key && (carriesPage(next.ink?.text, tag) || carriesPage(next.voice?.transcript, tag))) continue;
+    if (tag === key && noteRefs(next as Note).has(key) && !legacy.length) continue;
+    const field = tagTarget(next);
+    const before = next[field] || "";
+    next = { ...next, [field]: before ? before + (before.endsWith("\n") ? "" : "\n") + "#" + tag : "#" + tag };
+  }
+  return { ...next, tags: undefined };
 }
 
 /**
@@ -477,7 +514,8 @@ export function renamePageRecords(old: PageRecord | undefined, target: PageRecor
     const body = [...renamePageBody(target.body, oldKey, name), ...sourceBody.filter((entry) => !seen.has(entry.t + ":" + entry.id))];
     const hidden = [...new Set([...(target.hidden || []), ...(source.hidden || [])])];
     const dismissed = [...new Set([...(target.dismissed || []), ...(source.dismissed || [])])];
-    return { next: { ...target, body, hidden: hidden.length ? hidden : undefined, dismissed: dismissed.length ? dismissed : undefined, updatedAt: now }, tombstone, merged: true };
+    const clusters = [...(target.tagClusters || []), ...(source.tagClusters || []).filter((c) => !(target.tagClusters || []).some((t) => t.id === c.id))];
+    return { next: { ...target, ...(clusters.length ? { tagClusters: clusters } : {}), body, hidden: hidden.length ? hidden : undefined, dismissed: dismissed.length ? dismissed : undefined, updatedAt: now }, tombstone, merged: true };
   }
   return { next: { ...source, id: pageId(key), name, key, body: sourceBody, createdAt: target?.createdAt ?? source.createdAt, updatedAt: now, deleted: undefined }, tombstone, merged: false };
 }
