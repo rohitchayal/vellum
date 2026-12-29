@@ -105,14 +105,16 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
 .pop .note-composer.compact textarea.pop-comment { width: 100%; padding: 12px 58px 12px 14px; box-sizing: border-box; }
 .note-composer.compact .note-field-scroll { max-height: none; }
 
-.note-composer .note-mic {
+.note-composer .note-mic,
+.pop .note-composer .note-mic.recording {
   position: absolute; right: 8px; top: 8px; width: 48px; height: 48px;
-  padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
-  background: var(--fg); color: var(--card); cursor: pointer; z-index: 3;
+  padding: 0; border: 0; border-radius: 0; display: grid; place-items: center;
+  background: transparent; box-shadow: none;
+  color: color-mix(in srgb, #a08a74 65%, var(--muted));
+  cursor: pointer; z-index: 3;
+  -webkit-tap-highlight-color: transparent;
 }
-.note-composer.compact .note-mic { width: 40px; height: 40px; }
 .note-composer .note-mic svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.note-composer .note-mic.recording { background: #a3372a; color: #fff; }
 .note-composer .note-mic:disabled { opacity: .55; cursor: default; }
 .note-dictation-status, .note-save-error {
   flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
@@ -185,15 +187,26 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
 /* Recording controls sit at the top of the field, close to the title and away from the keyboard. */
 .note-dictation-status.active {
   order: -1; flex-wrap: nowrap; justify-content: space-between; gap: 8px;
-  padding: 8px 10px 8px 14px; border-top: 0; border-bottom: 1px solid var(--line);
-  color: var(--read); font-size: 14px;
+  min-height: 48px; box-sizing: border-box; padding: 4px 10px 4px 16px;
+  border-top: 0; border-bottom: 1px solid color-mix(in srgb, var(--read) 9%, transparent);
+  color: var(--read);
 }
-.note-listening { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
-.note-dictation-status.active button {
-  flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
-  border-radius: 22px; background: var(--card); color: var(--read);
-  font: 500 14px/1 Outfit, sans-serif; text-decoration: none;
+.note-listening { display: flex; align-items: center; gap: 9px; min-width: 0; margin-right: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
+.note-listening .note-rec-dot { flex: none; box-shadow: 0 0 0 4px rgba(211, 65, 56, .13); background: #d34138; }
+.pop .note-dictation-status.active button {
+  position: relative; flex: none; display: grid; place-items: center;
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px; margin: 2px; padding: 0;
+  border: 0; border-radius: 50%; text-decoration: none; cursor: pointer;
+  background: color-mix(in srgb, #a08a74 18%, var(--card));
+  color: color-mix(in srgb, #8f7965 60%, var(--muted));
+  box-shadow: none; -webkit-tap-highlight-color: transparent;
 }
-.note-dictation-status.active .note-dictation-stop { background: #a3372a; border-color: #a3372a; color: #fff; }
-.note-dictation-status.active button:disabled { opacity: .55; }
+/* Extend the touch area without making the recording bar taller. */
+.pop .note-dictation-status.active button::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+.pop .note-dictation-status.active button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pop .note-dictation-status.active .note-dictation-stop { background: #d34138; color: #fff; }
+.pop .note-dictation-status.active button:disabled { opacity: .55; }
+
 .pop .pop-composer.note-composer:has(.note-dictation-status.active) .note-mic { display: none; }
+
+.pop.note-sheet.note-card[data-dictation-compact] .note-quote { display: none; }

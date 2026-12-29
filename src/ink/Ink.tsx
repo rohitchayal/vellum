@@ -1,4 +1,5 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { isIPhone } from "../device";
 import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 
 export type InkFeed = { begin(x: number, y: number, pressure: number): void; move(x: number, y: number, pressure: number): void; end(): void };
@@ -105,6 +106,7 @@ export const InkSession = forwardRef<InkFeed, {
 
   const feed: InkFeed = {
     begin(x, y, pressure) {
+      if (isIPhone()) return;
       current.current = [[x - anchorRef.current.left, y - anchorRef.current.top, pressure]];
       draw();
     },
@@ -220,6 +222,7 @@ export const InkSession = forwardRef<InkFeed, {
     </div>
   );
 
+  if (isIPhone()) return null;
   if (pad) {
     return (
       <div className="ink-session pad" data-testid="ink-session" data-mode="pad">

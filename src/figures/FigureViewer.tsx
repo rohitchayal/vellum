@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { encodeStroke, simplify, strokePath, type InkPoint } from "../../shared/ink";
 import { boxHeight, COLOURS, distanceTo, FIG_W, MARKER, penWidth, strokesMarkup, type FigureColour, type FigureStroke, type FigureTool } from "../../shared/figures";
 import { notePen, penSeen } from "../ink/Ink";
+import { isIPhone } from "../device";
 
 export type FigureTarget = { id: string; src: string; w: number; h: number; strokes: FigureStroke[]; label?: string };
 type Mode = FigureTool | "eraser";
@@ -41,7 +42,8 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
   const viewRef = useRef(view);
   viewRef.current = view;
   const bh = boxHeight(target.w, target.h);
-  const fingersDraw = !pen && drawMode;
+  const viewOnly = isIPhone();
+  const fingersDraw = !viewOnly && !pen && drawMode;
 
   // Fit the picture to the screen (contain), leaving room for the bars.
   useLayoutEffect(() => {
@@ -61,6 +63,7 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
   }, [target.w, target.h]);
 
   const commit = useCallback((next: FigureStroke[]) => {
+    if (isIPhone()) return;
     const was = strokesRef.current;
     setUndo((stack) => [...stack.slice(-99), was]);
     setRedo([]);
@@ -74,7 +77,7 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); finish(); }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      if (!isIPhone() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) doRedo(); else doUndo();
       }
@@ -137,13 +140,14 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
   }
 
   function startsStroke(event: React.PointerEvent) {
+    if (viewOnly) return false;
     if (event.pointerType === "pen") return true;
     if (event.pointerType === "mouse") return event.button === 0;
     return fingersDraw && pointers.current.size === 1;
   }
 
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.pointerType === "pen" && !pen) { notePen(); setPen(true); }
+    if (!viewOnly && event.pointerType === "pen" && !pen) { notePen(); setPen(true); }
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
     try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* a synthetic or ended pointer */ }
     const touches = [...pointers.current.values()].filter((p) => p.type === "touch");
@@ -243,14 +247,14 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
 
   const committed = useMemo(() => strokesMarkup(strokes), [strokes]);
   const liveColour = mode === "marker" ? MARKER : COLOURS[colour];
-  const hint = pen ? "Pencil draws · fingers move and zoom" : mouseOnly ? "Draw with the mouse · ⌘/Ctrl + scroll to zoom" : drawMode ? "Finger draws · two fingers move and zoom" : "Tap Draw to write with a finger · pinch to zoom";
+  const hint = viewOnly ? "Pinch to zoom" : pen ? "Pencil draws · fingers move and zoom" : mouseOnly ? "Draw with the mouse · ⌘/Ctrl + scroll to zoom" : drawMode ? "Finger draws · two fingers move and zoom" : "Tap Draw to write with a finger · pinch to zoom";
 
   return (
-    <div className="figview" data-testid="figure-viewer" role="dialog" aria-label="Draw on figure" data-mode={mode} data-draw={fingersDraw ? "1" : "0"}>
+    <div className="figview" data-testid="figure-viewer" role="dialog" aria-label={viewOnly ? "Figure" : "Draw on figure"} data-mode={mode} data-draw={fingersDraw ? "1" : "0"}>
       <div className="figview-top">
         <span className="figview-title">{target.label || "Figure"}</span>
         <span className="figview-hint" data-testid="figure-hint">{hint}</span>
-        {!pen && !mouseOnly ? (
+        {!viewOnly && !pen && !mouseOnly ? (
           <button type="button" className={`figview-draw${drawMode ? " on" : ""}`} data-testid="figure-draw" aria-pressed={drawMode} onClick={() => setDrawMode(!drawMode)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z" /><path d="M13.5 6.5l3 3" /></svg>
             <span>{drawMode ? "Drawing" : "Draw"}</span>
@@ -278,7 +282,7 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
         </div>
       </div>
       {flash ? <div className="figview-flash" role="status" data-testid="figure-flash">{flash}</div> : null}
-      <div className="figview-tools" role="toolbar" aria-label="Drawing tools">
+      {!viewOnly ? <div className="figview-tools" role="toolbar" aria-label="Drawing tools">
         <div className="figview-group">
           <Tool label="Pen" id="pen" on={mode === "pen"} onClick={() => setMode("pen")} icon={<path d="M4 20l4-1 10-10-3-3L5 16l-1 4z" />} />
           <Tool label="Marker" id="marker" on={mode === "marker"} onClick={() => setMode("marker")} icon={<><path d="M7 17l-3 3h6l1-1" /><path d="M9 15l7-11 4 3-8 10z" /></>} />
@@ -296,7 +300,7 @@ export function FigureViewer({ target, onDone }: { target: FigureTarget; onDone:
           <Tool label="Redo" id="redo" disabled={!redo.length} onClick={doRedo} icon={<path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" />} />
           <Tool label="Clear" id="clear" disabled={!strokes.length} onClick={clearAll} icon={<><path d="M5 7h14M10 11v6M14 11v6" /><path d="M6 7l1 13h10l1-13M9 7V4h6v3" /></>} />
         </div>
-      </div>
+      </div> : null}
     </div>
   );
 }

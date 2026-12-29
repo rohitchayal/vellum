@@ -7,6 +7,7 @@
 
 import type { Ink } from "./ink";
 import type { NoteInk } from "./noteInk";
+import type { MarginTranscription } from "./inkTranscription";
 import type { SuggestedTag } from "./tagSuggestions";
 
 export type VaultAnswer = { intent: string; label: string; text: string };
@@ -97,6 +98,8 @@ export type VaultItem = {
   aiClips?: AiClip[];
   /** Handwritten note (Apple Pencil), with its recognised text. */
   ink?: Ink;
+  /** Whether existing margin handwriting has been converted to text. Does not change the ink. */
+  marginTranscription?: MarginTranscription;
   /** Handwriting written directly into the comment field. Independent of ink on the page. */
   noteInk?: NoteInk[];
   updatedAt?: number;

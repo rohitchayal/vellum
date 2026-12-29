@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DEMO_GUIDE_ID, ensureDemoBook, resetDemo } from "./seed";
+import { isIPhone } from "../device";
 
 type Props = {
   pathname: string;
@@ -21,6 +22,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
   };
 
   const openMargin = async () => {
+    if (isIPhone()) return;
     if (working) return;
     setWorking(true);
     const timer = window.setTimeout(() => setBusy("margin"), 100);
@@ -69,7 +71,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
       aria-label="Demo tour"
       data-testid="demo-bar"
     >
-      <button
+      {!isIPhone() ? <button
         type="button"
         className={`demo-btn${pathname.startsWith("/read/") && !pathname.includes(DEMO_GUIDE_ID) ? " on" : ""}`}
         data-testid="demo-btn-margin"
@@ -77,7 +79,7 @@ export function DemoBar({ pathname, hasTabs, go }: Props) {
         onClick={() => void openMargin()}
       >
         {busy === "margin" ? "Opening…" : "Margin"}
-      </button>
+      </button> : null}
       <button
         type="button"
         className="demo-btn"

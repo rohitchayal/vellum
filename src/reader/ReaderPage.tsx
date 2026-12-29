@@ -50,7 +50,7 @@ import { MarginToolbar } from "../margins/MarginToolbar";
 import { MarginSetup } from "../margins/MarginSetup";
 import { MARGIN_TEXT, lockedMarginText, marginLayoutId, marginMarkup, type MarginInk, type MarginText } from "../../shared/margins";
 import { decodeStroke } from "../../shared/ink";
-import { isIPad } from "../device";
+import { isIPad, isIPhone } from "../device";
 import { startCurl, type Curl } from "./curl";
 import { turnStyle } from "./turnStyle";
 import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
@@ -230,8 +230,8 @@ export function ReaderPage({
   const article = book.kind === "article";
   // Only on an iPad, and only in books: phones and laptops never widen the margins or lock the text size,
   // even if margin mode was stored on here (the stored value is simply ignored; notes stay in the data).
-  // The demo lets visitors try Margin Mode on phones and in the guide article too.
-  const marginAllowed = DEMO || (!article && isIPad());
+  // The demo lets visitors try Margin Mode on desktop and in the guide article, but never on iPhone.
+  const marginAllowed = !isIPhone() && (DEMO || (!article && isIPad()));
   const [marginOn, setMarginOn] = useState(() => marginAllowed && (readMarginMode() || (DEMO && demoAction === "margin")));
   // Margin mode's text for this book: locked to its notes' layout once it has any; until then the size and spacing
   // chosen for it here (or the original layout), with a choice being tried shown live.
@@ -1028,6 +1028,7 @@ export function ReaderPage({
   }, [ready, article, layoutVersion, marginOn, book.id, spineIndex]);
 
   async function toggleMargin() {
+    if (!marginAllowed) return;
     const next = !marginOn;
     let converted = { created: 0, updated: 0, queuedOcr: 0 };
     if (!next) converted = await convertCurrentMarginInk();
@@ -1683,7 +1684,7 @@ export function ReaderPage({
   async function openMarginNote(note: MarginInk) {
     setHighlightsOpen(false);
     await showChapter(note.spineIndex, 0, performance.now(), settings, note.anchor.start);
-    if (!marginOnRef.current) toggleMargin();
+    if (!marginOnRef.current && marginAllowed) toggleMargin();
   }
 
   /** The Contents list as shown (a book without one lists its files). */
@@ -1839,7 +1840,7 @@ export function ReaderPage({
   async function closeFigure(strokes: FigureTarget["strokes"]) {
     const open = figure;
     setFigure(null);
-    if (!open) return;
+    if (!open || isIPhone()) return;
     const existing = figuresRef.current.get(open.id);
     const same = JSON.stringify(existing && !existing.deleted ? existing.strokes : []) === JSON.stringify(strokes);
     if (same) return;
@@ -2525,7 +2526,7 @@ export function ReaderPage({
     // Apple Pencil on or beside a kept passage starts a handwritten note there.
     // Fingers are untouched: they still select, tap and turn pages.
     doc.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "pen") return;
+      if (event.pointerType !== "pen" || isIPhone()) return;
       if (marginOnRef.current) return;
       notePen();
       // The Pencil on a figure opens it to draw on.
@@ -2622,6 +2623,7 @@ export function ReaderPage({
 
   /** Apple Pencil on a kept passage opens that passage's note card; writing happens only inside the card. */
   function startInk(item: Highlight, anchor: { left: number; top: number }, seed?: InkTarget["seed"], mode: InkTarget["mode"] = "page") {
+    if (isIPhone()) return;
     const frame = frameRef.current;
     if (!frame) return;
     const pending = noteLive.current;
@@ -3658,7 +3660,7 @@ export function ReaderPage({
       {saved ? (
         <div className="pop-kept">
           {suggestNote.list}
-          <NoteComposer key={saved.id} id={saved.id} value={noteDraft} ink={saved.noteInk} legacyInk={saved.ink} card={noteSheet} onInkStart={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = saved.id; setNoteOpen(true); }}>
+          <NoteComposer reader key={saved.id} id={saved.id} value={noteDraft} ink={saved.noteInk} legacyInk={saved.ink} card={noteSheet} onInkStart={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = saved.id; setNoteOpen(true); }}>
             <textarea
               ref={commentRef}
               className="pop-comment"

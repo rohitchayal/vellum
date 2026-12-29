@@ -366,6 +366,8 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   if (before) {
     row.suggestedTags = before.suggestedTags;
     row.handledTagSuggestions = before.handledTagSuggestions;
+    if (before.marginTranscription !== undefined) row.marginTranscription = before.marginTranscription;
+    else delete row.marginTranscription;
   }
   // A comment that is cleared is kept as a version (recoverable from the Bin); one that comes back stops being "cleared".
   if (before && !row.deleted) {

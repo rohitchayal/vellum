@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
-import { isIPad } from "../device";
+import { isIPad, isIPhone } from "../device";
+import { legacyInkConverted, type MarginTranscription } from "../../shared/inkTranscription";
 import { notePen } from "../ink/Ink";
 import { getHighlight, type Highlight } from "../storage/db";
 import { savedVoiceTranscript } from "../../shared/voiceTranscript";
@@ -77,8 +78,10 @@ function makeBlock(previous: NoteInk, strokes: string[]): NoteInk {
 
 const pendingClose = new Map<string, ReturnType<typeof setTimeout>>();
 
-export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkStart }: {
+export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkStart, reader = false }: {
   id: string;
+  /** Reader cards replace converted handwriting with its typed text. The Vault keeps showing the original ink. */
+  reader?: boolean;
   value: string;
   ink?: NoteInk[];
   /** Existing margin or page handwriting, displayed read-only and stored where it always was. */
@@ -87,13 +90,18 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
   children: ReactNode;
   onInkStart?: () => void;
 }) {
-  const pencil = isIPad();
+  const pencil = isIPad() && !isIPhone();
+  const phoneReader = reader && isIPhone();
   const voiceItem = useSavedVoice(id);
   const voiceText = savedVoiceTranscript(voiceItem, value);
   const hasVoice = Boolean(voiceText);
 
 
-  const hasLegacy = Boolean(legacyInk?.strokes.length && inkBounds(legacyInk));
+  const legacyStatus = useLegacyInkStatus(id, reader ? legacyInk : undefined, voiceItem);
+  const hasLegacy = Boolean(legacyInk?.strokes.length && inkBounds(legacyInk)) && !phoneReader &&
+    (!reader || (legacyStatus.loaded && !legacyStatus.converted));
+  const legacyText = reader && legacyStatus.loaded && legacyStatus.converted ? separateLegacyText(legacyInk, voiceItem, value) : "";
+  const hasSeparateText = Boolean(savedVoiceTranscript(voiceItem, value) || legacyText);
   const pencilAt = useRef(-1e9);
   const finger = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -179,7 +187,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     let a = active.current;
     if (a && blocksRef.current.find((b) => b.id === a!.id)?.closed) a = null;
     if (!a) {
-      const overlay = !valueRef.current.trim() && blocksRef.current.length === 0 && !hasLegacy && !hasVoice;
+      const overlay = !valueRef.current.trim() && !blocksRef.current.some((b) => !reader || !b.transcribed) && !hasLegacy && !hasSeparateText;
       const blockId = crypto.randomUUID();
       a = { id: blockId, points: [], overlay, mapped: null, block: { id: blockId, w: 0, h: 0, strokes: [], createdAt: Date.now() }, originX: 0, originY: 0 };
       active.current = a;
@@ -265,15 +273,21 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     }
   }
 
-  const a = active.current;
+  const current = active.current;
+  const activeTranscribed = Boolean(reader && current && blocks.find((b) => b.id === current.id)?.transcribed);
+  const a = activeTranscribed ? null : current;
   const overlay = Boolean(a?.overlay && !value.trim());
+  const shownCount = phoneReader ? 0 : blocks.filter((b) => !reader || !b.transcribed).length;
+  // On iPad, converted handwriting leaves free writing space directly below the typed text.
+  const shownBlocks = shownCount > 0 || (reader && pencil && !phoneReader &&
+    (blocks.length > 0 || Boolean(legacyInk?.strokes.length)) && Boolean(value.trim()));
 
   useLayoutEffect(() => {
     const container = scroll.current;
     if (!container || !card) return;
     const ta = container.querySelector("textarea");
     if (!ta) return;
-    if (!((blocks.length || hasLegacy || hasVoice) && !overlay)) {
+    if (!((shownBlocks || hasLegacy || hasSeparateText) && !overlay)) {
       ta.style.removeProperty("--note-comment-height");
       return;
     }
@@ -293,7 +307,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
       observer?.disconnect();
       document.fonts?.removeEventListener("loadingdone", fit);
     };
-  }, [blocks.length, hasLegacy, hasVoice, value, card, overlay]);
+  }, [shownBlocks, hasLegacy, hasSeparateText, value, card, overlay]);
 
   const latest = useRef({ finishStroke, closeWriting });
   latest.current = { finishStroke, closeWriting };
@@ -372,9 +386,9 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
     wasCard.current = card;
   }, [card]);
 
-  const stacked = (blocks.length > 0 || hasLegacy || hasVoice) && !overlay;
-  const previous = overlay ? [] : blocks.filter((b) => b.id !== a?.id);
-  const showLower = pencil && !overlay && (hasLegacy || hasVoice || blocks.length > 0 || Boolean(value.trim()));
+  const stacked = (shownBlocks || hasLegacy || hasSeparateText) && !overlay;
+  const previous = overlay || phoneReader ? [] : blocks.filter((b) => b.id !== active.current?.id && (!reader || !b.transcribed));
+  const showLower = pencil && !overlay && (hasLegacy || hasSeparateText || blocks.length > 0 || Boolean(legacyInk?.strokes.length) || Boolean(value.trim()));
   const activeBounds = a && !overlay ? (() => {
     const pts = [...a.block.strokes.flatMap(decodeStroke), ...a.points];
     return pts.length ? Math.max(...pts.map((p) => p[1])) : 0;
@@ -400,6 +414,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
           {children}
           {overlay && a ? <NoteInkDrawing overlay ink={{ strokes: a.block.strokes }} live={a.points} /> : null}
         </div>
+        {legacyText ? <div className="note-voice-transcript" data-testid="legacy-ink-text"><p>{legacyText}</p></div> : null}
         {hasVoice ? (
           <div className="note-voice-transcript" data-testid="note-voice-transcript">
             <div className="note-voice-label">Voice transcript</div>
@@ -414,7 +429,7 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
         {previous.length ? (
           <div className="note-ink-below" data-testid="note-ink">
             {previous.map((b) => <div className="note-ink-block" key={b.id}><NoteInkDrawing ink={b} /></div>)}
-            <NoteInkStatus id={id} blocks={blocks} />
+            <NoteInkStatus id={id} blocks={reader ? previous : blocks} />
           </div>
         ) : null}
         {showLower ? (
@@ -447,7 +462,7 @@ function useSavedVoice(id: string): Highlight | null {
       if (!changed || changed === id) load();
     };
     load();
-    const events = [COMMENT_CHANGED, "vellum:voice", "vellum:synced"];
+    const events = [COMMENT_CHANGED, "vellum:voice", "vellum:synced", "vellum:ocr-queue"];
     for (const name of events) window.addEventListener(name, on);
     return () => {
       alive = false;
@@ -463,4 +478,36 @@ function NoteInkStatus({ id, blocks }: { id: string; blocks: NoteInk[] }) {
   return <div className="note-ink-status" role="status">
     {status === "reading" ? "Reading handwriting…" : <>Handwriting kept (not transcribed). <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => void transcribeNoteInk(id)}>Try again</button></>}
   </div>;
+}
+
+function separateLegacyText(ink: Ink | undefined, item: Highlight | null, comment: string): string {
+  const text = ink?.text?.trim() || "";
+  if (!text) return "";
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+  return norm(comment).includes(norm(text)) || norm(item?.note || "").includes(norm(text)) ? "" : text;
+}
+
+function useLegacyInkStatus(id: string, ink: Ink | undefined, current: Highlight | null) {
+  const [result, setResult] = useState<{ key: string; converted: boolean } | null>(null);
+  const key = ink ? id + ":" + ink.strokes.join(",") : "";
+  useEffect(() => {
+    if (!ink) return;
+    let alive = true;
+    let version = 0;
+    const load = async () => {
+      const run = ++version;
+      try {
+        const row = await getHighlight(id);
+        const item = row ? { ...row, ink } : { id, ink };
+        const { readLegacyInkStatus } = await import("../margins/convert");
+        const local: MarginTranscription | undefined = row ? await readLegacyInkStatus({ ...row, ink }) : undefined;
+        if (alive && run === version) setResult({ key, converted: legacyInkConverted(item, local) });
+      } catch {
+        if (alive && run === version) setResult({ key, converted: Boolean(ink.text?.trim()) });
+      }
+    };
+    void load();
+    return () => { alive = false; };
+  }, [id, key, ink, current]);
+  return { loaded: result?.key === key, converted: result?.key === key && result.converted };
 }
