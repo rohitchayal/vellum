@@ -3,12 +3,17 @@ import { QuestionsBanner } from "../questions/QuestionsBanner";
 import { PassageText } from "./PassageText";
 import { SyncStatus } from "../sync/SyncStatus";
 import { strToU8, zipSync } from "fflate";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatClipTime, groupBySource, sourceMarkdown, updateAiClip, vaultMarkdownFiles, fileName, tagsOf, writing, isOneField, INBOX_ID, type Source } from "../../shared/vault";
 import { ScanSheet } from "./ScanSheet";
 import { fileUrl } from "./images";
 import { useScrollLock } from "../shell/sheet";
 import { NoteSheet } from "../shell/NoteSheet";
+import { SavedNoteInk } from "../notes/NoteComposer";
+import { useCommentEditor } from "../notes/useCommentEditor";
+import { COMMENT_CHANGED, saveComment, type CommentChange } from "../notes/comments";
+import { appendNoteText } from "../../shared/noteInk";
+import { VoicePlayer as NoteVoicePlayer } from "../voice/Voice";
 import { isIPad } from "../device";
 import { usePhoneLayout } from "../shell/Nav";
 import { VoiceBlock } from "../voice/Voice";
@@ -20,7 +25,7 @@ import { youtubeId } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { InkSvg } from "../ink/Ink";
 import { listPendingOcrHighlightIds } from "../margins/convert";
-import { deleteHighlight, listAllBooks, listAllHighlights, patchBook, putHighlight, type BookRecord, type Highlight } from "../storage/db";
+import { deleteHighlight, listAllBooks, listAllHighlights, mutateHighlight, patchBook, putHighlight, type BookRecord, type Highlight } from "../storage/db";
 import { InboxComposer } from "./Inbox";
 import { ArchiveBoxIcon, EllipsisCircleIcon, OpenBookIcon, PlayCircleIcon } from "../shell/icons";
 import { createIndex, docOf, markParts, parseQuery, search, snippet, type Hit } from "./search";
@@ -114,6 +119,28 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const [clipDraft, setClipDraft] = useState("");
   const clipCancel = useRef(false);
   const [draft, setDraft] = useState("");
+  const vaultDraft = useRef("");
+  const inlineVaultDraft = useRef("");
+  useLayoutEffect(() => { vaultDraft.current = draft; }, [draft]);
+  useLayoutEffect(() => { inlineVaultDraft.current = inlineDraft; }, [inlineDraft]);
+  const vaultEditor = useCommentEditor(editing || undefined, (_change, added) => {
+    if (!added.length) return;
+    vaultDraft.current = added.reduce((text, words) => appendNoteText(text, words), vaultDraft.current);
+    setDraft(vaultDraft.current);
+  });
+  const inlineEditor = useCommentEditor(inlineEdit || undefined, (_change, added) => {
+    if (!added.length) return;
+    inlineVaultDraft.current = added.reduce((text, words) => appendNoteText(text, words), inlineVaultDraft.current);
+    setInlineDraft(inlineVaultDraft.current);
+  });
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const item = (event as CustomEvent<CommentChange>).detail.item;
+      setItems((rows) => rows?.map((row) => (row.id === item.id ? item : row)) || rows);
+    };
+    window.addEventListener(COMMENT_CHANGED, changed);
+    return () => window.removeEventListener(COMMENT_CHANGED, changed);
+  }, []);
   const [inkEditing, setInkEditing] = useState("");
   const [inkDraft, setInkDraft] = useState("");
   const [pendingOcr, setPendingOcr] = useState<Set<string>>(() => new Set());
@@ -135,7 +162,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const suggestNote = useLinkSuggest({ value: draft, setValue: setDraft, field: noteRef, excludeId: editing });
   // iPhone (a narrow window that is not an iPad): edit or add a note on the Apple Books sheet.
-  const phoneSheet = usePhoneLayout() && !isIPad();
+  const phoneSheet = usePhoneLayout() || isIPad();
   // Which card's "Connected to" list is opened in full, and which card was just jumped to.
   const [moreLinks, setMoreLinks] = useState("");
   const [focused, setFocused] = useState("");
@@ -394,18 +421,19 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     }
   }
   async function patch(item: Highlight, change: Partial<Highlight>) {
-    const next = { ...item, ...change, updatedAt: Date.now() };
-    await putHighlight(next);
+    const next = await mutateHighlight(item.id, (current) => ({ ...current, ...change, updatedAt: Date.now() }));
+    if (!next) return;
     linkWorldChanged();
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
   /** Save what is being edited: the body of a one-field note, else the comment. An empty body keeps the old one. */
   async function saveDraft(item: Highlight, value = draft) {
-    if (isOneField(item)) {
-      if (!value.trim()) return;
-      await patch(item, { text: value.trim(), note: undefined });
-    } else await patch(item, { note: value.trim() || undefined });
+    const editor = vaultEditor.current?.id === item.id ? vaultEditor.current : null;
+    const next = await saveComment(editor, item.id, value, isOneField(item));
+    if (!next) return;
+    linkWorldChanged();
+    setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
   async function remove(item: Highlight) {
@@ -570,25 +598,26 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               placeholder="Add a note…"
               onClick={(event) => event.stopPropagation()}
               onPointerDown={(event) => event.stopPropagation()}
-              onChange={(event) => { setInlineDraft(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = event.currentTarget.scrollHeight + "px"; }}
+              onChange={(event) => { inlineVaultDraft.current = event.target.value; setInlineDraft(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = event.currentTarget.scrollHeight + "px"; }}
               onFocus={(event) => { event.currentTarget.style.height = "auto"; event.currentTarget.style.height = event.currentTarget.scrollHeight + "px"; }}
-              onBlur={() => { if (inlineCancel.current) { inlineCancel.current = false; setInlineEdit(""); return; } const next = inlineDraft.trim(); setInlineEdit(""); if (next !== (item.note || "").trim()) void patch(item, { note: next || undefined }); }}
+              onBlur={() => { if (inlineCancel.current) { inlineCancel.current = false; setInlineEdit(""); return; } const next = inlineVaultDraft.current.trim(); setInlineEdit(""); const editor = inlineEditor.current?.id === item.id ? inlineEditor.current : null; if (next !== (item.note || "").trim()) void saveComment(editor, item.id, next).then((row) => { if (row) { linkWorldChanged(); setItems((rows) => rows?.map((r) => r.id === row.id ? row : r) || rows); } }); }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.blur(); }
                 if (event.key === "Escape") { event.preventDefault(); inlineCancel.current = true; setInlineDraft(item.note || ""); event.currentTarget.blur(); }
               }}
             />
           ) : item.note ? (
-            <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(item.note || ""); }} onPointerDown={(event) => event.stopPropagation()}>
+            <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); if (isIPad()) { setEditing(item.id); setDraft(item.note || ""); } else { setInlineEdit(item.id); setInlineDraft(item.note || ""); } }} onPointerDown={(event) => event.stopPropagation()}>
               {renderComment(item.note, mark)}
             </button>
           ) : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : item.aiClips?.length ? null : (
-            <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(""); }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
+            <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); if (isIPad()) { setEditing(item.id); setDraft(""); } else { setInlineEdit(item.id); setInlineDraft(""); } }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
-        {item.ink && inkBounds(item.ink) && (!item.id.startsWith("mhl-") || !item.note?.trim()) ? (
+        {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} /></div> : null}
+        {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
             {inkEditing === item.id ? (
@@ -1041,8 +1070,10 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               {item.note ? <span className="detail-text">{renderComment(item.note, (text) => text)}</span> : <span className="detail-empty">Add a comment</span>}
             </button>
           )}
+          <SavedNoteInk id={item.id} blocks={item.noteInk} />
         </div>
         )}
+        {isOneField(item) ? <SavedNoteInk id={item.id} blocks={item.noteInk} /> : null}
         {item.aiClips?.length ? (
           <div className="detail-section">
             <h3>Saved AI notes</h3>
@@ -1126,11 +1157,18 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       {notice ? <p className="vault-notice" role="status" data-testid="vault-notice">{notice}</p> : null}
       {editingItem ? (
         <NoteSheet
+          key={editingItem.id}
+          item={{
+            id: editingItem.id,
+            noteInk: editingItem.noteInk,
+            ink: editingItem.ink,
+            voice: editingItem.voice ? <div className="pop-voice" data-testid="pop-voice"><NoteVoicePlayer cardId={editingItem.id} voice={editingItem.voice} compact /></div> : null,
+          }}
           quote={isOneField(editingItem) ? "" : editingItem.text}
           createdAt={editingItem.createdAt}
           value={draft}
-          onChange={(value, caret) => { setDraft(value); suggestNote.refresh(value, caret); }}
-          onSave={(value) => void saveDraft(editingItem, value)}
+          onChange={(value, caret) => { vaultDraft.current = value; setDraft(value); suggestNote.refresh(value, caret); }}
+          onSave={() => void saveDraft(editingItem, vaultDraft.current)}
           onClose={() => setEditing("")}
           fieldRef={noteRef}
           suggest={suggestNote.list}

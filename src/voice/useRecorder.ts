@@ -17,14 +17,18 @@ export function pickMime(): string {
  * Record from the microphone. Permission is asked only inside start(), which must be called from a tap.
  * Stops by itself at five minutes. A live level drives the recording indicator.
  */
-export function useRecorder(onDone: (recording: Recording) => void) {
+export function useRecorder(onDone: (recording: Recording) => void, options: { finishOnUnmount?: boolean } = {}) {
   const [state, setState] = useState<RecorderState>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [capped, setCapped] = useState(false);
   const parts = useRef<{ recorder?: MediaRecorder; stream?: MediaStream; chunks: Blob[]; started: number; timer?: number; frame?: number; audio?: AudioContext; discard?: boolean }>({ chunks: [], started: 0 });
   const done = useRef(onDone);
+  const generation = useRef(0);
   done.current = onDone;
+  const mounted = useRef(true);
+  const finishOnUnmount = useRef(Boolean(options.finishOnUnmount));
+  finishOnUnmount.current = Boolean(options.finishOnUnmount);
 
   function cleanup() {
     const now = parts.current;
@@ -35,11 +39,20 @@ export function useRecorder(onDone: (recording: Recording) => void) {
     parts.current = { chunks: [], started: 0 };
     setLevel(0);
   }
-  useEffect(() => () => { parts.current.discard = true; parts.current.recorder?.state === "recording" ? parts.current.recorder.stop() : cleanup(); }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      parts.current.discard = !finishOnUnmount.current;
+      if (parts.current.recorder?.state === "recording") parts.current.recorder.stop();
+      else cleanup();
+    };
+  }, []);
 
   async function start() {
     if (state === "asking" || state === "recording") return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setState("unsupported"); return; }
+    const attempt = ++generation.current;
     setCapped(false);
     setElapsed(0);
     setState("asking");
@@ -51,7 +64,14 @@ export function useRecorder(onDone: (recording: Recording) => void) {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (error) {
       void audio?.close().catch(() => undefined);
+      if (attempt !== generation.current) return;
       setState(error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError") ? "denied" : "error");
+      return;
+    }
+    // The note closed or the reader cancelled while the browser was asking for the microphone.
+    if ((finishOnUnmount.current && !mounted.current) || attempt !== generation.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      void audio?.close().catch(() => undefined);
       return;
     }
     const mime = pickMime();
@@ -117,6 +137,7 @@ export function useRecorder(onDone: (recording: Recording) => void) {
   }
 
   function cancel() {
+    generation.current++;
     const recorder = parts.current.recorder;
     if (recorder?.state === "recording") { parts.current.discard = true; recorder.stop(); } else { cleanup(); setState("idle"); }
   }

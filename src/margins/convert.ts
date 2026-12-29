@@ -13,18 +13,22 @@ import { encodeStroke, strokePath, strokeWidth, type Ink, type InkPoint } from "
 import { MARGIN_FONT, type MarginInk } from "../../shared/margins";
 import {
   composeMarginNote,
+  wordsForUnderlineLine,
+  legacyWordsForUnderlineLine,
+  groupUnderlines,
   extractPageStrokes,
   marginHighlightId,
   markSignature,
   pairPageMarks,
   type Box,
+  type UnderlineGroup,
   type HandwritingCluster,
   type PageStroke,
   type PairedMark,
   type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, listHighlights, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { getHighlight, getHighlightRaw, getMeta, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -146,72 +150,6 @@ function measureWordsOnPages(
   }
 
   return words;
-}
-
-type UnderlineLine = { x0: number; x1: number; y0: number; y1: number; cy: number };
-type MappableWord = Pick<WordBox, "start" | "text" | "x0" | "x1" | "y0" | "y1" | "cy">;
-
-/** Previous mapping, kept only to recognize highlights created before word snapping measured actual overlap. */
-function legacyWordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
-  const candidates = words.filter((w) => {
-    const dyBottom = line.cy - w.y1;
-    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7 &&
-      w.x1 >= line.x0 - 4 && w.x0 <= line.x1 + 4;
-  });
-  if (!candidates.length) return [];
-  const bestWord = closestUnderlineWord(candidates, line);
-  return candidates
-    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
-    .sort((a, b) => a.start - b.start);
-}
-
-function closestUnderlineWord<T extends MappableWord>(candidates: T[], line: UnderlineLine): T {
-  let bestWord = candidates[0];
-  let bestDist = Infinity;
-  for (const w of candidates) {
-    // Prefer words sitting right above or slightly overlapping the underline.
-    const d = Math.abs(line.cy - (w.y1 + 2));
-    if (d < bestDist) { bestDist = d; bestWord = w; }
-  }
-  return bestWord;
-}
-
-/** Find the words underlined by a single horizontal underline line segment. */
-export function wordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
-  const overlap = (w: T) => Math.min(w.x1, line.x1) - Math.max(w.x0, line.x0);
-  // Use the stroke's full extent, including retraced segments. Nearness alone never selects a word.
-  const overlapping = words.filter((w) => overlap(w) > 0);
-  // An underline sits directly under a line of text or through its lower half.
-  let candidates = overlapping.filter((w) => {
-    const dyBottom = line.cy - w.y1;
-    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7;
-  });
-  if (!candidates.length) {
-    // A horizontal mark just above a line (an overline) marks the line beneath it.
-    candidates = overlapping.filter((w) => line.cy >= w.y0 - lineHeight * 0.45 && line.cy <= w.y0);
-  }
-  if (!candidates.length) return [];
-
-  const bestWord = closestUnderlineWord(candidates, line);
-  const textLine = words
-    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
-    .sort((a, b) => a.start - b.start);
-  const hit = textLine.filter((w) => overlap(w) > 0);
-
-  // Ignore only a graze of a neighboring word (less than about half a letter).
-  // Otherwise take the whole word, even when the pen stopped or started partway through it.
-  const totalWidth = textLine.reduce((sum, w) => sum + Math.max(0, w.x1 - w.x0), 0);
-  const totalChars = textLine.reduce((sum, w) => sum + Array.from(w.text).length, 0);
-  const character = totalChars ? totalWidth / totalChars : lineHeight * 0.3;
-  const selected = hit.filter((w) => {
-    const tolerance = Math.min((w.x1 - w.x0) * 0.5, character * 0.5);
-    return overlap(w) >= tolerance;
-  });
-  if (selected.length) return selected;
-  // A stroke that only grazes words still marks the one it covers most.
-  let best: T | undefined;
-  for (const w of hit) if (!best || overlap(w) > overlap(best)) best = w;
-  return best ? [best] : [];
 }
 
 /** Find the word(s) inside a circled stroke box. */
@@ -394,6 +332,156 @@ export type ConversionResult = {
   queuedOcr: number;
 };
 
+const normalizePassage = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * Repair highlights saved when an underline crossing the text column's edge was dropped as a connector.
+ * Only the range changes, and only when the stored range is exactly one the old conversion produced.
+ * Never creates, deletes or restores a highlight, and never changes comments, voice or ink.
+ */
+let repairQueue: Promise<unknown> = Promise.resolve();
+export function repairMarginUnderlineRanges(ctx: ConvertContext): Promise<number> {
+  const run = repairQueue.then(() => repairUnderlineRanges(ctx), () => repairUnderlineRanges(ctx));
+  repairQueue = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * A device may still remember the fragments created before crossing underlines were recognized.
+ * If the only difference is those recovered underlines, keep the saved highlight exactly as it is.
+ */
+function previouslyConvertedFragments(mark: PairedMark, sig: string, previous: string | undefined, marks: Record<string, string>): boolean {
+  if (mark.kind !== "underline" || !previous?.startsWith("u:") || previous === sig) return false;
+  const recovered = new Set(mark.group.strokes.filter((s) => s.crossesMargin).map((s) => s.key));
+  if (!recovered.size) return false;
+  const parse = (value: string) => {
+    const out: Record<string, string[]> = { u: [], c: [], h: [], e: [], m: [] };
+    for (const part of value.split("|")) {
+      const at = part.indexOf(":");
+      if (at < 0) continue;
+      const kind = part.slice(0, at);
+      if (!(kind in out)) continue;
+      const body = part.slice(at + 1);
+      if (body && kind !== "e") out[kind].push(...body.split(","));
+    }
+    return out;
+  };
+  const old = parse(previous), now = parse(sig);
+  if (!old.u.length || old.u.some((k) => !now.u.includes(k))) return false;
+  if (now.u.some((k) => !old.u.includes(k) && !recovered.has(k))) return false;
+
+  // Other fragments of this passage may have received some of the same circles or handwriting.
+  const known = { c: new Set(old.c), h: new Set(old.h) };
+  for (const value of Object.values(marks)) {
+    if (!value.startsWith("u:")) continue;
+    const other = parse(value);
+    if (!other.u.length || !other.u.every((k) => now.u.includes(k))) continue;
+    other.c.forEach((k) => known.c.add(k));
+    other.h.forEach((k) => known.h.add(k));
+  }
+  return now.c.every((k) => known.c.has(k)) && now.h.every((k) => known.h.has(k)) &&
+    old.c.every((k) => now.c.includes(k)) && old.h.every((k) => now.h.includes(k));
+}
+
+async function repairUnderlineRanges(ctx: ConvertContext): Promise<number> {
+  const byPage = new Map<number, { note: MarginInk; originYUnits: number }[]>();
+  for (const item of ctx.placed) {
+    if (item.note.deleted || !item.note.strokes.length) continue;
+    const list = byPage.get(item.at.page) || [];
+    list.push({ note: item.note, originYUnits: item.at.y / ctx.geo.scale });
+    byPage.set(item.at.page, list);
+  }
+  if (!byPage.size) return 0;
+  const highlights = await listHighlights(ctx.book.id);
+  if (!highlights.some((h) => h.spineIndex === ctx.spineIndex && (h.source === "margin" || h.id.startsWith("mhl-")))) return 0;
+
+  const allWords = measureWordsOnPages(ctx.doc, ctx.root, ctx.scroller, ctx.geo, ctx.box, new Set(byPage.keys()));
+  const lineHeight = allWords.length
+    ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
+    : MARGIN_FONT * 1.6;
+  const rootText = ctx.root.textContent || "";
+  let updated = 0;
+
+  for (const [page, placed] of byPage) {
+    const words = allWords.filter((w) => w.page === page);
+    const strokes = extractPageStrokes(placed, words, lineHeight);
+    const underlines = strokes.filter((s) => s.kind === "underline");
+    if (!underlines.some((s) => s.crossesMargin)) continue;
+    const rangeOf = (group: UnderlineGroup): { start: number; end: number } | null => {
+      const hit = group.lines.flatMap((line) => wordsForUnderlineLine(words, line, lineHeight));
+      if (!hit.length) return null;
+      return {
+        start: ctx.chunkTextStart + Math.min(...hit.map((w) => w.start)),
+        end: ctx.chunkTextStart + Math.max(...hit.map((w) => w.end)),
+      };
+    };
+    const oldGroups = groupUnderlines(underlines.filter((s) => !s.crossesMargin), lineHeight);
+    for (const group of groupUnderlines(underlines, lineHeight)) {
+      if (!group.strokes.some((s) => s.crossesMargin)) continue;
+      const next = rangeOf(group);
+      if (!next) continue;
+      const keys = new Set(group.strokes.map((s) => s.key));
+      const oldRanges: { start: number; end: number }[] = [];
+      for (const old of oldGroups) {
+        if (!old.strokes.every((s) => keys.has(s.key))) continue;
+        const range = rangeOf(old);
+        if (range) oldRanges.push(range);
+      }
+      if (!oldRanges.length) continue;
+      const candidates: { h: Highlight; start: number; end: number }[] = [];
+      for (const old of oldRanges) {
+        if (old.start === next.start && old.end === next.end) continue;
+        if (old.start < next.start || old.end > next.end) continue;
+        const id = marginHighlightId(ctx.book.id, ctx.spineIndex, old.start, old.end);
+        // Include deleted fragments later only to decide which surviving fragment to keep.
+        const h = highlights.find((item) => item.id === id);
+        const raw = h || await getHighlightRaw(id);
+        if (!raw || raw.spineIndex !== ctx.spineIndex || raw.start !== old.start || raw.end !== old.end) continue;
+        if (raw.text !== normalizePassage(rootText.slice(old.start - ctx.chunkTextStart, old.end - ctx.chunkTextStart))) continue;
+        candidates.push({ h: raw, start: old.start, end: old.end });
+      }
+      const content = (h: Highlight) => Number(Boolean(h.ink?.strokes.length)) + Number(Boolean(h.note?.trim())) +
+        Number(Boolean(h.voice)) + Number(Boolean(h.noteInk?.length));
+      candidates.sort((a, b) => content(b.h) - content(a.h) || (b.end - b.start) - (a.end - a.start) || a.start - b.start);
+      const primary = candidates.find((c) => !c.h.deleted && !c.h.purged);
+      if (!primary) continue;
+
+      // If the main highlight was deleted, don't expand a leftover fragment over the deleted passage.
+      const main = candidates[0];
+      if (main.h.id !== primary.h.id && main.h.deleted &&
+          (content(main.h) > content(primary.h) ||
+           (content(main.h) === content(primary.h) && main.end - main.start > primary.end - primary.start))) continue;
+
+      const latest = await listHighlights(ctx.book.id);
+      // Another device may already have corrected a different fragment.
+      if (latest.some((h) => h.spineIndex === ctx.spineIndex && h.start === next.start && h.end === next.end &&
+          (h.source === "margin" || h.id.startsWith("mhl-")))) continue;
+
+      let changed = false;
+      const saved = await mutateHighlight(primary.h.id, (current) => {
+        if (current.start !== primary.start || current.end !== primary.end || current.text !== primary.h.text) return null;
+        changed = true;
+        return {
+          ...current,
+          start: next.start,
+          end: next.end,
+          text: normalizePassage(rootText.slice(next.start - ctx.chunkTextStart, next.end - ctx.chunkTextStart)),
+          ...quoteContext(ctx.fullText, next.start, next.end),
+          cfi: cfiFor(ctx.spineIndex, next.start, next.end),
+          updatedAt: Date.now(),
+        };
+      }, { silent: true });
+      if (changed && saved) {
+        updated++;
+        const index = highlights.findIndex((h) => h.id === saved.id);
+        if (index >= 0) highlights[index] = saved;
+      }
+    }
+  }
+  if (updated && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true, repair: true } }));
+  return updated;
+}
+
 /**
  * Convert all Margin Mode strokes placed in the current chapter into Vault highlights + #hashtags
  * and queue any new margin handwriting for transcription.
@@ -425,13 +513,14 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
     ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
     : MARGIN_FONT * 1.6;
 
+  const repaired = await repairMarginUnderlineRanges(ctx);
   const existingHighlights = await listHighlights(ctx.book.id).catch(() => [] as Highlight[]);
   const metaKey = convertedMetaKey(ctx.book.id, ctx.spineIndex);
   const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
   const rootText = ctx.root.textContent || "";
 
   let created = 0;
-  let updated = 0;
+  let updated = repaired;
   let queuedOcr = 0;
   const newJobs: MarginOcrJob[] = [];
 
@@ -656,6 +745,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           }
 
           const corrected = correction.start !== undefined;
+          if (previouslyConvertedFragments(mark, sig, state.marks[target.id], state.marks)) state.marks[target.id] = sig;
           const same = !corrected && state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
           if (!same) {
             const next = { ...target, ...correction, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now };
@@ -898,3 +988,5 @@ export function startMarginOcrQueue(): void {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
   window.setTimeout(kick, 2000);
 }
+
+export { wordsForUnderlineLine };
