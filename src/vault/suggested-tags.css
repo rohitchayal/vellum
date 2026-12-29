@@ -1,0 +1,175 @@
+
+:root {
+  --tag: #176f62;
+  --suggested-tag: #526a83;
+  --suggested-bg: #edf2f7;
+  --suggested-border: #8296ad;
+}
+.inline-tag { color: var(--tag); font-style: normal; }
+.tag-page .tp-title, .tag-page .tp-title-btn, .tag-page .tp-title .tp-hash,
+.tag-page .inline-tag { color: var(--tag); font-style: normal; }
+.tag-page .tp-title.hs-suggested-title,
+.tag-page .tp-title.hs-suggested-title .tp-title-btn,
+.tag-page .tp-title.hs-suggested-title .tp-hash,
+.pages-list .tp-page-name.hs-list-suggested,
+.pages-list .hs-list-suggested .tp-hash {
+  color: var(--suggested-tag);
+  font-style: italic;
+  font-family: var(--book-font, "Newsreader Variable", Newsreader), Georgia, serif;
+}
+.pages-list .tp-page-name { color: inherit; }
+
+.tag-page .hs-heading, .hs-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 16px 0 2px;
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg);
+}
+.hs-heading .tp-count { margin: 0; color: var(--muted); font-size: .875rem; font-weight: 400; }
+.tag-page .hs-suggested-heading { color: var(--suggested-tag); }
+.hs-heading svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.tag-page .tp-unlinked { margin-top: 18px; padding-top: 0; border-top: 0; }
+.tag-page .tp-unlinked .hs-heading { margin-top: 0; margin-bottom: 4px; }
+.tag-page .tp-block { padding-top: 3px; padding-bottom: 3px; }
+
+.tag-page .tp-card { margin: 7px 0; padding: 10px 15px 11px; }
+.tag-page .tp-card.ai {
+  background: var(--suggested-bg);
+  border-color: color-mix(in srgb, var(--suggested-border) 65%, transparent);
+  border-left: 3px solid var(--suggested-border);
+}
+.tag-page .tp-card.ai .tp-source { color: var(--suggested-tag); }
+.tag-page .tp-card .tp-comment,
+.tag-page .tp-card .tp-text { text-decoration: none; }
+.tag-page .tp-card-head { min-height: 22px; }
+.tag-page .tp-card .tp-chain, .tag-page .tp-card .tp-dismiss { width: 40px; height: 40px; margin-top: -10px; margin-bottom: -10px; }
+.tag-page .tp-card .tp-comment { margin-top: 4px; }
+
+.hs-tags { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
+.hs-suggested, .pages-list .hs-list-suggested {
+  font-style: italic;
+}
+.hs-suggested {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.45;
+  font-weight: 400;
+  font-style: italic;
+  color: var(--suggested-tag);
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hs-page-tags { margin-top: 3px; font-size: .9375rem; }
+.hs-vault-tags { margin-top: 7px; font-size: .9375rem; }
+/* Keep cards compact: unlinked and suggested cards do not need an empty comment prompt. */
+.tag-page .tp-card.mention .tp-comment.empty,
+.tag-page .tp-card.ai .tp-comment.empty,
+.tag-page .tp-card.dismissed .tp-comment.empty { display: none; }
+
+/* The title and every writing bullet share the same left edge. */
+.app.tag-page > .bar.tp-head {
+  box-sizing: border-box;
+  padding: 0;
+  background: var(--bg);
+  position: relative;
+  z-index: 2;
+  flex: none;
+}
+.app.tag-page .tp-head-title {
+  margin: 0;
+  padding: 18px 20px 3px;
+}
+.app.tag-page .tp-head-title .tp-title {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+.app.tag-page .tp-title-btn {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  text-indent: 0;
+}
+.app.tag-page .tp-main {
+  position: relative;
+  z-index: 0;
+  padding-top: 0;
+  padding-left: 20px;
+  padding-right: 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  isolation: isolate;
+  scroll-padding-bottom: 110px;
+}
+.app.tag-page section.tp-body {
+  gap: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+.app.tag-page .hs-writing {
+  box-sizing: border-box;
+  min-height: 240px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: text;
+}
+.app.tag-page .tp-block,
+.app.tag-page textarea.tp-field {
+  margin: 0;
+  padding: 4px 0 4px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 17.5px;
+  line-height: 1.5;
+}
+.app.tag-page textarea.tp-field {
+  min-height: 34px;
+  overflow: hidden;
+}
+.app.tag-page textarea.tp-field::placeholder {
+  color: var(--muted);
+  opacity: .8;
+  font-style: normal;
+}
+.app.tag-page .tp-block::before { content: none; display: none; }
+.app.tag-page .hs-bullet {
+  position: absolute;
+  left: 0;
+  top: 15px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: .75;
+  pointer-events: none;
+}
+.app.tag-page .hs-writing > .tp-block-wrap { flex: none; }
+.app.tag-page .tp-block-wrap .link-suggest { margin-left: 16px; }
+
+.tag-page .hs-heading { margin: 10px 0 2px; }
+.tag-page .tp-unlinked { margin-top: 14px; }
+.tag-page .tp-unlinked .hs-heading { margin: 0 0 3px; }
+.tag-page .tp-card { margin: 6px 0; padding: 8px 14px 9px; }
+.tag-page .tp-card .tp-text { margin-top: 4px; line-height: 1.4; }
+.tag-page .tp-card .tp-comment { padding-top: 3px; padding-bottom: 3px; min-height: 0; }
+
+/* Empty groups keep only their heading, with even spacing to the next group. */
+.tag-page .hs-heading.hs-group-empty { margin-bottom: 0; }

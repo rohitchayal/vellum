@@ -11,6 +11,7 @@ import "./app.css";
 import "./notes/note-card.css";
 import { watchNoteInk } from "./notes/comments";
 import { attachPalmGuard } from "./ink/palm";
+import "./vault/suggested-tags.css";
 import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
 import { watchForUpdates } from "./update";

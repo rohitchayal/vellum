@@ -34,6 +34,7 @@ import { cardTitle, commentParts, connections } from "../../shared/links";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
 import { Bin } from "./Bin";
 import { openTagPage } from "./TagPage";
+import { SuggestedTags } from "./SuggestedTags";
 import { inboxOrder, inVault, isTodo, nextProgress, progressOf, STARTED } from "../../shared/todo";
 
 type Kind = "comment" | "answer" | "ink" | "article" | "book" | "inbox";
@@ -514,6 +515,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             <button type="button" className="todo-title" data-testid="inbox-card-link" onClick={openItem}>{mark(linkLabel(item.text, item.url))}</button>
             {item.excerpt && !youtubeBoilerplate(item.excerpt) ? <p className="todo-snip">{mark(item.excerpt)}</p> : null}
             {item.note ? <p className="todo-saved-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : null}
+            <SuggestedTags item={item} onOpen={openTagPage} />
             {!(item.articleId && books.some((book) => book.id === item.articleId)) ? renderProgress(item) : null}
           </div>
           <div className="todo-acts">
@@ -633,6 +635,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
             )}
           </div>
         ) : null}
+        <SuggestedTags item={item} onOpen={openTagPage} />
         {renderConnected(item)}
         {item.answer?.text ? (
           <details className="item-answer" open={Boolean(terms.length && (hasTerm(item.answer.text, terms) || item.thread?.some((turn) => hasTerm(`${turn.q} ${turn.a}`, terms))))}>
@@ -811,7 +814,8 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   }
 
   function renderConnected(item: Highlight) {
-    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id));
+    // Related highlights live on hashtag pages. Only explicit [[links]] between notes remain on a card.
+    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id) && row.via.includes("link"));
     if (!all.length) return null;
     const shown = moreLinks === item.id ? all : all.slice(0, 2);
     return (
@@ -1038,7 +1042,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
   function renderDetail(item: Highlight) {
     const source = titles.get(item.bookId);
     const inbox = item.bookId === INBOX_ID;
-    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id));
+    const all = (linked.get(item.id) || []).filter((row) => byId.has(row.id) && row.via.includes("link"));
     return (
       <article className="detail-card" data-testid="detail-card">
         <div className="detail-top">
@@ -1074,6 +1078,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         </div>
         )}
         {isOneField(item) ? <SavedNoteInk id={item.id} blocks={item.noteInk} /> : null}
+        <SuggestedTags item={item} onOpen={openTagPage} />
         {item.aiClips?.length ? (
           <div className="detail-section">
             <h3>Saved AI notes</h3>

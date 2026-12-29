@@ -1931,8 +1931,6 @@ html[data-grain] .reader, html[data-grain] .reader-bar, html[data-grain] .safe-t
 .tp-block::before { content: ""; position: absolute; left: 8px; top: 1.05em; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); opacity: .45; }
 .tp-field { display: block; border: 0; outline: 0; resize: none; overflow: hidden; background: color-mix(in srgb, var(--fg) 4%, transparent); font: inherit; font-family: var(--book-font, Newsreader), Georgia, serif; font-size: 1.125rem; line-height: 1.5; color: var(--read); min-height: 2.6em; }
 .tp-field::placeholder { color: var(--muted); opacity: .7; font-style: italic; }
-.tp-add { align-self: flex-start; min-height: 44px; padding: 0 12px; margin: 2px 0 0 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .9375rem; cursor: pointer; touch-action: manipulation; }
-.tp-add:hover { color: var(--fg); }
 .tp-card { position: relative; margin: 8px 0 8px 22px; padding: 12px 14px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 1px 2px var(--shadow); }
 .tp-card.mention, .tp-card.ai { margin-left: 0; box-shadow: none; }
 .tp-card-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding-right: 40px; font-size: .8125rem; color: var(--muted); }

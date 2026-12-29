@@ -361,6 +361,12 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   // Callers hold copies that may predate the history; never let a stale copy erase it.
   if (row.noteHistory === undefined && before?.noteHistory) row.noteHistory = before.noteHistory;
   if (before?.noteInk?.length && !row.purged) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
+  // Suggestions and the reader's decisions have their own transactional writer. Ordinary saves of an older
+  // copy of a note (for example from the note composer) must neither erase nor restore them.
+  if (before) {
+    row.suggestedTags = before.suggestedTags;
+    row.handledTagSuggestions = before.handledTagSuggestions;
+  }
   // A comment that is cleared is kept as a version (recoverable from the Bin); one that comes back stops being "cleared".
   if (before && !row.deleted) {
     const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
@@ -626,11 +632,79 @@ export async function getPage(id: string): Promise<PageRecord | undefined> {
   return (await db()).get("pages", id);
 }
 
+/** Confirm or remove a suggestion in one transaction, starting from the latest stored copy of the note. */
+export async function resolveTagSuggestion(id: string, original: string, action: "confirm" | "remove"): Promise<Highlight | undefined> {
+  const { confirmSuggestion, removeSuggestion } = await import("../../shared/tagSuggestions");
+  const { pageId, pageKey } = await import("../../shared/tagPages");
+  const database = await db();
+  const tx = database.transaction(["highlights", "pages", "outbox"], "readwrite");
+  const highlights = tx.objectStore("highlights");
+  const before = await highlights.get(id);
+  let next: Highlight | undefined;
+  if (before && !before.deleted && !before.purged) {
+    const patch = action === "confirm" ? confirmSuggestion(before, original) : removeSuggestion(before, original);
+    if (patch) {
+      next = { ...before, ...patch, updatedAt: Date.now() };
+      if (action === "confirm") {
+        const history = nextNoteHistory(next.noteHistory, before.note, next.note, Date.now());
+        if (history !== next.noteHistory) next.noteHistory = history;
+      }
+      await highlights.put(next, id);
+      await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
+      if (action === "confirm") {
+        const pages = tx.objectStore("pages");
+        const target = await pages.get(pageId(pageKey(original)));
+        if (target && !target.deleted && ((target.hidden || []).includes(id) || (target.dismissed || []).includes(id))) {
+          const hidden = (target.hidden || []).filter((x) => x !== id);
+          const dismissed = (target.dismissed || []).filter((x) => x !== id);
+          const page = { ...target, hidden: hidden.length ? hidden : undefined, dismissed: dismissed.length ? dismissed : undefined, updatedAt: Date.now() };
+          await pages.put(page, page.id);
+          await queueFields(tx.objectStore("outbox") as never, "page", page.id, diffFields(target as never, page as never, stamp()));
+        }
+      }
+    } else next = before;
+  }
+  await tx.done;
+  wrote();
+  return next;
+}
+
+/**
+ * Save a changed note from the latest local copy. Used by tag-page linking so a stale screen cannot replace
+ * newer comment text. When remember is set, that tag is recorded as handled and is not suggested again.
+ */
+export async function updateHighlightTags(id: string, update: (current: Highlight) => Partial<Highlight>, remember?: string): Promise<Highlight | undefined> {
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const highlights = tx.objectStore("highlights");
+  const before = await highlights.get(id);
+  let next: Highlight | undefined;
+  if (before && !before.deleted && !before.purged) {
+    next = { ...before, ...update(before), suggestedTags: before.suggestedTags, handledTagSuggestions: before.handledTagSuggestions, updatedAt: Date.now() };
+    if (remember) {
+      next.handledTagSuggestions = [...new Set([...(before.handledTagSuggestions || []), remember])];
+      const rest = (before.suggestedTags || []).filter((s) => s.tag !== remember);
+      next.suggestedTags = rest.length ? rest : undefined;
+    }
+    const history = nextNoteHistory(next.noteHistory, before.note, next.note, Date.now());
+    if (history !== next.noteHistory) next.noteHistory = history;
+    await highlights.put(next, id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
+  }
+  await tx.done;
+  wrote();
+  return next;
+}
+
 /** Save a page (its blocks and card order); only the fields that changed are queued for sync. */
 export async function putPage(page: PageRecord): Promise<void> {
   const database = await db();
   const tx = database.transaction(["pages", "outbox"], "readwrite");
   const before = (await tx.objectStore("pages").get(page.id)) as Record<string, unknown> | undefined;
+  // Cluster names are written by the server; an older page editor copy keeps the latest ones.
+  if (before) {
+    page = { ...page, suggestedTag: before.suggestedTag as boolean | undefined, tagClusters: before.tagClusters as PageRecord["tagClusters"] };
+  }
   await tx.objectStore("pages").put(page, page.id);
   await queueFields(tx.objectStore("outbox") as never, "page", page.id, diffFields(before, page as never, stamp()));
   await tx.done;
@@ -713,11 +787,15 @@ export async function renameTagPage(oldName: string, newName: string): Promise<{
   const highlights = tx.objectStore("highlights");
   for (const row of await highlights.getAll()) {
     const patch = renameTagInNote(row, oldKey, newName);
-    if (!patch) continue;
-    const next = { ...row, ...patch, updatedAt: now };
+    const hasSuggestion = oldKey !== key && (row.suggestedTags || []).some((s) => pageKey(s.tag) === oldKey);
+    const hasDecision = oldKey !== key && (row.handledTagSuggestions || []).some((s) => pageKey(s) === oldKey);
+    if (!patch && !hasSuggestion && !hasDecision) continue;
+    const next: Highlight = { ...row, ...patch, updatedAt: patch ? now : row.updatedAt };
+    if (hasDecision) next.handledTagSuggestions = [...new Set((row.handledTagSuggestions || []).map((s) => pageKey(s) === oldKey ? key : s))];
+    if (hasSuggestion) next.suggestedTags = (row.suggestedTags || []).map((s) => pageKey(s.tag) === oldKey ? { ...s, tag: key } : s);
     await highlights.put(next, row.id);
     await queueFields(outbox, "highlight", row.id, diffFields(row as never, next as never, stamp()));
-    if (!row.deleted) notes++;
+    if (!row.deleted && (patch || hasSuggestion)) notes++;
   }
   const pages = tx.objectStore("pages");
   for (const row of await pages.getAll()) {

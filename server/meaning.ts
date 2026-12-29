@@ -191,6 +191,7 @@ export class EmbedWorker {
   private retry = new Set<string>();
   private failures = 0;
   lastError = "";
+  onDone: (() => void) | null = null;
 
   constructor(private readonly store: Store, private readonly vectors: VectorStore) {}
 
@@ -281,6 +282,7 @@ export class EmbedWorker {
       this.poke(Math.min(10 * 60_000, 15_000 * 2 ** Math.min(this.failures - 1, 6)));
     } finally {
       this.running = false;
+      try { this.onDone?.(); } catch { /* suggestions never fail the embedding worker */ }
     }
   }
 }

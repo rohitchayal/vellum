@@ -7,6 +7,7 @@
 
 import type { Ink } from "./ink";
 import type { NoteInk } from "./noteInk";
+import type { SuggestedTag } from "./tagSuggestions";
 
 export type VaultAnswer = { intent: string; label: string; text: string };
 /** A follow-up question asked under an answer, and its reply. */
@@ -85,6 +86,10 @@ export type VaultItem = {
   note?: string;
   /** Page keys linked with a tag page's chain button (kept apart from the text, which is never edited for them). */
   tags?: string[];
+  /** Automatic suggestions, separate from the reader's writing until confirmed. */
+  suggestedTags?: SuggestedTag[];
+  /** Suggestions confirmed or removed by the reader, and tags unlinked by hand: never suggested again. */
+  handledTagSuggestions?: string[];
   answer?: VaultAnswer;
   /** Follow-up questions under the answer, oldest first. */
   thread?: VaultTurn[];
