@@ -1424,6 +1424,7 @@ html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
 
 /* ── Undo toast: after a delete or a cleared comment. Sits clear of the + button and the home indicator. ─── */
 .undo-toast {
+  width: max-content;
   position: fixed; z-index: 70; left: 50%; transform: translateX(-50%);
   bottom: calc(var(--undo-lift, 84px) + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 18px; min-height: 48px; border-radius: 999px;

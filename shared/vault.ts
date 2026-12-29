@@ -107,6 +107,8 @@ export type VaultItem = {
   ink?: Ink;
   /** Whether existing margin handwriting has been converted to text. Does not change the ink. */
   marginTranscription?: MarginTranscription;
+  /** Unattached margin handwriting on one chapter page. Page is the number shown when it was written. */
+  marginPage?: { page: number; chapterStart: number; anchor: number; end: number; strokes: string[] };
   /** Handwriting written directly into the comment field. Independent of ink on the page. */
   noteInk?: NoteInk[];
   /** Handwriting explicitly deleted by the reader; prevents stale copies from restoring it. */

@@ -33,6 +33,11 @@ export function UndoHost() {
         changed();
       });
     };
+    const onHandwriting = (event: Event) => {
+      const { undo, voice } = (event as CustomEvent<{ undo: () => Promise<void>; voice?: boolean }>).detail;
+      show(voice ? "Recording deleted" : "Handwriting deleted", undo);
+    };
+    window.addEventListener("vellum:ink-deleted", onHandwriting);
     const onDismiss = () => { window.clearTimeout(timer.current); setToast(null); };
     window.addEventListener("vellum:undo-dismiss", onDismiss);
     window.addEventListener("vellum:deleted", onDeleted);
@@ -42,6 +47,7 @@ export function UndoHost() {
       window.removeEventListener("vellum:undo-dismiss", onDismiss);
       window.removeEventListener("vellum:deleted", onDeleted);
       window.removeEventListener("vellum:note-cleared", onCleared);
+      window.removeEventListener("vellum:ink-deleted", onHandwriting);
     };
   }, []);
 

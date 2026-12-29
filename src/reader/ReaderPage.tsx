@@ -2920,13 +2920,17 @@ export function ReaderPage({
 
   async function placeHighlight(item: Highlight, started = performance.now()) {
     const parts = await chapterParts(item.spineIndex);
-    const found = locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
+    const found = item.marginPage ? { start: item.marginPage.anchor, end: item.marginPage.anchor }
+      : locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
     await showChapter(item.spineIndex, 0, started, settings, found.start);
     const frame = frameRef.current;
     const root = frame?.contentDocument?.getElementById("flow");
     if (!frame || !root) return;
     const base = chunk.current.textStart;
-    const range = rangeFromOffsets(root, found.start - base, found.end - base);
+    // A page anchor is a single point; use the first character there to find its page.
+    const pageAnchor = Boolean(item.marginPage);
+    const endOffset = pageAnchor ? Math.min(root.textContent?.length || 0, found.start - base + 1) : found.end - base;
+    const range = rangeFromOffsets(root, found.start - base, endOffset);
     if (!range) return;
     const measured = layoutFrame(frame);
     layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
@@ -2935,7 +2939,7 @@ export function ReaderPage({
     if (!article) anchorRef.current = { spine: item.spineIndex, chunk: chunk.current.index, offset: found.start - base, page: target };
     setPages(measured.pages);
     setPage(target);
-    flash(frame, range, item.id, target);
+    if (!pageAnchor) flash(frame, range, item.id, target);
   }
 
   function flash(frame: HTMLIFrameElement, range: Range, id: string, target: number) {

@@ -1,4 +1,4 @@
-import { voiceInComment } from "../../shared/commentIntegration";
+import { inkInComment, voiceInComment } from "../../shared/commentIntegration";
 import { DataSection } from "../sync/DataSection";
 import { QuestionsBanner } from "../questions/QuestionsBanner";
 import { PassageText } from "./PassageText";
@@ -12,8 +12,9 @@ import { useScrollLock } from "../shell/sheet";
 import { NoteSheet } from "../shell/NoteSheet";
 import { SavedNoteInk } from "../notes/NoteComposer";
 import { DeleteHandwriting } from "./DeleteHandwriting";
+import type { UndoableInk } from "../../shared/inkDeletion";
 import { useCommentEditor } from "../notes/useCommentEditor";
-import { COMMENT_CHANGED, deleteHandwriting, saveComment, type CommentChange, type HandwritingDeletion } from "../notes/comments";
+import { COMMENT_CHANGED, combineLegacyInk, deleteVaultHandwriting, undoVaultHandwriting, saveComment, type CommentChange } from "../notes/comments";
 import { appendNoteText } from "../../shared/noteInk";
 import { VoicePlayer as NoteVoicePlayer } from "../voice/Voice";
 import { isIPad } from "../device";
@@ -130,10 +131,16 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (!added.length) return;
     vaultDraft.current = added.reduce((text, words) => appendNoteText(text, words), vaultDraft.current);
     setDraft(vaultDraft.current);
+  }, (transform) => {
+    vaultDraft.current = transform(vaultDraft.current);
+    setDraft(vaultDraft.current);
   });
   const inlineEditor = useCommentEditor(inlineEdit || undefined, (_change, added) => {
     if (!added.length) return;
     inlineVaultDraft.current = added.reduce((text, words) => appendNoteText(text, words), inlineVaultDraft.current);
+    setInlineDraft(inlineVaultDraft.current);
+  }, (transform) => {
+    inlineVaultDraft.current = transform(inlineVaultDraft.current);
     setInlineDraft(inlineVaultDraft.current);
   });
   useEffect(() => {
@@ -144,8 +151,6 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     window.addEventListener(COMMENT_CHANGED, changed);
     return () => window.removeEventListener(COMMENT_CHANGED, changed);
   }, []);
-  const [inkEditing, setInkEditing] = useState("");
-  const [inkDraft, setInkDraft] = useState("");
   const [pendingOcr, setPendingOcr] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -181,6 +186,16 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
       });
     }).catch(() => setItems([]));
   }, []);
+
+  // Older handwriting kept its transcription separately. Move it into the comment once.
+  useEffect(() => {
+    if (!items) return;
+    for (const item of items) {
+      if (!item.deleted && !item.purged && item.ink?.text?.trim() && !inkInComment(item)) {
+        void combineLegacyInk(item.id).catch(() => undefined);
+      }
+    }
+  }, [items]);
 
   // Voice notes: a transcript arriving (or failing) re-reads the list. Notes left mid-transcription (the app was
   // closed) are picked up again, once, when the Vault opens.
@@ -439,11 +454,27 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     setItems((rows) => rows?.map((row) => (row.id === item.id ? next : row)) || rows);
   }
 
-  async function removeHandwriting(id: string, target: HandwritingDeletion) {
-    const next = await deleteHandwriting(id, target);
-    if (!next) return;
+  async function removeHandwriting(id: string, target: UndoableInk) {
+    const { row: next, undo } = await deleteVaultHandwriting(id, target);
     linkWorldChanged();
     setItems((rows) => rows?.map((row) => (row.id === id ? next : row)) || rows);
+    if (undo) {
+      const detail = { voice: target.kind === "voice", undo: async () => {
+        try {
+          const restored = await undoVaultHandwriting(id, undo);
+          linkWorldChanged();
+          setItems((rows) => rows?.map((row) => (row.id === id ? restored : row)) || rows);
+          window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));
+          if (undo.restore.voice && restored.voice?.audio === undo.restore.voice.audio && restored.voice.state === "transcribing") {
+            void transcribe(id);
+          }
+        } catch {
+          // Keep the snapshot available for another attempt.
+          window.dispatchEvent(new CustomEvent("vellum:ink-deleted", { detail }));
+        }
+      } };
+      window.dispatchEvent(new CustomEvent("vellum:ink-deleted", { detail }));
+    }
   }
   function noteInkDelete(item: Highlight) {
     const count = item.noteInk?.length || 0;
@@ -552,6 +583,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               {split ? <button type="button" onClick={() => { setMenu(""); setSelected(item.id); }}>Show details</button> : null}
               <button type="button" onClick={() => { setMenu(""); void archiveTodo(item); }}>Mark as finished</button>
               <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>
+              {item.marginPage && !removedIds.has(item.bookId) ? <button type="button" onClick={() => { setMenu(""); onJump(item); }}>Open in book</button> : null}
               <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Delete</button>
             </span>
           ) : null}
@@ -579,7 +611,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         <div className={item.bookId !== INBOX_ID && !todo ? "meta-line vault-card-head" : "meta-line"}>
           {results.hits.get(item.id)?.meaning !== undefined ? <span className="meaning-tag" data-testid="meaning-tag" title="This note says it in other words">Similar meaning</span> : null}
           {item.bookId !== INBOX_ID && !todo ? <>
-            <span className="meta-text"><span className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</span>{item.chapterTitle ? " · " + item.chapterTitle : ""}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</span>
+            <span className="meta-text"><span className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</span>{item.chapterTitle ? " · " + item.chapterTitle : ""}{item.marginPage ? <span data-testid="margin-page">{" · Page " + item.marginPage.page}</span> : null}{removedIds.has(item.bookId) ? " · Removed from library" : ""}</span>
             <time className="meta-date" dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time>
           </> : <span className="meta-text">{item.bookId !== INBOX_ID ? <><b className="meta-book" data-testid="card-source">{source?.title || item.sourceTitle || "Untitled"}</b>{removedIds.has(item.bookId) ? " · Removed from library" : ""}{[todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).map((part) => " · " + part)}</> : [todo && item.kind === "link" && item.url && youtubeId(item.url) ? "" : item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")}</span>}
           <span className="more-wrap card-more">
@@ -592,6 +624,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
                 {editing === item.id ? null : isOneField(item)
                   ? <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.text); }}>Edit note</button>
                   : <button type="button" onClick={() => { setMenu(""); setEditing(item.id); setDraft(item.note || ""); }}>{item.note ? "Edit comment" : "Add comment"}</button>}
+                {item.marginPage && !removedIds.has(item.bookId) ? <button type="button" onClick={() => { setMenu(""); onJump(item); }}>Open in book</button> : null}
                 <button type="button" className="danger" onClick={() => { setMenu(""); if (selected === item.id) setSelected(""); void remove(item); }} aria-label="Remove from Vault">Delete</button>
               </span>
             ) : null}
@@ -638,22 +671,15 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
-        {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
+        {item.voice && item.kind !== "voice" ? <VoiceBlock deleteAction={<DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} />} cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} renderDelete={noteInkDelete(item)} /></div> : null}
         {item.ink && inkBounds(item.ink) ? (
-          <div className="item-ink" data-testid="item-ink">
-            <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
-            {inkEditing === item.id ? (
-              <form className="ink-text-edit" onSubmit={(event) => { event.preventDefault(); void patch(item, { ink: { ...item.ink!, text: inkDraft.trim(), edited: true } }).then(() => setInkEditing("")); }}>
-                <input autoFocus value={inkDraft} aria-label="Handwriting text" onChange={(event) => setInkDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setInkEditing(""); }} />
-                <button type="submit" className="quiet strong">Save</button>
-              </form>
-            ) : (
-              <p className="ink-text">
-                {item.ink.text ? <span data-testid="ink-text">{mark(item.ink.text)}</span> : null}
-                <button className="quiet" onClick={() => { setInkEditing(item.id); setInkDraft(item.ink?.text || ""); }}>{item.ink.text ? "Correct" : "Transcribe"}</button>
-              </p>
-            )}
+          <div className="item-ink vault-ink-block vault-ink-legacy" data-testid="item-ink">
+            {item.marginPage ? (
+                <button type="button" className="vault-ink-drawing margin-page-open" data-testid="margin-page-open" aria-label={"Open in book at page " + item.marginPage.page} disabled={removedIds.has(item.bookId)} onClick={() => onJump(item)}>
+                  <InkSvg ink={item.ink} fit className="ink-thumb margin-page-ink" height={180} />
+                </button>
+              ) : <div className="vault-ink-drawing"><InkSvg ink={item.ink} fit className="ink-thumb" height={56} /></div>}
             {legacyInkDelete(item)}
           </div>
         ) : null}
@@ -759,7 +785,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     if (item.kind === "voice" && item.voice) {
       return (
         <div className="inbox-card voice-card" data-testid="inbox-card" data-kind="voice">
-          <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} />
+          <VoiceBlock deleteAction={<DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} />} cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} />
         </div>
       );
     }
@@ -1074,12 +1100,13 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           </button>
         </div>
         <h2 className="detail-source">{inbox ? (item.kind === "link" ? item.siteName || hostOf(item.url || "") || "Link" : item.kind === "voice" ? "Voice note" : item.kind === "image" ? "Photo" : item.kind === "file" ? "File" : item.kind === "quote" ? "Quote" : "Idea") : source?.title || item.sourceTitle || "Untitled"}</h2>
-        <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
+        <p className="detail-meta">{[inbox ? "" : source?.author, item.chapterTitle, item.marginPage ? "Page " + item.marginPage.page : "", new Date(item.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" · ")}</p>
         {item.text ? <><blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : <PassageText text={item.text} />}</blockquote>
         {item.attribution || item.work ? <cite className="card-source" data-testid="detail-source">— {[item.attribution, item.work].filter(Boolean).join(" · ")}</cite> : null}</> : null}
         {item.voice?.transcript && !voiceInComment(item) ? <p className="detail-text">{item.voice.transcript}</p> : null}
+        {item.voice ? <div className="voice-block voice-block-deletable" data-testid="detail-voice"><NoteVoicePlayer cardId={item.id} voice={item.voice} /><DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} /></div> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
-        {item.ink && inkBounds(item.ink) ? <div className="detail-ink"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} />{item.ink.text ? <p className="detail-text">{item.ink.text}</p> : null}{legacyInkDelete(item)}</div> : null}
+        {item.ink && inkBounds(item.ink) ? <div className="detail-ink vault-ink-block vault-ink-legacy"><div className="vault-ink-drawing"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} /></div>{legacyInkDelete(item)}</div> : null}
         {isOneField(item) ? null : (
         <div className="detail-section detail-comment">
           <h3>Comment</h3>

@@ -1,6 +1,7 @@
 import { mergeNoteInk, type NoteInk } from "./noteInk";
 import { applyInkDeletions, mergeInkDeletions, type InkDeletions } from "./inkDeletion";
 import type { Ink } from "./ink";
+import type { VoiceNote } from "./vault";
 /**
  * Sync model shared by the server and the browser.
  *
@@ -82,10 +83,11 @@ export function mergeFields(current: Fields, incoming: Fields): { merged: Fields
     const before = {
       ink: (merged.ink?.[0] || undefined) as Ink | undefined,
       noteInk: Array.isArray(merged.noteInk?.[0]) ? merged.noteInk![0] as NoteInk[] : undefined,
+      voice: (merged.voice?.[0] || undefined) as VoiceNote | undefined,
       inkDeleted: deleted,
     };
     const after = applyInkDeletions(before, deleted);
-    for (const name of ["ink", "noteInk"] as const) {
+    for (const name of ["ink", "noteInk", "voice"] as const) {
       if (equal(before[name], after[name])) continue;
       const t = Math.max(ta, tb, current[name]?.[1] ?? 0, incoming[name]?.[1] ?? 0);
       merged[name] = [after[name] ?? null, t + 1];

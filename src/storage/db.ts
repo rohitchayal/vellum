@@ -6,7 +6,8 @@ import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { enforceInkDeletions, mergeInkDeletions, type InkDeletions } from "../../shared/inkDeletion";
-import { trackComment, integrateComment } from "../../shared/commentIntegration";
+import { trackComment, preserveIntegratedComments } from "../../shared/commentIntegration";
+import { isOneField } from "../../shared/vault";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
@@ -148,7 +149,11 @@ async function queueFields(outbox: IDBPObjectStore<Schema, ["outbox"] | ["outbox
   const key = `record:${kind}:${id}`;
   const existing = (await outbox.get(key)) as Extract<OutboxItem, { type: "record" }> | undefined;
   const merged: Fields = { ...(existing?.f || {}) };
-  for (const [name, write] of Object.entries(f)) if (!merged[name] || write[1] >= merged[name][1]) merged[name] = write;
+  for (const [name, write] of Object.entries(f)) {
+    if (kind === "highlight" && name === "inkDeleted" && merged[name]?.[0] && write[0]) {
+      merged[name] = [mergeInkDeletions(merged[name][0] as InkDeletions, write[0] as InkDeletions), Math.max(merged[name][1], write[1])];
+    } else if (!merged[name] || write[1] >= merged[name][1]) merged[name] = write;
+  }
   await outbox.put({ key, type: "record", kind, id, f: merged }, key);
 }
 
@@ -231,9 +236,9 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
       }
     }
     if (record.kind === "highlight" && row.inkDeleted && !row.purged) {
-      const previousInk = JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.inkDeleted]);
+      const previousInk = JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.voice ?? null, row.inkDeleted]);
       enforceInkDeletions(row as never as Highlight);
-      if (previousInk !== JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.inkDeleted])) changed = true;
+      if (previousInk !== JSON.stringify([row.ink ?? null, row.noteInk ?? null, row.voice ?? null, row.inkDeleted])) changed = true;
     }
     if (!changed) continue;
     await (tx.objectStore(store) as IDBPObjectStore<Schema, ["books", "highlights", "kv", "figures", "margins", "pages", "questions", "outbox"], Stores, "readwrite">).put(row as never, key as never);
@@ -380,9 +385,15 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
     // A stale copy must not forget a transcript that was already moved into the comment.
     // If that copy changed the comment, bring the transcripts it never saw into its text.
     if (before.commentIntegration) {
-      if (!highlight.commentIntegration && (row.note || "") !== (before.note || "")) {
-        const restored = integrateComment({ ...before, note: row.note || "", commentIntegration: undefined, commentTimeline: undefined });
-        if (restored) row.note = restored.note;
+      const body = isOneField(before) || before.kind === "voice" ? "text" : "note";
+      if ((highlight[body] || "") !== (before[body] || "")) {
+        const preserved = preserveIntegratedComments(before, highlight, row);
+        row.note = preserved.note;
+        row.text = preserved.text;
+        if (preserved.commentTimeline !== undefined) row.commentTimeline = preserved.commentTimeline;
+        if (preserved.note === undefined) {
+          if (highlight.note === undefined) delete row.note;
+        }
       }
       row.commentIntegration = before.commentIntegration;
     }
@@ -487,6 +498,11 @@ export async function migrateTagsField(): Promise<number> {
 /** Tell the Undo toast (and tests) that something was just removed. */
 function announce(name: string, detail: unknown) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+/** Includes deleted cards so converting margin ink again never recreates a card the reader removed. */
+export async function listBookHighlightsIncludingDeleted(bookId: string): Promise<Highlight[]> {
+  return (await (await db()).getAllFromIndex("highlights", "bookId", bookId)) as Highlight[];
 }
 
 export async function listAllHighlights(): Promise<Highlight[]> {
