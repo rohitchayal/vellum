@@ -148,19 +148,24 @@ function measureWordsOnPages(
   return words;
 }
 
-/** Find the words underlined by a single horizontal underline line segment. */
-function wordsForUnderlineLine(words: WordBox[], line: { x0: number; x1: number; y0: number; y1: number; cy: number }, lineHeight: number): WordBox[] {
-  // An underline sits directly under a line of text (y1 <= cy + 6) or through its lower half.
-  // Find the vertical band of words whose baseline/bottom is closest to line.cy.
+type UnderlineLine = { x0: number; x1: number; y0: number; y1: number; cy: number };
+type MappableWord = Pick<WordBox, "start" | "text" | "x0" | "x1" | "y0" | "y1" | "cy">;
+
+/** Previous mapping, kept only to recognize highlights created before word snapping measured actual overlap. */
+function legacyWordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
   const candidates = words.filter((w) => {
-    const dyBottom = line.cy - w.y1; // positive when stroke is below word bottom
-    const verticallyAligned = dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7;
-    const horizontallyOverlaps = w.x1 >= line.x0 - 4 && w.x0 <= line.x1 + 4;
-    return verticallyAligned && horizontallyOverlaps;
+    const dyBottom = line.cy - w.y1;
+    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7 &&
+      w.x1 >= line.x0 - 4 && w.x0 <= line.x1 + 4;
   });
   if (!candidates.length) return [];
+  const bestWord = closestUnderlineWord(candidates, line);
+  return candidates
+    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
+    .sort((a, b) => a.start - b.start);
+}
 
-  // Pick the closest single text line (words within ~0.45 * lineHeight of the best word's cy).
+function closestUnderlineWord<T extends MappableWord>(candidates: T[], line: UnderlineLine): T {
   let bestWord = candidates[0];
   let bestDist = Infinity;
   for (const w of candidates) {
@@ -168,9 +173,45 @@ function wordsForUnderlineLine(words: WordBox[], line: { x0: number; x1: number;
     const d = Math.abs(line.cy - (w.y1 + 2));
     if (d < bestDist) { bestDist = d; bestWord = w; }
   }
-  return candidates
+  return bestWord;
+}
+
+/** Find the words underlined by a single horizontal underline line segment. */
+export function wordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
+  const overlap = (w: T) => Math.min(w.x1, line.x1) - Math.max(w.x0, line.x0);
+  // Use the stroke's full extent, including retraced segments. Nearness alone never selects a word.
+  const overlapping = words.filter((w) => overlap(w) > 0);
+  // An underline sits directly under a line of text or through its lower half.
+  let candidates = overlapping.filter((w) => {
+    const dyBottom = line.cy - w.y1;
+    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7;
+  });
+  if (!candidates.length) {
+    // A horizontal mark just above a line (an overline) marks the line beneath it.
+    candidates = overlapping.filter((w) => line.cy >= w.y0 - lineHeight * 0.45 && line.cy <= w.y0);
+  }
+  if (!candidates.length) return [];
+
+  const bestWord = closestUnderlineWord(candidates, line);
+  const textLine = words
     .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
     .sort((a, b) => a.start - b.start);
+  const hit = textLine.filter((w) => overlap(w) > 0);
+
+  // Ignore only a graze of a neighboring word (less than about half a letter).
+  // Otherwise take the whole word, even when the pen stopped or started partway through it.
+  const totalWidth = textLine.reduce((sum, w) => sum + Math.max(0, w.x1 - w.x0), 0);
+  const totalChars = textLine.reduce((sum, w) => sum + Array.from(w.text).length, 0);
+  const character = totalChars ? totalWidth / totalChars : lineHeight * 0.3;
+  const selected = hit.filter((w) => {
+    const tolerance = Math.min((w.x1 - w.x0) * 0.5, character * 0.5);
+    return overlap(w) >= tolerance;
+  });
+  if (selected.length) return selected;
+  // A stroke that only grazes words still marks the one it covers most.
+  let best: T | undefined;
+  for (const w of hit) if (!best || overlap(w) > overlap(best)) best = w;
+  return best ? [best] : [];
 }
 
 /** Find the word(s) inside a circled stroke box. */
@@ -515,7 +556,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           const image = renderHandwritingPng(clustersForNote);
           if (image) {
             newJobs.push({
-              id: `ocr-${target.id}-${clusterSig.slice(0, 24)}`,
+              id: ocrJobId(target.id, clusterSig),
               highlightId: target.id,
               bookId: ctx.book.id,
               image,
@@ -593,16 +634,41 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           const now = Date.now();
           const inkPreview = clusters.length ? handwritingInkFromClusters(clusters, now) : undefined;
           const sig = markSignature(mark);
-          const same = state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
+          // Correct a highlight previously generated by the padded mapping, in place, keeping its notes.
+          // Only touch it when its stored range is exactly the range the old mapping produced for this ink.
+          let correction: Partial<Highlight> = {};
+          if (mark.kind === "underline" && (target.source === "margin" || target.id.startsWith("mhl-")) &&
+              !target.id.includes("-ch-") && (target.start !== absStart || target.end !== absEnd)) {
+            const legacy = mark.group.lines.flatMap((line) => legacyWordsForUnderlineLine(pageWords, line, lineHeight));
+            if (legacy.length) {
+              const oldStart = ctx.chunkTextStart + Math.min(...legacy.map((w) => w.start));
+              const oldEnd = ctx.chunkTextStart + Math.max(...legacy.map((w) => w.end));
+              const oldText = rootText.slice(oldStart - ctx.chunkTextStart, oldEnd - ctx.chunkTextStart).split(/\s+/).filter(Boolean).join(" ");
+              if (target.start === oldStart && target.end === oldEnd && target.text === oldText &&
+                  oldStart <= absStart && oldEnd >= absEnd) {
+                correction = {
+                  start: absStart, end: absEnd, text: passage,
+                  ...quoteContext(ctx.fullText, absStart, absEnd),
+                  cfi: cfiFor(ctx.spineIndex, absStart, absEnd),
+                };
+              }
+            }
+          }
+
+          const corrected = correction.start !== undefined;
+          const same = !corrected && state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
           if (!same) {
-            await putHighlight({ ...target, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now }, { silent: true });
+            const next = { ...target, ...correction, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now };
+            await putHighlight(next, { silent: true });
+            const idx = existingHighlights.findIndex((h) => h.id === target.id);
+            if (idx >= 0) existingHighlights[idx] = next;
             updated++;
           }
           state.marks[target.id] = sig;
           if (clusters.length && clusterSig && cachedComment === undefined) {
             const image = renderHandwritingPng(clusters);
             if (image) {
-              newJobs.push({ id: "ocr-" + target.id + "-" + clusterSig.slice(0, 24), highlightId: target.id, bookId: ctx.book.id, image, clusterSig, createdAt: now });
+              newJobs.push({ id: ocrJobId(target.id, clusterSig), highlightId: target.id, bookId: ctx.book.id, image, clusterSig, createdAt: now });
               queuedOcr++;
             }
           }
@@ -675,7 +741,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         const image = renderHandwritingPng(clusters);
         if (image) {
           newJobs.push({
-            id: `ocr-${highlightId}-${clusterSig.slice(0, 24)}`,
+            id: ocrJobId(highlightId, clusterSig),
             highlightId,
             bookId: ctx.book.id,
             image,
@@ -691,6 +757,17 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
   await setMeta(metaKey, state);
 
   if (newJobs.length) {
+    // Append separate parts of a comment in the order the reader wrote them.
+    const writtenAt = new Map(ctx.placed.map(({ note }) => [note.id, note.createdAt || 0]));
+    const jobTime = (job: MarginOcrJob) => {
+      const times = job.clusterSig.split("|").filter(Boolean).map((key) => writtenAt.get(key.slice(0, key.lastIndexOf(":"))))
+        .filter((t): t is number => t !== undefined);
+      return times.length ? Math.min(...times) : Infinity;
+    };
+    newJobs.sort((a, b) => {
+      const ta = jobTime(a), tb = jobTime(b);
+      return ta === tb ? 0 : ta < tb ? -1 : 1;
+    });
     await enqueueMarginOcrJobs(newJobs, ctx.book.id, ctx.spineIndex);
     void processMarginOcrQueue().catch(() => undefined);
   }
@@ -708,11 +785,24 @@ function notifyOcrQueue() {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:ocr-queue"));
 }
 
+/** Stroke keys begin with the book and chapter, so every OCR job needs the full set of strokes as its identity. */
+export function ocrJobId(highlightId: string, clusterSig: string): string {
+  return "ocr-" + highlightId + "-" + clusterSig;
+}
+
 export async function enqueueMarginOcrJobs(jobs: MarginOcrJob[], bookId: string, spineIndex: number): Promise<void> {
   const queue = (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
-  const byId = new Map(queue.map((j) => [j.id, j]));
-  for (const job of jobs) byId.set(job.id, { ...job, bookId, spineIndex });
-  await setMeta(OCR_QUEUE_KEY, [...byId.values()]);
+  for (const job of jobs) {
+    const stored = { ...job, bookId, spineIndex };
+    // Also recognize pending jobs saved under the old, truncated ids.
+    const index = queue.findIndex((j) =>
+      j.id === job.id ||
+      (j.highlightId === job.highlightId && j.bookId === bookId && j.spineIndex === spineIndex && j.clusterSig === job.clusterSig)
+    );
+    if (index >= 0) queue[index] = stored;
+    else queue.push(stored);
+  }
+  await setMeta(OCR_QUEUE_KEY, queue);
   notifyOcrQueue();
 }
 

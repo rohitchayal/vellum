@@ -172,7 +172,6 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   if (flow.dataset.margin === "1") return layoutMargin(doc, scroller, flow, width, baseSides);
   flow.style.removeProperty("--mu");
   const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
-  const gap = spread ? SPREAD_GAP : COLUMN_GAP;
   let sides = baseSides;
   if (!spread && width - baseSides > measure) {
     const extra = Math.floor((width - baseSides - measure) / 2);
@@ -184,6 +183,10 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   // The column is the flow's content box. Using the scroller's full width made
   // every page turn overshoot by the flow's side padding (visible by page 4–5).
   const screen = Math.max(1, width - sides);
+  // A single column centred by wide side padding needs the same separation as Margin Mode:
+  // the gap is both side paddings, so adjacent pages stay off screen and each turn is one screen.
+  // Preserve the default gap whenever the existing padding is no wider than it (phones, narrow frames).
+  const gap = spread ? SPREAD_GAP : Math.max(COLUMN_GAP, sides);
   const perScreen = spread ? 2 : 1;
   const column = spread ? Math.max(1, Math.floor((screen - gap) / 2)) : screen;
   const step = column + gap;
