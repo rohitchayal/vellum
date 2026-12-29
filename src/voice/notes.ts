@@ -1,6 +1,7 @@
 import { duration, type VoiceNote } from "../../shared/vault";
 import { getHighlight, putHighlight, type Highlight } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
+import { canIntegrateComment } from "../../shared/commentIntegration";
 import { combineComment, keepDeletedVoiceTranscript } from "../notes/comments";
 
 /** Voice notes: the recording is kept on this device and queued for the server (sync uploads it, offline too);
@@ -101,8 +102,8 @@ async function write(card: Highlight, change: Partial<VoiceNote>) {
   const next: Highlight = { ...card, voice, updatedAt: Date.now() };
   if (card.kind === "voice") next.text = voice.transcript;
   await putHighlight(next);
-  // If this note already uses one combined comment, include a newly arrived transcript there too.
-  if (next.commentIntegration && voice.transcript.trim()) await combineComment(card.id);
+  // A transcript that arrives later joins the same editable comment.
+  if (canIntegrateComment(next) && voice.transcript.trim()) await combineComment(card.id);
   announce(card.id);
 }
 

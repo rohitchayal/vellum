@@ -214,9 +214,7 @@ export function integrateComment<T extends VaultItem>(item: T, noteAt?: number):
     else marker.voices = [...(marker.voices || []), add.key];
 
     const comment = next.note || "";
-    const duplicate = add.kind === "ink"
-      ? containsInkText(comment, add.text)
-      : contains(comment, add.text);
+    const duplicate = containsInkText(comment, add.text);
     if (!duplicate) {
       if (comment.trim()) {
         // Freeze the inferred times before inserting.

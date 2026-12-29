@@ -1,4 +1,4 @@
-import { inkInComment, voiceInComment } from "../../shared/commentIntegration";
+import { canIntegrateComment, inkInComment, voiceInComment } from "../../shared/commentIntegration";
 import { DataSection } from "../sync/DataSection";
 import { QuestionsBanner } from "../questions/QuestionsBanner";
 import { PassageText } from "./PassageText";
@@ -14,7 +14,7 @@ import { SavedNoteInk } from "../notes/NoteComposer";
 import { DeleteHandwriting } from "./DeleteHandwriting";
 import type { UndoableInk } from "../../shared/inkDeletion";
 import { useCommentEditor } from "../notes/useCommentEditor";
-import { COMMENT_CHANGED, combineLegacyInk, deleteVaultHandwriting, undoVaultHandwriting, saveComment, type CommentChange } from "../notes/comments";
+import { COMMENT_CHANGED, combineVaultTranscripts, deleteVaultHandwriting, undoVaultHandwriting, saveComment, type CommentChange } from "../notes/comments";
 import { appendNoteText } from "../../shared/noteInk";
 import { VoicePlayer as NoteVoicePlayer } from "../voice/Voice";
 import { isIPad } from "../device";
@@ -187,13 +187,14 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
     }).catch(() => setItems([]));
   }, []);
 
-  // Older handwriting kept its transcription separately. Move it into the comment once.
+  // Older handwriting and recordings kept their transcriptions separately. Move them into the comment once.
   useEffect(() => {
     if (!items) return;
     for (const item of items) {
-      if (!item.deleted && !item.purged && item.ink?.text?.trim() && !inkInComment(item)) {
-        void combineLegacyInk(item.id).catch(() => undefined);
-      }
+      if (item.deleted || item.purged) continue;
+      const ink = Boolean(item.ink?.text?.trim() && !inkInComment(item));
+      const voice = Boolean(canIntegrateComment(item) && item.voice?.transcript?.trim() && !voiceInComment(item));
+      if (ink || voice) void combineVaultTranscripts(item.id).catch(() => undefined);
     }
   }, [items]);
 
@@ -671,7 +672,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
-        {item.voice && item.kind !== "voice" ? <VoiceBlock deleteAction={<DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} />} cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
+        {item.voice && item.kind !== "voice" ? <VoiceBlock playerOnly={canIntegrateComment(item) && voiceInComment(item)} deleteAction={<DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} />} cardId={item.id} voice={item.voice} inComment={voiceInComment(item)} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} renderDelete={noteInkDelete(item)} /></div> : null}
         {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink vault-ink-block vault-ink-legacy" data-testid="item-ink">
@@ -1104,7 +1105,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
         {item.text ? <><blockquote className={isOneField(item) ? `detail-quote one ${item.kind}` : "detail-quote"}>{item.kind === "link" ? <>{item.url && youtubeId(item.url) ? <YouTubeIcon /> : null}{linkLabel(item.text, item.url)}</> : isOneField(item) ? renderComment(item.text, (text) => text) : <PassageText text={item.text} />}</blockquote>
         {item.attribution || item.work ? <cite className="card-source" data-testid="detail-source">— {[item.attribution, item.work].filter(Boolean).join(" · ")}</cite> : null}</> : null}
         {item.voice?.transcript && !voiceInComment(item) ? <p className="detail-text">{item.voice.transcript}</p> : null}
-        {item.voice ? <div className="voice-block voice-block-deletable" data-testid="detail-voice"><NoteVoicePlayer cardId={item.id} voice={item.voice} /><DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} /></div> : null}
+        {item.voice ? <div className={"voice-block voice-block-deletable" + (canIntegrateComment(item) && voiceInComment(item) ? " voice-block-player" : "")} data-testid="detail-voice"><NoteVoicePlayer cardId={item.id} voice={item.voice} /><DeleteHandwriting label="Delete voice recording" testId="delete-voice" onDelete={() => removeHandwriting(item.id, { kind: "voice" })} /></div> : null}
         {item.excerpt ? <p className="detail-text">{item.excerpt}</p> : null}
         {item.ink && inkBounds(item.ink) ? <div className="detail-ink vault-ink-block vault-ink-legacy"><div className="vault-ink-drawing"><InkSvg ink={item.ink} fit className="ink-thumb" height={120} /></div>{legacyInkDelete(item)}</div> : null}
         {isOneField(item) ? null : (

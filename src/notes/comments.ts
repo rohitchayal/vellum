@@ -1,7 +1,7 @@
 import { appendNoteText, mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { isOneField } from "../../shared/vault";
 import { commentTime, getHighlight, getHighlightRaw, listAllHighlights, mutateHighlight, type Highlight } from "../storage/db";
-import { integrateComment, integrateDeletedVoice, integrateLegacyInk } from "../../shared/commentIntegration";
+import { canIntegrateComment, integrateComment, integrateDeletedVoice, integrateLegacyInk, voiceInComment } from "../../shared/commentIntegration";
 import { filterDeletedBlocks, removeVaultInk, restoreVaultInk, withoutLegacyInk, withoutNoteInk, withoutNoteStrokes, type InkUndo, type UndoableInk } from "../../shared/inkDeletion";
 import { recognise } from "../ink/Ink";
 
@@ -224,6 +224,21 @@ export async function combineLegacyInk(id: string): Promise<Highlight | undefine
     emit({ item: row, integrated: recorded });
   }
   return row;
+}
+
+/** Vault cards keep handwriting and recording transcripts in their editable comment. */
+function vaultTranscripts(item: Highlight): Highlight | null | "combine" {
+  if (item.deleted || item.purged) return null;
+  if (canIntegrateComment(item) && item.voice?.transcript?.trim() && !voiceInComment(item)) return "combine";
+  return integrateLegacyInk(item);
+}
+
+export async function combineVaultTranscripts(id: string): Promise<Highlight | undefined> {
+  const current = await getHighlight(id);
+  if (!current) return current;
+  const pending = vaultTranscripts(current);
+  if (!pending) return current;
+  return pending === "combine" ? combineComment(id) : combineLegacyInk(id);
 }
 
 /** Delete a Vault handwriting block immediately; Undo restores the saved snapshot. */

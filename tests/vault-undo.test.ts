@@ -139,3 +139,50 @@ it("keeps a deleted voice transcript on a standalone voice card", async () => {
   expect(deleted.text).toBe(row.voice!.transcript);
   expect(deleted.voice).toBeUndefined();
 });
+
+it("integrates Vault voice transcripts into the comment once and preserves them through deletion and undo", async () => {
+  await comments.combineVaultTranscripts(row.id);
+  const combined = (await getHighlight(row.id))!;
+  expect(combined.note).toContain("Stoner stays because of Katherine.");
+  expect(combined.note?.split("\n").filter(l => l === row.voice!.transcript)).toHaveLength(1);
+  expect(combined.note?.split("\n").filter(l => l === row.ink!.text)).toHaveLength(1);
+  expect(combined.voice).toEqual(row.voice);
+
+  await comments.combineVaultTranscripts(row.id);
+  expect((await getHighlight(row.id))!.note).toBe(combined.note);
+
+  await putHighlight({ ...row, note: row.note + "\nAnother thought." });
+  expect((await getHighlight(row.id))!.note).toContain(row.voice!.transcript);
+  expect((await getHighlight(row.id))!.note).toContain("Another thought.");
+
+  const { row: deleted, undo } = await comments.deleteVaultHandwriting(row.id, { kind: "voice" });
+  expect(deleted.voice).toBeUndefined();
+  expect(deleted.note?.split("\n").filter(l => l === row.voice!.transcript)).toHaveLength(1);
+  const restored = await comments.undoVaultHandwriting(row.id, undo!);
+  expect(restored.voice).toEqual(row.voice);
+  expect(restored.note).toBe(deleted.note);
+
+  await mutateHighlight(row.id, c => ({ ...c, note: "Edited comment." }));
+  await comments.combineVaultTranscripts(row.id);
+  expect((await getHighlight(row.id))!.note).toBe("Edited comment.");
+});
+
+it("avoids duplicate voice text and leaves standalone recordings, Inbox and pending transcriptions alone", async () => {
+  const duplicate = { ...row, id: row.id + "-duplicate", ink: undefined, note: "My thought: " + row.voice!.transcript };
+  await putHighlight(duplicate);
+  await comments.combineVaultTranscripts(duplicate.id);
+  expect((await getHighlight(duplicate.id))!.note).toBe(duplicate.note);
+
+  for (const extra of [{ bookId: "inbox", kind: "voice" as const }, { bookId: "inbox", kind: "idea" as const }]) {
+    const item: Highlight = { ...row, id: row.id + "-" + extra.kind, ink: undefined, text: row.voice!.transcript, ...extra };
+    await putHighlight(item);
+    const before = await getHighlight(item.id);
+    await comments.combineVaultTranscripts(item.id);
+    expect(await getHighlight(item.id)).toEqual(before);
+  }
+
+  const pending: Highlight = { ...row, id: row.id + "-pending", ink: undefined, voice: { ...row.voice!, transcript: "", state: "transcribing" } };
+  await putHighlight(pending);
+  await comments.combineVaultTranscripts(pending.id);
+  expect((await getHighlight(pending.id))!.note).toBe(row.note);
+});

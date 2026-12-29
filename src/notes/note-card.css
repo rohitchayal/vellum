@@ -309,3 +309,14 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
 .passages .voice-block-deletable > .vault-ink-actions { margin-right: 0; }
 button.margin-page-open { margin: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .vault-ink-drawing .margin-page-ink { width: 100% !important; height: auto !important; max-height: 240px; }
+
+.voice-block.voice-block-player, .passages .voice-block.voice-block-player {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: end;
+  min-height: 0; margin-top: 10px; padding: 8px 0 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: transparent;
+}
+.voice-block-player > .player { align-self: center; min-width: 0; gap: 4px 10px; }
+.voice-block-player { column-gap: 8px; }
+.voice-block-player > .vault-ink-actions, .passages .voice-block.voice-block-player > .vault-ink-actions {
+  align-self: end; margin: 0 0 -8px;
+}
