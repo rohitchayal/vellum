@@ -11,6 +11,7 @@ import { flowSwipeTransform, getMarginOverflow, layoutFrame, setMarginOverflow, 
 import type { MarginOverflow } from "../../shared/margins";
 import { notePen, penSeen } from "../ink/Ink";
 import { onPalmCancel } from "../ink/palm";
+import { isIPhone } from "../device";
 import { putMarginInk, stamp } from "../storage/db";
 import { findScratchOutTargets, type ExistingStroke } from "./scratch";
 
@@ -493,7 +494,7 @@ export class MarginInkController {
 
   /** Should this pointer draw? The Pencil always does in margin mode; a finger or mouse only in Draw mode (never a finger once a Pencil has been used). */
   private draws(event: PointerEvent): boolean {
-    if (!this.host.on()) return false;
+    if (isIPhone() || !this.host.on()) return false;
     if (event.pointerType === "pen") return true;
     if (!this.tools.draw) return false;
     if (event.pointerType === "touch") return !penSeen();
@@ -502,7 +503,7 @@ export class MarginInkController {
 
   /** Listen on a freshly loaded chapter's document. Runs before the reader's own handlers (capture phase). */
   attach(doc: Document) {
-    if (this.attached.has(doc)) return;
+    if (isIPhone() || this.attached.has(doc)) return;
     this.attached.add(doc);
     let outsidePen: number | null = null;
     onPalmCancel(doc, (ids) => {

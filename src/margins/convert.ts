@@ -11,6 +11,7 @@
  */
 import { encodeStroke, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { MARGIN_FONT, type MarginInk } from "../../shared/margins";
+import { inkFingerprint, localMarginTranscription, makeMarginTranscription, type MarginTranscription } from "../../shared/inkTranscription";
 import {
   composeMarginNote,
   wordsForUnderlineLine,
@@ -28,7 +29,7 @@ import {
   type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -523,6 +524,13 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
   let updated = repaired;
   let queuedOcr = 0;
   const newJobs: MarginOcrJob[] = [];
+  const bindings = new Map<string, string[]>();
+  const bind = (id: string, sig: string) => {
+    if (!sig) return;
+    const list = bindings.get(id) || [];
+    if (!list.includes(sig)) list.push(sig);
+    bindings.set(id, list);
+  };
 
   const lastPage = Math.max(0, Math.ceil(ctx.scroller.scrollWidth / Math.max(1, ctx.geo.step)) - 1);
   const chunkText = ctx.root.textContent || "";
@@ -637,6 +645,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         const now = Date.now();
         const inkPreview = clustersForNote.length ? handwritingInkFromClusters(clustersForNote, now) : undefined;
         const sig = markSignature(mark);
+        bind(target.id, clusterSig);
         if (state.marks[target.id] === sig && note === target.note) continue;
         await putHighlight({ ...target, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now }, { silent: true });
         state.marks[target.id] = sig;
@@ -745,6 +754,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           }
 
           const corrected = correction.start !== undefined;
+          bind(target.id, clusterSig);
           if (previouslyConvertedFragments(mark, sig, state.marks[target.id], state.marks)) state.marks[target.id] = sig;
           const same = !corrected && state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
           if (!same) {
@@ -774,6 +784,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
       const existingRaw = await getHighlightRaw(highlightId);
 
       // Idempotency: if this exact stroke group was already converted (and highlight exists or was deliberately deleted), skip!
+      if (!existingRaw?.deleted) bind(highlightId, clusters.map((c) => c.id).sort().join("||"));
       if (state.marks[highlightId] === sig && existingRaw) continue;
       // If user explicitly deleted this highlight and hasn't added any new strokes, don't resurrect it.
       if (existingRaw?.deleted && state.marks[highlightId] === sig) continue;
@@ -846,6 +857,23 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
 
   await setMeta(metaKey, state);
 
+  // Share conversion status with other devices without changing the handwriting.
+  for (const [id, sigs] of bindings) {
+    await mutateHighlight(id, (current) => {
+      if (!current.ink?.strokes.length) return null;
+      const latest = current.marginTranscription;
+      const clusters: MarginTranscription["clusters"] = sigs.map((sig) => {
+        const cached = state.ocr[sig];
+        return { sig, state: cached === undefined ? "pending" : cached.trim() ? "done" : "failed" };
+      });
+      // Another device may already have transcribed the same unchanged handwriting.
+      if (latest && latest.ink === inkFingerprint(current.ink) && latest.state === "done" &&
+          keysOf(latest.clusters.map((c) => c.sig)) === keysOf(sigs)) return null;
+      const next = makeMarginTranscription(current.ink, clusters);
+      return JSON.stringify(latest) === JSON.stringify(next) ? null : { ...current, marginTranscription: next };
+    }, { silent: true });
+  }
+
   if (newJobs.length) {
     // Append separate parts of a comment in the order the reader wrote them.
     const writtenAt = new Map(ctx.placed.map(({ note }) => [note.id, note.createdAt || 0]));
@@ -896,6 +924,73 @@ export async function enqueueMarginOcrJobs(jobs: MarginOcrJob[], bookId: string,
   notifyOcrQueue();
 }
 
+function keysOf(sigs: string[]): string {
+  return [...new Set(sigs.flatMap((sig) => sig.split(/[|,]/).filter(Boolean)))].sort().join("|");
+}
+
+/** Read this chapter's conversion status; older devices only keep it locally. */
+export async function readLegacyInkStatus(item: Highlight): Promise<MarginTranscription | undefined> {
+  if (!item.ink) return undefined;
+  const converted = await getMeta<ConvertedRecord>(convertedMetaKey(item.bookId, item.spineIndex));
+  const queued = await listMarginOcrJobs();
+  return localMarginTranscription(item, converted, queued);
+}
+
+async function recordMarginTranscription(job: StoredJob, result: "done" | "failed") {
+  const item = await getHighlight(job.highlightId);
+  if (!item?.ink) return;
+  const local = await readLegacyInkStatus(item);
+  await mutateHighlight(job.highlightId, (current) => {
+    if (!current.ink) return null;
+    const previous = current.marginTranscription;
+    let clusters: MarginTranscription["clusters"];
+    if (previous && previous.ink === inkFingerprint(current.ink)) {
+      clusters = previous.clusters.map((c) => ({ ...c }));
+    } else {
+      clusters = [{ sig: job.clusterSig, state: result }];
+      if (local && local.state !== "done" && result === "done") {
+        // Keep another unconverted part visible until it has its own text.
+        const own = new Set(keysOf([job.clusterSig]).split("|"));
+        const others = keysOf(local.clusters.map((c) => c.sig)).split("|").filter((k) => k && !own.has(k));
+        if (others.length) clusters.push({ sig: others.join("|"), state: local.state });
+      }
+    }
+    const index = clusters.findIndex((c) => c.sig === job.clusterSig || keysOf([c.sig]) === keysOf([job.clusterSig]));
+    if (index >= 0) clusters[index] = { ...clusters[index], state: result };
+    else if (previous) {
+      const own = keysOf([job.clusterSig]);
+      const remaining = clusters.flatMap((c) => {
+        const other = own.split("|");
+        const left = keysOf([c.sig]).split("|").filter((k) => k && !other.includes(k));
+        return left.length ? [{ sig: left.join("|"), state: c.state }] : [];
+      });
+      clusters = [...remaining, { sig: job.clusterSig, state: result }];
+    }
+    const next = makeMarginTranscription(current.ink, clusters);
+    return JSON.stringify(previous) === JSON.stringify(next) ? null : { ...current, marginTranscription: next };
+  }, { silent: true });
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:ocr-queue"));
+}
+
+/** Publish conversion status saved before this status synced between devices. */
+export async function backfillMarginTranscriptions(): Promise<void> {
+  const queued = await listMarginOcrJobs();
+  const chapters = new Map<string, ConvertedRecord | undefined>();
+  for (const item of await listAllHighlights()) {
+    if (!item.ink?.strokes.length) continue;
+    if (item.marginTranscription?.ink === inkFingerprint(item.ink)) continue;
+    const key = convertedMetaKey(item.bookId, item.spineIndex);
+    if (!chapters.has(key)) chapters.set(key, await getMeta<ConvertedRecord>(key));
+    const local = localMarginTranscription(item, chapters.get(key), queued);
+    if (!local) continue;
+    await mutateHighlight(item.id, (current) => {
+      if (!current.ink || inkFingerprint(current.ink) !== local.ink) return null;
+      if (current.marginTranscription?.ink === local.ink) return null;
+      return { ...current, marginTranscription: local };
+    }, { silent: true });
+  }
+}
+
 export async function listMarginOcrJobs(): Promise<StoredJob[]> {
   return (await getMeta<StoredJob[]>(OCR_QUEUE_KEY)) || [];
 }
@@ -932,6 +1027,7 @@ export async function processMarginOcrQueue(
       const res = await transcribe(job.image);
       if (res.networkError) {
         remaining.push(...queue.slice(i));
+        await recordMarginTranscription(job, "failed").catch(() => undefined);
         break;
       }
       const text = res.text.trim();
@@ -951,6 +1047,7 @@ export async function processMarginOcrQueue(
           }
         }
       }
+      await recordMarginTranscription(job, text ? "done" : "failed").catch(() => undefined);
       done++;
     }
     await setMeta(OCR_QUEUE_KEY, remaining);
@@ -984,6 +1081,7 @@ export function startMarginOcrQueue(): void {
   if (queueStarted || typeof window === "undefined") return;
   queueStarted = true;
   const kick = () => { void processMarginOcrQueue().catch(() => undefined); };
+  window.setTimeout(() => { void backfillMarginTranscriptions().catch(() => undefined); }, 2500);
   window.addEventListener("online", kick);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
   window.setTimeout(kick, 2000);

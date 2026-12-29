@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useRecorder } from "../voice/useRecorder";
 import { baseMime } from "../voice/notes";
 import { appendComment } from "./comments";
@@ -75,6 +75,7 @@ let owner = 0;
 export function Dictation({ id, onStart }: { id: string; onStart?: () => void }) {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   const target = useRef(id);
+  const button = useRef<HTMLButtonElement>(null);
   const token = useRef(0);
   if (!token.current) token.current = ++owner;
   const rec = useRecorder(({ blob }) => {
@@ -108,6 +109,22 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
     document.addEventListener("focusin", focus, true);
     return () => document.removeEventListener("focusin", focus, true);
   }, [capturing]);
+  // A card the reader made very small gives its quote's space to the comment while recording.
+  // The card itself keeps the size the reader chose.
+  useLayoutEffect(() => {
+    if (!capturing) return;
+    const card = button.current?.closest(".note-card") as HTMLElement | null;
+    if (!card) return;
+    const update = () => { card.toggleAttribute("data-dictation-compact", card.getBoundingClientRect().height < 340); };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(card);
+    return () => {
+      observer.disconnect();
+      card.removeAttribute("data-dictation-compact");
+    };
+  }, [capturing]);
+
   const busy = Boolean(current.busy[id]);
   const failed = current.failed[id];
   const error = rec.state === "denied" ? "Microphone access was denied." :
@@ -121,6 +138,7 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
 
   return <>
     <button
+      ref={button}
       type="button"
       className={`note-mic${recording ? " recording" : ""}`}
       data-testid="voice-record"
@@ -152,11 +170,11 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
             {recording ? <span className="note-rec-dot" style={{ transform: `scale(${1 + Math.min(1, rec.level) * .5})` }} /> : null}
             {recording ? <span>Listening {clock}</span> : <span>Allow the microphone…</span>}
           </span>
-          <button type="button" data-testid="dictation-cancel" onPointerDown={(event) => event.preventDefault()} onClick={() => {
+          <button type="button" className="note-dictation-cancel" data-testid="dictation-cancel" aria-label="Cancel dictation" title="Cancel dictation" onPointerDown={(event) => event.preventDefault()} onClick={() => {
             rec.cancel();
             if (state.active === key) set({ active: "" });
-          }}>Cancel</button>
-          <button type="button" className="note-dictation-stop" data-testid="dictation-stop" disabled={!recording} onPointerDown={(event) => event.preventDefault()} onClick={() => rec.stop()}>Stop</button>
+          }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+          <button type="button" className="note-dictation-stop" data-testid="dictation-stop" aria-label="Stop dictation" title="Stop dictation" disabled={!recording} onPointerDown={(event) => event.preventDefault()} onClick={() => rec.stop()}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" style={{ fill: "currentColor", stroke: "none" }} /></svg></button>
         </> :
           busy ? "Transcribing…" :
           failed ? <>{failed.message} <button type="button" onClick={() => send(id, failed.blob)}>Retry</button><button type="button" onClick={() => set({ failed: without(state.failed, id) })}>Discard</button></> :

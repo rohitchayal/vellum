@@ -1,5 +1,11 @@
 import { detectIPad } from "../shared/device";
 
+/** Phones on which Vellum shows existing handwriting in the Vault but never creates new handwriting. */
+export function isIPhone(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPod/i.test(navigator.userAgent || "") || /iPhone|iPod/i.test(navigator.platform || "");
+}
+
 let cached: boolean | null = null;
 
 /** Is this an iPad (where margin mode and the slim rail are offered)? Read once per page load. */
