@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { youtubeId, youtubeUrlIn } from "../../shared/video";
 import { YouTubeIcon, VideoThumb } from "./VideoBlock";
 import { getPage, listAllHighlights, listPages, putHighlight, putPage, renameTagPage, resolveTagSuggestion, updateHighlightTags, type BookRecord, type Highlight } from "../storage/db";
@@ -6,14 +7,13 @@ import { commentParts } from "../../shared/links";
 import { isOneField, INBOX_ID } from "../../shared/vault";
 import { dismiss, hiddenIds, pruneDismissed, undismiss, allPages, blockId, keywordMentions, layout, linkInto, linkedIds, mergeBack, newPage, pageId, pageKey, splitBlock, unlinkFrom, appendPageTagPreservingText, removePageTag, tagPageFileName, tagPageMarkdown, type PageEntry, type PageRecord } from "../../shared/tagPages";
 import { saveFile } from "./exportVault";
-import { SuggestionEditor } from "./SuggestedTags";
-import { establishedTags, isSuggestedPage, pendingTags } from "../../shared/tagSuggestions";
+import { SuggestionLink } from "./SuggestedTags";
+import { isSuggestedPage, pendingTags } from "../../shared/tagSuggestions";
 import { linkWorldChanged, useLinkSuggest } from "./LinkSuggest";
-import { SyncStatus } from "../sync/SyncStatus";
 
 /**
  * Tag pages: #tag and [[page]] open the same page. Writing blocks on top, linked note cards placed among them,
- * and an Unlinked section below (plain-word mentions, then notes the AI finds are about the page). Same on every device.
+ * and separate Unlinked and Suggested sections below. Same on every device.
  */
 
 /** Open a page from anywhere in the app (a tapped #tag or [[link]]). */
@@ -29,8 +29,6 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const key = pageKey(name);
   const [items, setItems] = useState<Highlight[] | null>(null);
   const [page, setPage] = useState<PageRecord | null>(null);
-  const [pages, setPages] = useState<PageRecord[]>([]);
-  const [suggestionEdit, setSuggestionEdit] = useState<{ id: string; tag: string } | null>(null);
   const [focus, setFocus] = useState<{ id: string; caret: number } | null>(null);
   const [editing, setEditing] = useState("");
   const [draft, setDraft] = useState("");
@@ -42,7 +40,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const [renameToast, setRenameToast] = useState("");
   const renameRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (renaming) { renameRef.current?.focus(); renameRef.current?.select(); } }, [renaming]);
-  useEffect(() => { setRenaming(false); setSuggestionEdit(null); }, [key]);
+  useEffect(() => { setRenaming(false); }, [key]);
   useEffect(() => {
     if (!renameToast) return;
     const t = window.setTimeout(() => setRenameToast(""), 3200);
@@ -69,9 +67,8 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const timer = useRef(0);
 
   const load = async () => {
-    const [rows, stored, allStored] = await Promise.all([listAllHighlights(), getPage(pageId(key)), listPages()]);
+    const [rows, stored] = await Promise.all([listAllHighlights(), getPage(pageId(key))]);
     setItems(rows);
-    setPages(allStored);
     if (!dirty.current) setPage(stored && !stored.deleted ? stored : newPage(name));
   };
   useEffect(() => {
@@ -102,9 +99,28 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const titles = useMemo(() => new Map((books || []).map((book) => [book.id, book.title])), [books]);
   const linked = useMemo(() => (page && items ? linkedIds(items, page) : new Set<string>()), [items, page?.hidden, key]);
   const entries = useMemo(() => (page ? layout(page, linked) : []), [page, linked]);
-  // A page with no writing yet still opens on an empty first block (stored only once something is typed).
+  // The top writing area always opens on a writing block (stored only once something is typed).
+  // Saved writing that sits between linked cards keeps its original place.
   const firstId = useRef(blockId()).current;
-  const shown: PageEntry[] = useMemo(() => (entries.some((entry) => entry.t === "b") ? entries : [{ t: "b" as const, id: firstId, text: "" }, ...entries]), [entries]);
+  const shown: PageEntry[] = useMemo(() => (entries[0]?.t === "b" ? entries : [{ t: "b" as const, id: firstId, text: "" }, ...entries]), [entries]);
+  const writingRef = useRef<HTMLDivElement>(null);
+  const [writingMin, setWritingMin] = useState<number | null>(null);
+  const ready = Boolean(page && items);
+  useLayoutEffect(() => {
+    const node = writingRef.current;
+    if (!ready || !node) return;
+    const main = node.closest(".tp-main");
+    const viewport = window.visualViewport;
+    const measure = () => {
+      // Keep the writing area steady while the on-screen keyboard is open.
+      if (node.contains(document.activeElement) && viewport && viewport.height < window.innerHeight - 50) return;
+      const top = node.getBoundingClientRect().top + (main?.scrollTop || 0);
+      setWritingMin(Math.max(160, Math.round(window.innerHeight / 2 - top - 10)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [ready, key]);
   useEffect(() => {
     if (!exportOpen) return;
     const onDown = (event: MouseEvent) => {
@@ -131,10 +147,6 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
   const mentions = useMemo(() => (items ? keywordMentions(items.filter((item) => !item.purged), page?.name || name, linked) : []), [items, linked, page?.name]);
   const suggested = useMemo(() => (items || []).filter((item) => !linked.has(item.id) && pendingTags(item).some((row) => row.tag === key)), [items, linked, key]);
   const suggestedIds = useMemo(() => new Set(suggested.map((item) => item.id)), [suggested]);
-  const existingTags = useMemo(() => {
-    const values = establishedTags(items || [], page ? [...pages.filter((p) => p.key !== key), page] : pages);
-    return [...values].map(([k, n]) => ({ key: k, name: n })).sort((a, b) => Number(b.key === key) - Number(a.key === key) || a.key.localeCompare(b.key));
-  }, [items, pages, page, key]);
   const suggestedTitle = isSuggestedPage(key, items || [], page ? [page] : []);
 
   /** Change the page: shown at once, stored after a short pause (the order on screen is what gets kept). */
@@ -161,20 +173,18 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     setItems((rows) => rows?.map((row) => (row.id === note.id ? note : row)) || rows);
   }
 
-  async function resolve(item: Highlight, original: string, action: "confirm" | "remove", chosen = original): Promise<boolean> {
+  async function resolve(item: Highlight, action: "confirm" | "remove") {
     flush();
-    const note = await resolveTagSuggestion(item.id, original, action, chosen);
-    if (!note || pendingTags(note).some((row) => row.tag === original)) return false;
+    const note = await resolveTagSuggestion(item.id, key, action);
+    if (!note) return;
     rememberNote(note);
-    setSuggestionEdit(null);
     await load();
-    return true;
   }
 
   async function link(item: Highlight) {
     if (!page) return;
     if (pendingTags(item).some((row) => row.tag === key)) {
-      await resolve(item, key, "confirm");
+      await resolve(item, "confirm");
       return;
     }
     const after = linkInto({ ...page, body: entries }, item.id);
@@ -239,12 +249,6 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     }
   }
 
-  function addBlockAtEnd() {
-    const id = blockId();
-    change([...entries, { t: "b", id, text: "" }], page?.hidden);
-    setFocus({ id, caret: 0 });
-  }
-
   const sourceOf = (item: Highlight) => (item.bookId === INBOX_ID ? item.capturedFrom ? "Inbox · " + item.capturedFrom : "Inbox" : titles.get(item.bookId) || item.sourceTitle || "Untitled");
   const parts = (text: string): ReactNode => commentParts(text).map((part, i) => part.kind === "text" ? <span key={i}>{part.text}</span>
     // A span, not a button: a tag wraps with the sentence instead of becoming a centred box.
@@ -264,7 +268,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
             <button type="button" className="tp-show" data-testid="show-again" aria-label="Show again in Unlinked" onClick={() => showAgain(item)}>Show again</button>
           ) : mode === "linked" ? null : (
             <button type="button" className="tp-dismiss" data-testid="dismiss" aria-label="Not for this page" title="Not for this page"
-              onClick={() => { if (mode === "ai") void resolve(item, key, "remove"); else dismissCard(item); }}>
+              onClick={() => { if (mode === "ai") void resolve(item, "remove"); else dismissCard(item); }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.2A9.6 9.6 0 0 1 12 5c5 0 9 4.5 9.8 6.2a1.8 1.8 0 0 1 0 1.6 15 15 0 0 1-2.6 3.3" /><path d="M6.6 6.7A14.6 14.6 0 0 0 2.2 11.2a1.8 1.8 0 0 0 0 1.6C3 14.5 7 19 12 19a9.4 9.4 0 0 0 5.4-1.7" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
             </button>
           )}
@@ -292,19 +296,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
         {pendingTags(item).length ? (
           <div className="hs-tags hs-page-tags">
             {pendingTags(item).map((suggestion) => (
-              <Fragment key={suggestion.tag}>
-                {suggestionEdit?.id === item.id && suggestionEdit.tag === suggestion.tag ? null : (
-                  <button type="button" className="hs-suggested" data-testid="suggested-tag"
-                    aria-label={"Review suggested hashtag #" + suggestion.tag}
-                    onClick={() => setSuggestionEdit({ id: item.id, tag: suggestion.tag })}>#{suggestion.tag}</button>
-                )}
-                {suggestionEdit?.id === item.id && suggestionEdit.tag === suggestion.tag ? (
-                  <SuggestionEditor original={suggestion.tag} existing={existingTags}
-                    onConfirm={(chosen) => resolve(item, suggestion.tag, "confirm", chosen)}
-                    onRemove={() => resolve(item, suggestion.tag, "remove")}
-                    onCancel={() => setSuggestionEdit(null)} />
-                ) : null}
-              </Fragment>
+              <SuggestionLink key={suggestion.tag} tag={suggestion.tag} onOpen={(tag) => { flush(); openTagPage(tag); }} />
             ))}
           </div>
         ) : null}
@@ -363,6 +355,21 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
 
   const linkedHeading = <h2 className="hs-heading" data-testid="linked-heading">Linked <span className="tp-count">{linked.size}</span></h2>;
 
+  const firstLinkedIndex = shown.findIndex((entry) => entry.t === "n");
+  const topWritingEnd = firstLinkedIndex < 0 ? shown.length : firstLinkedIndex;
+  const firstLinked = shown.find((entry) => entry.t === "n" && byId.has(entry.id));
+  const renderEntry = (entry: PageEntry): ReactNode => {
+    if (entry.t === "n") {
+      const item = byId.get(entry.id);
+      if (!item) return null;
+      return firstLinked?.id === entry.id ? <Fragment key={"linked-" + entry.id}>{linkedHeading}{card(item, "linked")}</Fragment> : card(item, "linked");
+    }
+    return <Block key={entry.id} entry={entry} placeholder="Write" focus={focus?.id === entry.id ? focus.caret : null} onFocused={() => setFocus(null)}
+      render={parts}
+      onText={(text) => change(shown.map((row) => (row.t === "b" && row.id === entry.id ? { ...row, text } : row)), page?.hidden, false)}
+      onKey={(event) => onBlockKey(event, entry)} />;
+  };
+
   return (
     <div className="app tag-page" data-testid="tag-page">
       <header className="bar tp-head">
@@ -394,7 +401,6 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
           ) : (
             <h1 className={"brand tp-title" + (suggestedTitle ? " hs-suggested-title" : "")}><button type="button" className="tp-title-btn" data-testid="tag-title" title="Rename this page" aria-label={"#" + title + ", rename"} onClick={() => { setRenameDraft(title); setRenaming(true); }}><span className="tp-hash" aria-hidden="true">#</span>{title}</button></h1>
           )}
-          <div className="count">{suggestedTitle ? "Suggested hashtag · " + suggested.length + " suggested" : linked.size === 1 ? "1 linked note" : linked.size + " linked notes"} <SyncStatus /></div>
         </div>
       </header>
       {exportToast ? <div className="tp-toast" role="status" data-testid="tag-export-toast">{exportToast}</div> : null}
@@ -402,20 +408,24 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
       <main className="tp-main">
         {page && items ? (
           <>
-            <section className={"tp-body" + (shown[0]?.t === "b" && !shown[0].text && shown.every((e, i) => i === 0 || e.t === "n") ? " hs-empty-writing" : "")} aria-label="Page">
-              {shown.map((entry) => {
-                if (entry.t === "n") {
-                  const item = byId.get(entry.id);
-                  if (!item) return null;
-                  const first = shown.find((row) => row.t === "n" && byId.has(row.id));
-                  return first?.id === entry.id ? <Fragment key={"linked-" + entry.id}>{linkedHeading}{card(item, "linked")}</Fragment> : card(item, "linked");
-                }
-                return <Block key={entry.id} entry={entry} placeholder={"Write about " + title + "…"} focus={focus?.id === entry.id ? focus.caret : null} onFocused={() => setFocus(null)}
-                  render={parts}
-                  onText={(text) => change(shown.map((row) => (row.t === "b" && row.id === entry.id ? { ...row, text } : row)), page.hidden, false)}
-                  onKey={(event) => onBlockKey(event, entry)} />;
-              })}
-              <button type="button" className="tp-add" data-testid="add-block" onClick={addBlockAtEnd}>+ Write</button>
+            <section className="tp-body" aria-label="Page">
+              <div ref={writingRef} className="hs-writing" data-testid="page-writing" aria-label="Page writing"
+                style={writingMin !== null ? { minHeight: writingMin } : undefined}
+                onClick={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest("textarea, .tp-block, button, a, [role=button]")) return;
+                  const blocks = writingRef.current?.querySelectorAll<HTMLElement>(".tp-block-wrap");
+                  const last = blocks?.[blocks.length - 1];
+                  const field = last?.querySelector<HTMLTextAreaElement>("textarea");
+                  const text = last?.querySelector<HTMLElement>("p.tp-block");
+                  if (field) {
+                    field.focus();
+                    field.setSelectionRange(field.value.length, field.value.length);
+                  } else text?.click();
+                }}>
+                {shown.slice(0, topWritingEnd).map((entry) => renderEntry(entry))}
+              </div>
+              {shown.slice(topWritingEnd).map((entry) => renderEntry(entry))}
               {!linked.size ? <>{linkedHeading}<p className="note hs-empty">No confirmed highlights yet.</p></> : null}
             </section>
             <section className="tp-unlinked" aria-label="Unlinked" data-testid="unlinked">
@@ -448,8 +458,9 @@ function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: 
   const [active, setActive] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const suggest = useLinkSuggest({ value: entry.text, setValue: onText, field: ref });
-  useEffect(() => { if (focus !== null) setActive(true); }, [focus]);
-  useEffect(() => {
+  // Focus the next bullet before another keystroke can land in the previous one.
+  useLayoutEffect(() => { if (focus !== null) setActive(true); }, [focus]);
+  useLayoutEffect(() => {
     const node = ref.current;
     if (!active || !node) return;
     grow(node);
@@ -457,12 +468,12 @@ function Block({ entry, placeholder, focus, onFocused, onText, onKey, render }: 
   }, [active, focus]);
   const video = youtubeUrlIn(entry.text);
   // A YouTube link in the writing becomes a video block under it (the text stays editable above).
-  const field = !active && entry.text.trim() ? <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { setActive(true); window.setTimeout(() => { const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } }, 0); } }}>{render(entry.text)}</p> : <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
+  const field = !active && entry.text.trim() ? <p className="tp-block" data-testid="page-block" onClick={(event) => { if (!(event.target as HTMLElement).closest(".tp-ref")) { flushSync(() => setActive(true)); const node = ref.current; if (node) { node.focus(); node.setSelectionRange(node.value.length, node.value.length); } } }}>{render(entry.text)}</p> : <textarea ref={ref} className="tp-block tp-field" data-testid="page-block-edit" rows={1} value={entry.text} placeholder={placeholder} aria-label="Page text" autoCapitalize="sentences"
     onFocus={() => setActive(true)} onBlur={() => { suggest.close(); setActive(false); }}
     onChange={(event) => { onText(event.target.value); suggest.refresh(event.target.value, event.target.selectionStart ?? undefined); grow(event.currentTarget); }}
     onSelect={() => suggest.refresh()}
     onKeyDown={(event) => { if (suggest.onKeyDown(event)) return; onKey(event); }} />;
-  return <div className="tp-block-wrap">{field}{suggest.list}{video ? <TagVideoLink url={video} /> : null}</div>;
+  return <div className="tp-block-wrap"><span className="hs-bullet" aria-hidden="true" />{field}{suggest.list}{video ? <TagVideoLink url={video} /> : null}</div>;
 }
 
 /** The comment/note editor on a card shown on a tag page, with the same #tag and [[link]] suggestions. */

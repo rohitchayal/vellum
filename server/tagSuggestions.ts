@@ -7,6 +7,7 @@ import { diffFields, materialize, type Change, type Fields, type Kind } from "..
 import { pageId, pageKey, allPages, type PageRecord } from "../shared/tagPages";
 import {
   centroid, cleanTag, clusterPage, confirmedTags, decodeVector, dot, establishedTags,
+  hasTopicDecisions, isUntagged,
   makeCluster, pendingTags, planSuggestions, sameTag,
   type SuggestionItem, type SuggestedTag,
 } from "../shared/tagSuggestions";
@@ -102,8 +103,8 @@ export class TagSuggestionWorker {
   }
 
   private eligible(item: SuggestionItem | undefined): item is SuggestionItem {
-    return Boolean(item && !item.deleted && !item.purged && !confirmedTags(item).size &&
-      !pendingTags(item).length && !item.suggestedTags?.length && !item.handledTagSuggestions?.length);
+    return Boolean(item && !item.deleted && !item.purged && isUntagged(item) &&
+      !pendingTags(item).length && !item.suggestedTags?.length && !hasTopicDecisions(item));
   }
 
   private assign(now: Snapshot, assignments: Map<string, SuggestedTag[]>): Change[] {

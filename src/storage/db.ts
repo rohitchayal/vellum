@@ -598,7 +598,7 @@ export async function getPage(id: string): Promise<PageRecord | undefined> {
 }
 
 /** Confirm or remove a suggestion in one transaction, starting from the latest stored copy of the note. */
-export async function resolveTagSuggestion(id: string, original: string, action: "confirm" | "remove", chosen = original): Promise<Highlight | undefined> {
+export async function resolveTagSuggestion(id: string, original: string, action: "confirm" | "remove"): Promise<Highlight | undefined> {
   const { confirmSuggestion, removeSuggestion } = await import("../../shared/tagSuggestions");
   const { pageId, pageKey } = await import("../../shared/tagPages");
   const database = await db();
@@ -607,7 +607,7 @@ export async function resolveTagSuggestion(id: string, original: string, action:
   const before = await highlights.get(id);
   let next: Highlight | undefined;
   if (before && !before.deleted && !before.purged) {
-    const patch = action === "confirm" ? confirmSuggestion(before, original, chosen) : removeSuggestion(before, original);
+    const patch = action === "confirm" ? confirmSuggestion(before, original) : removeSuggestion(before, original);
     if (patch) {
       next = { ...before, ...patch, updatedAt: Date.now() };
       if (action === "confirm") {
@@ -618,7 +618,7 @@ export async function resolveTagSuggestion(id: string, original: string, action:
       await queueFields(tx.objectStore("outbox") as never, "highlight", id, diffFields(before as never, next as never, stamp()));
       if (action === "confirm") {
         const pages = tx.objectStore("pages");
-        const target = await pages.get(pageId(pageKey(next && chosen ? chosen : original)));
+        const target = await pages.get(pageId(pageKey(original)));
         if (target && !target.deleted && ((target.hidden || []).includes(id) || (target.dismissed || []).includes(id))) {
           const hidden = (target.hidden || []).filter((x) => x !== id);
           const dismissed = (target.dismissed || []).filter((x) => x !== id);

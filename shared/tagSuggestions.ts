@@ -31,6 +31,19 @@ export type SuggestionItem = {
   handledTagSuggestions?: string[];
 };
 
+/** Status and working tags do not describe a topic, so a highlight carrying only these still counts as untagged. */
+export const STATUS_TAGS: ReadonlySet<string> = new Set(["todo", "to-do", "done", "question"]);
+
+/** Whether a highlight has no topic tag yet and can therefore receive suggestions. */
+export function isUntagged(item: SuggestionItem): boolean {
+  return ![...confirmedTags(item)].some((tag) => !STATUS_TAGS.has(tag));
+}
+
+/** Decisions about topic suggestions; manually linking or unlinking a status tag does not count. */
+export function hasTopicDecisions(item: SuggestionItem): boolean {
+  return Boolean(item.handledTagSuggestions?.some((tag) => !STATUS_TAGS.has(pageKey(tag))));
+}
+
 export const MAX_SUGGESTIONS = 2;
 export const EXISTING_TAG_MIN = 0.71;
 export const SECOND_TAG_MIN = 0.75;
@@ -66,19 +79,18 @@ export function pendingTags(item: SuggestionItem): SuggestedTag[] {
   return out.slice(0, MAX_SUGGESTIONS);
 }
 
-/** A tag as the comment parser reads it. Spaces and a leading # are accepted while renaming. */
+/** A new tag as the comment parser reads it. */
 export function cleanTag(value: string): string {
   const key = pageKey(value);
   return /^[\p{L}\p{N}_-]{1,40}$/u.test(key) ? key : "";
 }
 
-export function confirmSuggestion<T extends SuggestionItem>(item: T, original: string, chosen = original): Partial<T> | null {
-  const from = pageKey(original);
-  const to = cleanTag(chosen);
-  if (!to || !liveItem(item) || !pendingTags(item).some((row) => row.tag === from)) return null;
+export function confirmSuggestion<T extends SuggestionItem>(item: T, original: string): Partial<T> | null {
+  const to = pageKey(original);
+  if (!to || !liveItem(item) || !pendingTags(item).some((row) => row.tag === to)) return null;
   const patch: Record<string, unknown> = {
-    suggestedTags: pendingTags(item).filter((row) => row.tag !== from && row.tag !== to),
-    handledTagSuggestions: [...new Set([...(item.handledTagSuggestions || []), from, to])],
+    suggestedTags: pendingTags(item).filter((row) => row.tag !== to),
+    handledTagSuggestions: [...new Set([...(item.handledTagSuggestions || []), to])],
   };
   if (!confirmedTags(item).has(to)) {
     const field = isOneField(item) ? "text" : "note";
@@ -188,6 +200,7 @@ export function planSuggestions(input: {
     const v = vectors.get(item.id);
     if (!v) continue;
     for (const key of confirmedTags(item)) {
+      if (STATUS_TAGS.has(key)) continue;
       if (input.hidden?.get(key)?.has(item.id)) continue;
       const list = members.get(key) || [];
       list.push(v);
@@ -203,6 +216,7 @@ export function planSuggestions(input: {
   }
   // Stored clusters keep their original name and can collect later highlights without another AI call.
   for (const page of pages) {
+    if (STATUS_TAGS.has(page.key)) continue;
     for (const cluster of page.tagClusters || []) {
       const center = decodeVector(fromBase64(cluster.centroid));
       if (center.length) prototypes.push({ key: page.key, members: [], memberIds: cluster.members, center, existing: established.has(page.key) });
@@ -213,9 +227,9 @@ export function planSuggestions(input: {
   const unmatched: SuggestionItem[] = [];
   for (const item of items) {
     const v = vectors.get(item.id);
-    if (!v || confirmedTags(item).size) continue;
+    if (!v || !isUntagged(item)) continue;
     // Once attached, suggestions stay put. Confirming or removing them never causes a stream of replacements.
-    if (pendingTags(item).length || item.handledTagSuggestions?.length || item.suggestedTags?.length) continue;
+    if (pendingTags(item).length || hasTopicDecisions(item) || item.suggestedTags?.length) continue;
 
     const best = new Map<string, { score: number; existing: boolean }>();
     for (const p of prototypes) {

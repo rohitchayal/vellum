@@ -63,6 +63,28 @@ describe("hashtag suggestions", () => {
     expect(items).toEqual(original);
   });
 
+  it("ignores status tags when deciding whether a highlight is untagged, without suggesting status tags", () => {
+    const items = [
+      note("tagged", { note: "#mental-models" }),
+      note("other", { note: "#todo" }),
+      note("waiting", { note: "Revisit this #todo" }),
+      note("already-topic", { note: "#todo #insight" }),
+      note("dismissed", { note: "#TODO", handledTagSuggestions: ["mental-models"] }),
+    ];
+    const vectors = new Map(items.map((item) => [item.id, axis(0)]));
+    vectors.set("already-topic", axis(6));
+    const plan = planSuggestions({ items, pages: [], vectors });
+    expect(plan.assignments.get("waiting")?.map((s) => s.tag)).toEqual(["mental-models"]);
+    expect(plan.assignments.get("other")?.map((s) => s.tag)).toEqual(["mental-models"]);
+    expect(plan.assignments.has("already-topic")).toBe(false);
+    expect(plan.assignments.has("dismissed")).toBe(false);
+    const waiting = { ...items[2], suggestedTags: plan.assignments.get("waiting") };
+    expect({ ...waiting, ...confirmSuggestion(waiting, "mental-models")! }.note).toBe("Revisit this #todo\n#mental-models");
+
+    const clustered = [note("x", { note: "#todo" }), note("y"), note("z", { tags: ["question"] })];
+    expect(planSuggestions({ items: clustered, pages: [], vectors: new Map(clustered.map((item) => [item.id, axis(4)])) }).clusters).toEqual([["x", "y", "z"]]);
+  });
+
   it("requires several similar unmatched highlights before proposing a new tag", () => {
     const items = [note("x"), note("y"), note("z"), note("other")];
     const vectors = new Map([["x", axis(3)], ["y", axis(3)], ["z", axis(3)], ["other", axis(4)]]);
@@ -83,8 +105,8 @@ describe("hashtag suggestions", () => {
     expect(pendingTags({ ...removed, note: "Edited comment", suggestedTags: item.suggestedTags })).toEqual([]);
 
     const idea = note("i", { bookId: "inbox", kind: "idea", text: "An idea", suggestedTags: [{ tag: "habits", score: .9 }] });
-    expect({ ...idea, ...confirmSuggestion(idea, "habits", "Daily routines")! }.text).toBe("An idea\n#daily-routines");
-    expect(confirmSuggestion(idea, "habits", "bad!tag")).toBeNull();
+    expect({ ...idea, ...confirmSuggestion(idea, "habits")! }.text).toBe("An idea\n#habits");
+    expect(confirmSuggestion(idea, "missing")).toBeNull();
   });
 
   it("stores one permanent cluster name, syncs it, and never brings back a removed suggestion", async () => {
