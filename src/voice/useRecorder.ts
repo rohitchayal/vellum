@@ -24,6 +24,7 @@ export function useRecorder(onDone: (recording: Recording) => void, options: { f
   const [capped, setCapped] = useState(false);
   const parts = useRef<{ recorder?: MediaRecorder; stream?: MediaStream; chunks: Blob[]; started: number; timer?: number; frame?: number; audio?: AudioContext; discard?: boolean }>({ chunks: [], started: 0 });
   const done = useRef(onDone);
+  const generation = useRef(0);
   done.current = onDone;
   const mounted = useRef(true);
   const finishOnUnmount = useRef(Boolean(options.finishOnUnmount));
@@ -51,6 +52,7 @@ export function useRecorder(onDone: (recording: Recording) => void, options: { f
   async function start() {
     if (state === "asking" || state === "recording") return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setState("unsupported"); return; }
+    const attempt = ++generation.current;
     setCapped(false);
     setElapsed(0);
     setState("asking");
@@ -62,11 +64,12 @@ export function useRecorder(onDone: (recording: Recording) => void, options: { f
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (error) {
       void audio?.close().catch(() => undefined);
+      if (attempt !== generation.current) return;
       setState(error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError") ? "denied" : "error");
       return;
     }
-    // The note closed while the browser was asking for the microphone.
-    if (finishOnUnmount.current && !mounted.current) {
+    // The note closed or the reader cancelled while the browser was asking for the microphone.
+    if ((finishOnUnmount.current && !mounted.current) || attempt !== generation.current) {
       stream.getTracks().forEach((track) => track.stop());
       void audio?.close().catch(() => undefined);
       return;
@@ -134,6 +137,7 @@ export function useRecorder(onDone: (recording: Recording) => void, options: { f
   }
 
   function cancel() {
+    generation.current++;
     const recorder = parts.current.recorder;
     if (recorder?.state === "recording") { parts.current.discard = true; recorder.stop(); } else { cleanup(); setState("idle"); }
   }

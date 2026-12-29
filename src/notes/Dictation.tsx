@@ -59,6 +59,17 @@ function send(id: string, blob: Blob) {
   queues.set(id, job);
 }
 
+/** Blur whichever field has the keyboard, in the app or in the book. */
+export function dismissKeyboard() {
+  let el = document.activeElement as HTMLElement | null;
+  while (el?.tagName === "IFRAME") {
+    const inner = (el as HTMLIFrameElement).contentDocument?.activeElement as HTMLElement | null;
+    el.blur();
+    el = inner;
+  }
+  if (el?.matches("textarea, input, [contenteditable=true]")) el.blur();
+}
+
 let owner = 0;
 
 export function Dictation({ id, onStart }: { id: string; onStart?: () => void }) {
@@ -85,6 +96,18 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
   }, []);
 
   const recording = rec.state === "recording";
+  const capturing = recording || rec.state === "asking";
+  // While recording, nothing should bring the keyboard back over the controls.
+  useEffect(() => {
+    if (!capturing) return;
+    dismissKeyboard();
+    const focus = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.matches?.("textarea, input, [contenteditable=true]")) target.blur();
+    };
+    document.addEventListener("focusin", focus, true);
+    return () => document.removeEventListener("focusin", focus, true);
+  }, [capturing]);
   const busy = Boolean(current.busy[id]);
   const failed = current.failed[id];
   const error = rec.state === "denied" ? "Microphone access was denied." :
@@ -105,10 +128,14 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
       title={label}
       aria-pressed={recording}
       disabled={rec.state === "asking" || (!recording && (busy || Boolean(failed) || another))}
-      onPointerDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        if (!recording) dismissKeyboard();
+      }}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         if (recording) { rec.stop(); return; }
+        dismissKeyboard();
         target.current = id;
         set({ active: key, message: without(state.message, id) });
         onStart?.();
@@ -118,9 +145,19 @@ export function Dictation({ id, onStart }: { id: string; onStart?: () => void })
       {recording ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" style={{ fill: "currentColor" }} /></svg> :
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></svg>}
     </button>
-    {recording || busy || failed || error ? (
-      <div className="note-dictation-status" role="status" data-testid="dictation-status">
-        {recording ? <><span className="note-rec-dot" style={{ transform: `scale(${1 + Math.min(1, rec.level) * .5})` }} />Listening {clock}<button type="button" onClick={() => rec.stop()}>Stop</button></> :
+    {capturing || busy || failed || error ? (
+      <div className={capturing ? "note-dictation-status active" : "note-dictation-status"} role="status" data-testid="dictation-status">
+        {capturing ? <>
+          <span className="note-listening">
+            {recording ? <span className="note-rec-dot" style={{ transform: `scale(${1 + Math.min(1, rec.level) * .5})` }} /> : null}
+            {recording ? <span>Listening {clock}</span> : <span>Allow the microphone…</span>}
+          </span>
+          <button type="button" data-testid="dictation-cancel" onPointerDown={(event) => event.preventDefault()} onClick={() => {
+            rec.cancel();
+            if (state.active === key) set({ active: "" });
+          }}>Cancel</button>
+          <button type="button" className="note-dictation-stop" data-testid="dictation-stop" disabled={!recording} onPointerDown={(event) => event.preventDefault()} onClick={() => rec.stop()}>Stop</button>
+        </> :
           busy ? "Transcribing…" :
           failed ? <>{failed.message} <button type="button" onClick={() => send(id, failed.blob)}>Retry</button><button type="button" onClick={() => set({ failed: without(state.failed, id) })}>Discard</button></> :
           <>{error}<button type="button" aria-label="Dismiss message" onClick={() => { rec.reset(); set({ message: without(state.message, id) }); }}>×</button></>}

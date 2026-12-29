@@ -35,27 +35,27 @@ html.keyboard-open .pop.note-sheet.note-card { gap: 8px; padding: 12px 16px 14px
 
 .pop.note-sheet.note-card .note-head {
   display: flex; flex: none; align-items: center; justify-content: space-between;
-  padding: 0; margin: 0; min-height: 44px; touch-action: pan-y;
+  padding: 0; margin: 4px 0 0; min-height: 44px; touch-action: pan-y;
 }
 .pop.note-sheet.note-card .note-head h2 {
   margin: 0; font: 500 23px/28px Newsreader, Georgia, serif; color: var(--read); letter-spacing: normal;
 }
-.pop.note-sheet.note-card .note-card-actions { display: flex; align-items: center; gap: 8px; margin-right: 35px; }
+.pop.note-sheet.note-card .note-card-actions { display: flex; align-items: center; gap: 8px; margin-right: 0; }
 .pop.note-sheet.note-card .note-card-done {
   flex: none; height: 44px; min-width: 68px; padding: 0 18px;
   border: 0; border-radius: 22px; background: var(--fg); color: var(--card);
   font: 500 15px/44px Outfit, sans-serif; cursor: pointer;
 }
 .pop.note-sheet.note-card .note-resize {
-  position: absolute; right: 3px; top: 3px; width: 44px; height: 44px;
+  position: absolute; right: 0; top: 0; width: 48px; height: 48px;
   display: flex; align-items: flex-start; justify-content: flex-end;
-  padding: 8px 8px 0 0; box-sizing: border-box;
+  padding: 9px 9px 0 0; box-sizing: border-box;
   cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
-  color: var(--muted); z-index: 5; border-radius: 12px;
+  color: rgba(120, 116, 110, .62); z-index: 4; border-radius: 12px;
 }
 .pop.note-sheet.note-card .note-resize svg {
-  width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9;
-  stroke-linecap: round; transform: rotate(180deg); pointer-events: none;
+  width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.1;
+  stroke-linecap: round; pointer-events: none;
 }
 .pop.note-sheet.note-card .note-resize:focus-visible { outline: 2px solid #c08a2e; }
 
@@ -95,7 +95,7 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
   outline: none; resize: none; touch-action: pan-y;
 }
 .pop.note-sheet.note-card .note-composer.has-ink textarea.pop-comment {
-  height: auto !important; overflow: hidden;
+  flex: none; height: var(--note-comment-height, auto) !important; overflow: hidden;
 }
 .pop.note-sheet.note-card .pop-comment::placeholder { color: var(--muted); opacity: 1; }
 .note-composer.writing-overlay textarea::placeholder { color: transparent !important; }
@@ -145,7 +145,7 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
 
 @media (min-width: 601px) {
   .pop.note-sheet.note-card { padding: 18px 22px 22px; gap: 16px; }
-  .pop.note-sheet.note-card .note-card-actions { margin-right: 33px; }
+  .pop.note-sheet.note-card .note-card-actions { margin-right: 0; }
   .pop.note-sheet.note-card .note-quote { font-size: 21px; line-height: 29px; }
   html.keyboard-open .pop.note-sheet.note-card { padding: 14px 22px 18px; gap: 10px; }
 }
@@ -159,3 +159,41 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
 
 .note-compact-done { display: flex; justify-content: flex-end; }
 .note-ink-saved > .note-ink-drawing { max-height: 240px; object-fit: contain; object-position: left top; }
+
+@media (min-width: 601px) {
+  html.keyboard-open .pop.note-sheet.note-card .note-head { margin-top: 4px; }
+}
+.note-ink-legacy { flex: none; display: flex; }
+.note-ink-legacy .note-ink-drawing { max-height: 190px; }
+
+
+/* The corner keeps a full touch target; the Done button sits above it where the two meet. */
+.pop.note-sheet.note-card .note-head { position: relative; z-index: 6; pointer-events: none; }
+.pop.note-sheet.note-card .note-head > .vsheet-title,
+.pop.note-sheet.note-card .note-head .note-card-done { pointer-events: auto; }
+
+.note-voice-transcript {
+  flex: none; padding: 0 16px 14px; color: var(--read);
+  font: 400 17px/26px Outfit, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.note-voice-label { margin-bottom: 4px; color: var(--muted); font: 500 12px/18px Outfit, sans-serif; }
+.note-voice-transcript p { margin: 0; }
+.pop.note-sheet.note-card .pop-composer.note-composer:has(.note-voice-transcript) textarea.pop-comment:placeholder-shown {
+  min-height: 56px;
+}
+
+/* Recording controls sit at the top of the field, close to the title and away from the keyboard. */
+.note-dictation-status.active {
+  order: -1; flex-wrap: nowrap; justify-content: space-between; gap: 8px;
+  padding: 8px 10px 8px 14px; border-top: 0; border-bottom: 1px solid var(--line);
+  color: var(--read); font-size: 14px;
+}
+.note-listening { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+.note-dictation-status.active button {
+  flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
+  border-radius: 22px; background: var(--card); color: var(--read);
+  font: 500 14px/1 Outfit, sans-serif; text-decoration: none;
+}
+.note-dictation-status.active .note-dictation-stop { background: #a3372a; border-color: #a3372a; color: #fff; }
+.note-dictation-status.active button:disabled { opacity: .55; }
+.pop .pop-composer.note-composer:has(.note-dictation-status.active) .note-mic { display: none; }

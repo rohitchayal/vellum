@@ -607,17 +607,17 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
               }}
             />
           ) : item.note ? (
-            <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(item.note || ""); }} onPointerDown={(event) => event.stopPropagation()}>
+            <button type="button" className="item-note card-comment" data-testid="item-comment" onClick={(event) => { event.stopPropagation(); if (isIPad()) { setEditing(item.id); setDraft(item.note || ""); } else { setInlineEdit(item.id); setInlineDraft(item.note || ""); } }} onPointerDown={(event) => event.stopPropagation()}>
               {renderComment(item.note, mark)}
             </button>
           ) : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : item.aiClips?.length ? null : (
-            <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); setInlineEdit(item.id); setInlineDraft(""); }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
+            <button type="button" className="item-note card-comment is-empty" data-testid="card-add-note" onClick={(event) => { event.stopPropagation(); if (isIPad()) { setEditing(item.id); setDraft(""); } else { setInlineEdit(item.id); setInlineDraft(""); } }} onPointerDown={(event) => event.stopPropagation()}>Add a note…</button>
           )
         ) : item.note && !(item.kind === "link" && ((item.url && youtubeId(item.url)) || todo)) ? <p className="item-note" data-testid="item-comment">{renderComment(item.note, mark)}</p> : pendingOcr.has(item.id) ? <p className="item-note ocr-pending" data-testid="ocr-pending">Reading handwriting…</p> : null}
         {renderAiClips(item, mark)}
         {item.voice && item.kind !== "voice" ? <VoiceBlock cardId={item.id} voice={item.voice} excludeId={item.id} renderText={(text) => renderComment(text, mark)} /> : null}
         {item.noteInk?.length ? <div className="item-ink note-ink-container"><SavedNoteInk id={item.id} blocks={item.noteInk} /></div> : null}
-        {item.ink && inkBounds(item.ink) && (!item.id.startsWith("mhl-") || !item.note?.trim()) ? (
+        {item.ink && inkBounds(item.ink) ? (
           <div className="item-ink" data-testid="item-ink">
             <InkSvg ink={item.ink} fit className="ink-thumb" height={56} />
             {inkEditing === item.id ? (
@@ -1161,6 +1161,7 @@ export function VaultPage({ books, onBack, onJump: openPassage, onSaveArticle, o
           item={{
             id: editingItem.id,
             noteInk: editingItem.noteInk,
+            ink: editingItem.ink,
             voice: editingItem.voice ? <div className="pop-voice" data-testid="pop-voice"><NoteVoicePlayer cardId={editingItem.id} voice={editingItem.voice} compact /></div> : null,
           }}
           quote={isOneField(editingItem) ? "" : editingItem.text}

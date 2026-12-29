@@ -10,6 +10,7 @@ import { decodeStroke } from "../../shared/ink";
 import { flowSwipeTransform, getMarginOverflow, layoutFrame, setMarginOverflow, marginLayout, offsetsOf, rangeFromOffsets, firstOffsetOnPage } from "../reader/engine";
 import type { MarginOverflow } from "../../shared/margins";
 import { notePen, penSeen } from "../ink/Ink";
+import { onPalmCancel } from "../ink/palm";
 import { putMarginInk, stamp } from "../storage/db";
 import { findScratchOutTargets, type ExistingStroke } from "./scratch";
 
@@ -274,6 +275,20 @@ export class MarginInkController {
     return { x: page * c.geo.step + c.geo.side, y, page };
   }
 
+  /** Context and placement of another frame laid out as Margin Mode, without drawing or changing this page. */
+  placementIn(frame: HTMLIFrameElement): { context: Ctx; placed: { note: MarginInk; at: Placed }[] } | null {
+    const c = this.ctx(frame);
+    if (!c) return null;
+    const text = c.root.textContent || "";
+    const placed: { note: MarginInk; at: Placed }[] = [];
+    for (const note of this.notes.values()) {
+      if (note.deleted || !note.strokes.length) continue;
+      const at = this.place(note, c, text);
+      if (at) placed.push({ note, at });
+    }
+    return { context: c, placed };
+  }
+
   /** Draw every note of this chunk into the frame (call after a layout change, a load or an edit). */
   render() {
     this.paint(this.host.frame(), this.host.chunk(), true);
@@ -490,6 +505,15 @@ export class MarginInkController {
     if (this.attached.has(doc)) return;
     this.attached.add(doc);
     let outsidePen: number | null = null;
+    onPalmCancel(doc, (ids) => {
+      if (this.live && ids.includes(this.live.id)) {
+        cancelAnimationFrame(this.live.frame);
+        const live = this.live;
+        this.clearLive(doc);
+        this.live = null;
+        live.pen?.clear();
+      }
+    });
     const stop = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault(); };
     doc.addEventListener("pointerdown", (event) => {
       if (event.isPrimary) outsidePen = null;
@@ -572,8 +596,7 @@ export class MarginInkController {
     // The Pencil (and a drawing finger) must not scroll, select or turn the page.
     const touchy = (event: TouchEvent) => {
       if (!this.host.on()) return;
-      const touch = event.touches[0] || event.changedTouches[0];
-      const stylus = (touch as Touch & { touchType?: string })?.touchType === "stylus";
+      const stylus = Array.from(event.changedTouches).some((touch) => (touch as Touch & { touchType?: string }).touchType === "stylus");
       if (stylus || this.live || (this.tools.draw && !penSeen() && event.type === "touchstart")) stop(event);
     };
     for (const type of ["touchstart", "touchmove", "touchend"] as const) doc.addEventListener(type, touchy, { capture: true, passive: false });

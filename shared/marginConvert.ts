@@ -22,7 +22,7 @@ import { normTag } from "./pagePhotos";
 export type Box = { x0: number; y0: number; x1: number; y1: number; w: number; h: number; cx: number; cy: number };
 
 /** Minimal measured word rectangle in page-space margin units. */
-export type TextWordBox = { x0: number; y0: number; x1: number; y1: number; cy: number };
+export type TextWordBox = { x0: number; y0: number; x1: number; y1: number; cy: number; text?: string };
 
 export type StrokeKind = "underline" | "circle" | "connector" | "handwriting";
 
@@ -38,6 +38,8 @@ export type PageStroke = {
   raw: MarginStroke;
   box: Box;
   kind: StrokeKind;
+  /** An underline over text that crosses the column edge (previously discarded as a connector). */
+  crossesMargin?: boolean;
 };
 
 export type UnderlineGroup = {
@@ -244,6 +246,14 @@ export function classifyStroke(
   return "handwriting";
 }
 
+/** Cheap check before laying out a chapter to repair saved highlights. */
+export function hasUnderlineCrossingColumn(note: MarginInk): boolean {
+  return note.strokes.some((stroke) => {
+    const points = decodeStroke(stroke.p).map(([x, y]) => [x, y] as [number, number]);
+    return isConnectorStroke(points) && classifyStroke(points, stroke.t) === "underline";
+  });
+}
+
 /** Convert placed MarginInk notes on one page into classified PageStrokes (word-first when pageWords provided). */
 
 function pathLengthOf(points: [number, number][]): number {
@@ -281,9 +291,131 @@ export function isConnectorStroke(points: [number, number][]): boolean {
   return true;
 }
 
-function markConnectors(strokes: PageStroke[]): void {
+/** The portion of a path between the left and right edges of the text column. */
+function clipToColumn(points: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const dx = b[0] - a[0];
+    let t0 = 0, t1 = 1;
+    if (dx === 0) {
+      if (inMargin(a[0])) continue;
+    } else {
+      const ta = (0 - a[0]) / dx, tb = (MARGIN_COLUMN - a[0]) / dx;
+      t0 = Math.max(0, Math.min(ta, tb));
+      t1 = Math.min(1, Math.max(ta, tb));
+      if (t0 > t1) continue;
+    }
+    for (const t of [t0, t1]) {
+      out.push([Math.max(0, Math.min(MARGIN_COLUMN, a[0] + dx * t)), a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+type UnderlineLine = { x0: number; x1: number; y0: number; y1: number; cy: number };
+type MappableWord = Pick<{ start: number; text: string; x0: number; x1: number; y0: number; y1: number; cy: number }, "start" | "text" | "x0" | "x1" | "y0" | "y1" | "cy">;
+
+/** Previous mapping, kept only to recognize highlights created before word snapping measured actual overlap. */
+export function legacyWordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
+  const candidates = words.filter((w) => {
+    const dyBottom = line.cy - w.y1;
+    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7 &&
+      w.x1 >= line.x0 - 4 && w.x0 <= line.x1 + 4;
+  });
+  if (!candidates.length) return [];
+  const bestWord = closestUnderlineWord(candidates, line);
+  return candidates
+    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
+    .sort((a, b) => a.start - b.start);
+}
+
+function closestUnderlineWord<T extends MappableWord>(candidates: T[], line: UnderlineLine): T {
+  let bestWord = candidates[0];
+  let bestDist = Infinity;
+  for (const w of candidates) {
+    // Prefer words sitting right above or slightly overlapping the underline.
+    const d = Math.abs(line.cy - (w.y1 + 2));
+    if (d < bestDist) { bestDist = d; bestWord = w; }
+  }
+  return bestWord;
+}
+
+/** Find the words underlined by a single horizontal underline line segment. */
+export function wordsForUnderlineLine<T extends MappableWord>(words: T[], line: UnderlineLine, lineHeight: number): T[] {
+  const overlap = (w: T) => Math.min(w.x1, line.x1) - Math.max(w.x0, line.x0);
+  // Use the stroke's full extent, including retraced segments. Nearness alone never selects a word.
+  const overlapping = words.filter((w) => overlap(w) > 0);
+  // An underline sits directly under a line of text or through its lower half.
+  let candidates = overlapping.filter((w) => {
+    const dyBottom = line.cy - w.y1;
+    return dyBottom >= -lineHeight * 0.65 && dyBottom <= lineHeight * 0.7;
+  });
+  if (!candidates.length) {
+    // A horizontal mark just above a line (an overline) marks the line beneath it.
+    candidates = overlapping.filter((w) => line.cy >= w.y0 - lineHeight * 0.45 && line.cy <= w.y0);
+  }
+  if (!candidates.length) return [];
+
+  const bestWord = closestUnderlineWord(candidates, line);
+  const textLine = words
+    .filter((w) => Math.abs(w.cy - bestWord.cy) <= lineHeight * 0.45)
+    .sort((a, b) => a.start - b.start);
+  const hit = textLine.filter((w) => overlap(w) > 0);
+
+  // Ignore only a graze of a neighboring word (less than about half a letter).
+  // Otherwise take the whole word, even when the pen stopped or started partway through it.
+  const totalWidth = textLine.reduce((sum, w) => sum + Math.max(0, w.x1 - w.x0), 0);
+  const totalChars = textLine.reduce((sum, w) => sum + Array.from(w.text).length, 0);
+  const character = totalChars ? totalWidth / totalChars : lineHeight * 0.3;
+  const selected = hit.filter((w) => {
+    const tolerance = Math.min((w.x1 - w.x0) * 0.5, character * 0.5);
+    return overlap(w) >= tolerance;
+  });
+  if (selected.length) return selected;
+  // A stroke that only grazes words still marks the one it covers most.
+  let best: T | undefined;
+  for (const w of hit) if (!best || overlap(w) > overlap(best)) best = w;
+  return best ? [best] : [];
+}
+
+/**
+ * A stroke crossing the column boundary is still an underline when the part inside the column
+ * marks words on one line, using the same mapping that later chooses the highlighted words.
+ * Arrows travel diagonally between lines, or mostly lie in the margin.
+ */
+function isUnderlineAcrossEdge(stroke: PageStroke, words: TextWordBox[] | undefined, lineHeight: number): boolean {
+  if (stroke.kind !== "underline" || !words?.length) return false;
+  const inside = clipToColumn(stroke.points);
+  if (inside.length < 2) return false;
+  const b = boxOf(inside);
+  if (b.w < 24) return false;
+  const marginLength = stroke.box.w - b.w;
+  // A mostly marginal stroke pointing at a word remains a connector.
+  if (b.w < marginLength && b.w < 120) return false;
+
+  const measured = words.map((w) => ({ ...w, start: 0, text: w.text ?? "" }));
+  if (measured.every((w) => !w.text)) {
+    for (const w of measured) w.text = "?".repeat(Math.max(1, Math.round((w.x1 - w.x0) / (lineHeight * 0.3))));
+  }
+  const hit = wordsForUnderlineLine(measured, b, lineHeight);
+  if (!hit.length) return false;
+  const low = Math.min(...hit.map((w) => w.y0)) - lineHeight * 0.5;
+  const high = Math.max(...hit.map((w) => w.y1)) + lineHeight * 0.85;
+  const step = Math.max(1, Math.floor(inside.length / 40));
+  const samples = inside.filter((_, i) => i % step === 0);
+  samples.push(inside[inside.length - 1]);
+  if (samples.filter((p) => p[1] >= low && p[1] <= high).length < samples.length * 0.9) return false;
+  const covered = hit.reduce((sum, w) => sum + Math.max(0, Math.min(w.x1, b.x1) - Math.max(w.x0, b.x0)), 0);
+  return covered >= Math.min(18, b.w * 0.5);
+}
+
+function markConnectors(strokes: PageStroke[], pageWords?: TextWordBox[], lineHeight = MARGIN_FONT * 1.6): void {
   for (const stroke of strokes) {
-    if ((stroke.kind === "handwriting" || stroke.kind === "underline") && isConnectorStroke(stroke.points)) stroke.kind = "connector";
+    if ((stroke.kind === "handwriting" || stroke.kind === "underline") && isConnectorStroke(stroke.points)) {
+      if (isUnderlineAcrossEdge(stroke, pageWords, lineHeight)) stroke.crossesMargin = true;
+      else stroke.kind = "connector";
+    }
   }
   const connectors = strokes.filter((s) => s.kind === "connector");
   for (const stroke of strokes) {
@@ -329,7 +461,7 @@ export function extractPageStrokes(
       });
     });
   }
-  markConnectors(out);
+  markConnectors(out, pageWords, lineHeight);
   return out;
 }
 
@@ -494,6 +626,27 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
     target.handwriting.push(cluster);
     linked.add(cluster.id);
   };
+
+  // An underline that continues well into the margin also links the handwriting it reaches.
+  for (const group of underlines) {
+    for (const underline of group.strokes) {
+      if (!underline.crossesMargin) continue;
+      const a = underline.points[0], b = underline.points[underline.points.length - 1];
+      const marginEnd = inMargin(a[0]) ? a : b;
+      const depth = marginEnd[0] < 0 ? -marginEnd[0] : marginEnd[0] - MARGIN_COLUMN;
+      if (depth < 20) continue;
+      let best: HandwritingCluster | null = null;
+      let bestDist = Infinity;
+      for (const candidate of hwClusters) {
+        if (linked.has(candidate.id)) continue;
+        const dx = Math.max(0, candidate.box.x0 - marginEnd[0], marginEnd[0] - candidate.box.x1);
+        const dy = Math.max(0, candidate.box.y0 - marginEnd[1], marginEnd[1] - candidate.box.y1);
+        const d = Math.hypot(dx, dy);
+        if (d < bestDist) { bestDist = d; best = candidate; }
+      }
+      if (best && bestDist <= 28) attach(best, group);
+    }
+  }
 
   for (const connector of connectors) {
     const a = connector.points[0];

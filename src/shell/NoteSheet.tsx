@@ -5,6 +5,7 @@ import { isDesktopNote, useNoteCard } from "../notes/NoteCard";
 import { NoteComposer } from "../notes/NoteComposer";
 import { isIPad } from "../device";
 import type { NoteInk } from "../../shared/noteInk";
+import type { Ink } from "../../shared/ink";
 
 /** The resizable note card used by the Vault, matching the reader's note card. */
 export function NoteSheet({
@@ -35,7 +36,7 @@ export function NoteSheet({
   testId?: string;
   label?: string;
   multiline?: boolean;
-  item?: { id: string; noteInk?: NoteInk[]; voice?: ReactNode };
+  item?: { id: string; noteInk?: NoteInk[]; ink?: Ink; voice?: ReactNode };
 }) {
   const card = useRef<HTMLDivElement>(null);
   const localField = useRef<HTMLTextAreaElement>(null);
@@ -111,7 +112,7 @@ export function NoteSheet({
         {quote ? <blockquote className="note-quote" data-testid="note-quote">{quote}</blockquote> : null}
         <div className="pop-kept">
           {suggest}
-          {item ? <NoteComposer key={item.id} id={item.id} value={value} ink={item.noteInk} card>{textarea}</NoteComposer> :
+          {item ? <NoteComposer key={item.id} id={item.id} value={value} ink={item.noteInk} legacyInk={item.ink} card>{textarea}</NoteComposer> :
             <div className="pop-composer">{textarea}</div>}
           {item?.voice}
         </div>

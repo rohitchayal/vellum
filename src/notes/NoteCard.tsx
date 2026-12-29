@@ -98,7 +98,7 @@ export function useNoteCard(active: boolean) {
         setChosen(clampNoteHeight(current.current.height + (event.key === "ArrowUp" ? 32 : -32), current.current.view));
       }}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 8 8 22"/><path d="M22 14 14 22"/><path d="M22 20 20 22"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3 21 19"/><path d="M11 3 21 13"/><path d="M17 3 21 7"/></svg>
     </div>
   );
   const style = { "--note-height": `${height}px`, "--note-bottom": `${bounds.bottom}px` } as CSSProperties;

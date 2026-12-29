@@ -3,7 +3,8 @@ import { decodeStroke, encodeStroke, inkBounds, simplify, strokePath, strokeWidt
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { isIPad } from "../device";
 import { notePen } from "../ink/Ink";
-import { getHighlight } from "../storage/db";
+import { getHighlight, type Highlight } from "../storage/db";
+import { savedVoiceTranscript } from "../../shared/voiceTranscript";
 import { COMMENT_CHANGED, closeNoteInk, noteOcrStatus, rememberNoteInk, saveNoteInk, transcribeNoteInk, type CommentChange } from "./comments";
 import { Dictation } from "./Dictation";
 
@@ -76,15 +77,25 @@ function makeBlock(previous: NoteInk, strokes: string[]): NoteInk {
 
 const pendingClose = new Map<string, ReturnType<typeof setTimeout>>();
 
-export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
+export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkStart }: {
   id: string;
   value: string;
   ink?: NoteInk[];
+  /** Existing margin or page handwriting, displayed read-only and stored where it always was. */
+  legacyInk?: Ink;
   card: boolean;
   children: ReactNode;
   onInkStart?: () => void;
 }) {
   const pencil = isIPad();
+  const voiceItem = useSavedVoice(id);
+  const voiceText = savedVoiceTranscript(voiceItem, value);
+  const hasVoice = Boolean(voiceText);
+
+
+  const hasLegacy = Boolean(legacyInk?.strokes.length && inkBounds(legacyInk));
+  const pencilAt = useRef(-1e9);
+  const finger = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const textArea = useRef<HTMLDivElement>(null);
@@ -153,19 +164,22 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
   function down(event: ReactPointerEvent<HTMLDivElement>) {
     if (!pencil || event.pointerType !== "pen") return;
     const target = event.target as Element;
-    if (target.closest("button, a, .note-dictation-status")) return;
+    if (target.closest("button, a, audio, .note-dictation-status")) return;
     event.preventDefault();
     event.stopPropagation();
     if (active.current?.pointer !== undefined) return;
     notePen();
-    const focused = document.activeElement as HTMLElement | null;
-    if (focused && root.current?.contains(focused) && focused.matches("textarea, input")) focused.blur();
+    pencilAt.current = performance.now();
+    finger.current = null;
+    window.getSelection()?.removeAllRanges();
     onInkStart?.();
+    const focused = document.activeElement as HTMLElement | null;
+    if (focused && root.current?.contains(focused) && focused.matches("textarea, input, [contenteditable=true]")) focused.blur();
 
     let a = active.current;
     if (a && blocksRef.current.find((b) => b.id === a!.id)?.closed) a = null;
     if (!a) {
-      const overlay = !valueRef.current.trim() && blocksRef.current.length === 0;
+      const overlay = !valueRef.current.trim() && blocksRef.current.length === 0 && !hasLegacy && !hasVoice;
       const blockId = crypto.randomUUID();
       a = { id: blockId, points: [], overlay, mapped: null, block: { id: blockId, w: 0, h: 0, strokes: [], createdAt: Date.now() }, originX: 0, originY: 0 };
       active.current = a;
@@ -221,9 +235,34 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
 
   function up(event: ReactPointerEvent<HTMLDivElement>) {
     const a = active.current;
+    if (event.pointerType === "pen" && a?.pointer === event.pointerId) pencilAt.current = performance.now();
     if (!a || a.pointer !== event.pointerId) return;
     event.stopPropagation();
     finishStroke();
+  }
+
+  function downAny(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "touch") {
+      pencilAt.current = -1e9;
+      const target = event.target as Element;
+      // Direct taps on the textarea use the browser's own caret placement and keyboard.
+      finger.current = pencil && !target.closest("textarea, input, button, a, .note-dictation-status, .note-ink-status")
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() }
+        : null;
+    }
+    down(event);
+  }
+
+  function fingerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const f = finger.current;
+    finger.current = null;
+    if (!f || f.id !== event.pointerId) return;
+    if (performance.now() - f.t > 600 || Math.hypot(event.clientX - f.x, event.clientY - f.y) > 10) return;
+    const ta = root.current?.querySelector("textarea");
+    if (ta) {
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
   }
 
   const a = active.current;
@@ -234,11 +273,27 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
     if (!container || !card) return;
     const ta = container.querySelector("textarea");
     if (!ta) return;
-    if (blocks.length && !overlay) {
-      ta.style.height = "auto";
-      ta.style.height = `${Math.max(64, ta.scrollHeight)}px`;
+    if (!((blocks.length || hasLegacy || hasVoice) && !overlay)) {
+      ta.style.removeProperty("--note-comment-height");
+      return;
     }
-  }, [blocks.length, value, card, overlay]);
+    const fit = () => {
+      ta.style.setProperty("--note-comment-height", "auto");
+      ta.style.setProperty("--note-comment-height", Math.max(64, ta.scrollHeight) + "px");
+    };
+    fit();
+    // The card can change width with rotation, and web fonts can load after the first measurement.
+    let width = ta.clientWidth;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      if (ta.clientWidth !== width) { width = ta.clientWidth; fit(); }
+    }) : null;
+    observer?.observe(ta);
+    document.fonts?.addEventListener("loadingdone", fit);
+    return () => {
+      observer?.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fit);
+    };
+  }, [blocks.length, hasLegacy, hasVoice, value, card, overlay]);
 
   const latest = useRef({ finishStroke, closeWriting });
   latest.current = { finishStroke, closeWriting };
@@ -254,12 +309,24 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
       if (target?.closest("button")) return;
       if (touches.some((t) => t.touchType === "stylus") && event.cancelable) event.preventDefault();
     };
+    const writing = () => pencil && (active.current?.pointer !== undefined || performance.now() - pencilAt.current < 500);
     const mouse = (event: MouseEvent) => {
-      if (active.current?.pointer !== undefined) event.preventDefault();
+      if (writing()) event.preventDefault();
+    };
+    // iOS may focus the textarea after the Pencil lifts. Keep the keyboard dismissed until a finger taps.
+    const fingerDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" || event.pointerType === "touch") pencilAt.current = -1e9;
+    };
+    node.addEventListener("pointerdown", fingerDown, true);
+    const focus = (event: FocusEvent) => {
+      const target = event.target as HTMLElement;
+      if (writing() && target.matches("textarea, input")) target.blur();
     };
     node.addEventListener("touchstart", touch, { passive: false });
     node.addEventListener("touchmove", touch, { passive: false });
+    node.addEventListener("touchend", touch, { passive: false });
     node.addEventListener("mousedown", mouse);
+    node.addEventListener("focusin", focus);
     const hide = () => {
       const a = active.current;
       if (!a) return;
@@ -272,7 +339,10 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
     return () => {
       node.removeEventListener("touchstart", touch);
       node.removeEventListener("touchmove", touch);
+      node.removeEventListener("touchend", touch);
       node.removeEventListener("mousedown", mouse);
+      node.removeEventListener("focusin", focus);
+      node.removeEventListener("pointerdown", fingerDown, true);
       window.removeEventListener("pagehide", hide);
       document.removeEventListener("visibilitychange", visibility);
     };
@@ -302,8 +372,9 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
     wasCard.current = card;
   }, [card]);
 
+  const stacked = (blocks.length > 0 || hasLegacy || hasVoice) && !overlay;
   const previous = overlay ? [] : blocks.filter((b) => b.id !== a?.id);
-  const showLower = pencil && !overlay && (blocks.length > 0 || Boolean(value.trim()));
+  const showLower = pencil && !overlay && (hasLegacy || hasVoice || blocks.length > 0 || Boolean(value.trim()));
   const activeBounds = a && !overlay ? (() => {
     const pts = [...a.block.strokes.flatMap(decodeStroke), ...a.points];
     return pts.length ? Math.max(...pts.map((p) => p[1])) : 0;
@@ -312,12 +383,16 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
   return (
     <div
       ref={root}
-      className={`pop-composer note-composer${card ? " in-card" : " compact"}${blocks.length && !overlay ? " has-ink" : ""}${overlay ? " writing-overlay" : ""}`}
+      className={`pop-composer note-composer${card ? " in-card" : " compact"}${stacked ? " has-ink" : ""}${overlay ? " writing-overlay" : ""}`}
       data-testid="note-composer"
-      onPointerDownCapture={down}
+      onPointerDownCapture={downAny}
       onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
+      onPointerMoveCapture={(event) => {
+        const f = finger.current;
+        if (f && f.id === event.pointerId && Math.hypot(event.clientX - f.x, event.clientY - f.y) > 10) finger.current = null;
+      }}
+      onPointerUp={(event) => { up(event); fingerUp(event); }}
+      onPointerCancel={(event) => { finger.current = null; up(event); }}
       onLostPointerCapture={up}
     >
       <div className="note-field-scroll" ref={scroll}>
@@ -325,6 +400,17 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
           {children}
           {overlay && a ? <NoteInkDrawing overlay ink={{ strokes: a.block.strokes }} live={a.points} /> : null}
         </div>
+        {hasVoice ? (
+          <div className="note-voice-transcript" data-testid="note-voice-transcript">
+            <div className="note-voice-label">Voice transcript</div>
+            <p>{voiceText}</p>
+          </div>
+        ) : null}
+        {hasLegacy && legacyInk ? (
+          <div className="note-ink-below note-ink-legacy" data-testid="legacy-note-ink">
+            <NoteInkDrawing ink={legacyInk} />
+          </div>
+        ) : null}
         {previous.length ? (
           <div className="note-ink-below" data-testid="note-ink">
             {previous.map((b) => <div className="note-ink-block" key={b.id}><NoteInkDrawing ink={b} /></div>)}
@@ -341,6 +427,34 @@ export function NoteComposer({ id, value, ink, card, children, onInkStart }: {
       {error ? <div className="note-save-error" role="alert">{error}</div> : null}
     </div>
   );
+}
+
+/** Current saved recording, including a transcript that arrives while the card is open. */
+function useSavedVoice(id: string): Highlight | null {
+  const [item, setItem] = useState<Highlight | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let version = 0;
+    const load = () => {
+      const current = ++version;
+      void getHighlight(id).then((row) => {
+        if (alive && current === version) setItem(row || null);
+      }).catch(() => undefined);
+    };
+    const on = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      const changed = detail?.id || detail?.item?.id;
+      if (!changed || changed === id) load();
+    };
+    load();
+    const events = [COMMENT_CHANGED, "vellum:voice", "vellum:synced"];
+    for (const name of events) window.addEventListener(name, on);
+    return () => {
+      alive = false;
+      for (const name of events) window.removeEventListener(name, on);
+    };
+  }, [id]);
+  return item?.id === id ? item : null;
 }
 
 function NoteInkStatus({ id, blocks }: { id: string; blocks: NoteInk[] }) {
