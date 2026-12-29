@@ -24,6 +24,7 @@ import { PassageText } from "../vault/PassageText";
 import { lookup, synonymsFor, warmDictionary } from "../dict/lookup";
 import { assetHrefs, chapterPlain, extractBody, mimeOf, normalizeMarkup, resolveAsset, rewriteHrefs, sanitize, splitHtml } from "../formats/epub/html";
 import { tidyDocument } from "./tidy";
+import { pageAtReadingText, textOffsetOfElement } from "./position";
 import { displayTitle, findPattern } from "../formats/epub/toc";
 import { EDGE_HOLD_MS, focusEdge, pageForX, pointerEdge } from "../../shared/crossPage";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
@@ -57,7 +58,8 @@ import { Dimmer, setDisplay, useDisplay } from "../display";
 import { ReadingTime, type ReadingPlace } from "./ReadingTime";
 import { wordsOf } from "../../shared/readingTime";
 import {
-  layoutFrame,
+  layoutFrame, marginFlowScale, notifyMarginPage,
+  marginLayout,
   offsetsOf,
   pageOfRange,
   paintFlash,
@@ -112,6 +114,13 @@ const tocKey = (items: BookRecord["toc"] | undefined) => (items || []).map((item
 const sameToc = (a: BookRecord["toc"] | undefined, b: BookRecord["toc"] | undefined) => tocKey(a) === tocKey(b);
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Older saved positions only have the plain-text offset; newer ones also keep the exact chapter text offset. */
+function exactLocatorText(locator: Locator): number | undefined {
+  return typeof locator.textOffset === "number" && Number.isFinite(locator.textOffset) && locator.textOffset >= 0
+    ? Math.floor(locator.textOffset)
+    : undefined;
+}
 
 type Parts = { chunks: { html: string; textStart: number; textLength: number }[]; fullText: string };
 
@@ -423,6 +432,11 @@ export function ReaderPage({
       readColour: (): string | undefined => THEMES[(prefsRef.current as ReadingPrefs).theme]?.read,
       night: (): boolean => Boolean(THEMES[(prefsRef.current as ReadingPrefs).theme]?.night),
       layout: () => marginLayoutId(marginTextRef.current),
+      relaid: (frame) => {
+        if (frame !== frameRef.current) return;
+        const geo = marginLayout(frame);
+        if (geo) layout.current = { ...layout.current, column: geo.column, gap: geo.step - geo.column };
+      },
       changed: () => {
         setMarginTick((value) => value + 1);
         // The first note locks the book's margin text; erasing every note frees it again.
@@ -454,6 +468,16 @@ export function ReaderPage({
     observer.observe(frame);
     return () => observer.disconnect();
   }, [ready]);
+
+  /** A page turn starts a new reading passage; the beginning of a window may start with a picture. */
+  function startTurnAnchor(target: number) {
+    const frame = frameRef.current;
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (!frame || !root) return null;
+    const c = chunk.current;
+    const offset = target === 0 ? 0 : firstOffsetOnPage(frame, root, target, layout.current.column, layout.current.gap);
+    return offset === null ? null : { spine: c.spineIndex, chunk: c.index, offset, page: target };
+  }
 
   /** Remember the first character on screen, so a reflow can bring the same passage back. */
   function captureAnchor() {
@@ -492,14 +516,18 @@ export function ReaderPage({
         const started = performance.now();
         await fontsSettled(frame, prefsRef.current);
         const measured = layoutFrame(frame);
-        if (onlyIfResized && !reflowAgain.current && Math.abs(measured.column - layout.current.column) < 2 && measured.pages === pagesRef.current) return;
+        const marginChanged = root.dataset.margin === "1" && (measured.column !== layout.current.column || measured.gap !== layout.current.gap);
+        if (!marginChanged && onlyIfResized && !reflowAgain.current && Math.abs(measured.column - layout.current.column) < 2 && measured.pages === pagesRef.current) return;
         layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
         const anchor = anchorRef.current;
         const c = chunk.current;
         let target = Math.min(pageRef.current, measured.pages - 1);
         if (anchor && anchor.spine === c.spineIndex && anchor.chunk === c.index) {
           const range = rangeFromOffsets(root, anchor.offset, anchor.offset + 1);
-          if (range) target = pageOfRange(frame, range, measured.column, measured.gap, measured.pages);
+          const found = !article && anchor.offset > 0 ? pageAtReadingText(frame, root, anchor.offset, measured.column, measured.gap, measured.pages) : null;
+          if (!article && anchor.offset === 0) target = 0;
+          else if (found) target = found.page;
+          else if (range) target = pageOfRange(frame, range, measured.column, measured.gap, measured.pages);
         }
         showPage(frame, target, measured.column, measured.gap);
         pageRef.current = target;
@@ -511,7 +539,8 @@ export function ReaderPage({
         window.__vellumPerf = { ...(window.__vellumPerf || {}), reflowMs: Math.round(performance.now() - started), reflowPages: measured.pages };
         placedAt.current = performance.now();
         userScrolled.current = false;
-        void remember(c.spineIndex, offsetAt(target, measured.pages), chapterTitle, layout.current.chars, { auto: true });
+        const saved = readingPosition(target, measured.pages);
+        void remember(c.spineIndex, saved.offset, chapterTitle, layout.current.chars, { auto: true, textOffset: saved.textOffset });
         onlyIfResized = false;
       } while (reflowAgain.current);
       schedulePeeks(200);
@@ -586,7 +615,7 @@ export function ReaderPage({
       placeRef.current = { locator: where, progress: fresh?.progress ?? book.progress ?? 0 };
       setPercent(placeRef.current.progress);
       const index = where?.spineIndex ?? spineIndex;
-      await showChapter(index, where?.charOffset ?? 0, started);
+      await showChapter(index, where?.charOffset ?? 0, started, settings, where ? exactLocatorText(where) : undefined);
       opening.current = false;
     })().catch((error) => setNotice(error instanceof Error ? error.message : "The book could not be opened."));
     return () => { cancel = true; };
@@ -1160,6 +1189,15 @@ export function ReaderPage({
                 ? 0
                 : Math.min(localPages - 1, Math.max(0, Math.floor(within * localPages)));
           let at = nextPage;
+          let readingAnchor: number | null = null;
+          if (!article && !lastPage && pos > part.textStart) {
+            const root = frame.contentDocument?.getElementById("flow");
+            const found = root ? pageAtReadingText(frame, root, pos - part.textStart, measured.column, measured.gap, localPages) : null;
+            if (found) {
+              at = found.page;
+              readingAnchor = found.offset;
+            }
+          }
           if (article) {
             // Scrolling: put the saved character itself near the top (text and scroll fractions differ).
             const root = frame.contentDocument?.getElementById("flow");
@@ -1176,10 +1214,25 @@ export function ReaderPage({
               const range = doc.createRange();
               range.selectNode(el);
               at = pageOfRange(frame, range, measured.column, measured.gap, localPages);
+              const root = doc.getElementById("flow");
+              if (root) {
+                const linked = textOffsetOfElement(root, el);
+                const found = linked === null ? null : pageAtReadingText(frame, root, linked, measured.column, measured.gap, localPages);
+                readingAnchor = found && found.page === at ? found.offset : null;
+              }
             }
           }
           const nextPageFinal = at;
           showPage(frame, nextPageFinal, measured.column, measured.gap);
+          if (!article) {
+            const root = frame.contentDocument?.getElementById("flow");
+            // Keep the passage that opened this page, not merely the first character of a large spread.
+            if (readingAnchor === null) {
+              if (!lastPage && (pos <= part.textStart) && !wanted && nextPageFinal === 0) readingAnchor = 0;
+              else if (root) readingAnchor = firstOffsetOnPage(frame, root, nextPageFinal, measured.column, measured.gap);
+            }
+            anchorRef.current = readingAnchor === null ? null : { spine: index, chunk: partIndex, offset: readingAnchor, page: nextPageFinal };
+          }
           setPages(localPages);
           setPage(nextPageFinal);
           apply(frame, index);
@@ -1197,7 +1250,8 @@ export function ReaderPage({
           schedulePeeks();
           placedAt.current = performance.now();
         userScrolled.current = false;
-          void remember(index, article && pos > 0 ? Math.round(offset) : offsetAt(nextPageFinal, localPages), title, plain.length, { auto: opening.current });
+          const saved = readingPosition(nextPageFinal, localPages);
+          void remember(index, article && pos > 0 ? Math.round(offset) : saved.offset, title, plain.length, { auto: opening.current, textOffset: saved.textOffset });
           finish();
       };
       place();
@@ -1537,6 +1591,26 @@ export function ReaderPage({
     return best;
   }
 
+  /** The actual passage on a book page, shared by saving, reopening and switching reading modes. */
+  function readingPosition(target: number, total: number): { offset: number; textOffset?: number } {
+    const frame = frameRef.current;
+    const root = frame?.contentDocument?.getElementById("flow");
+    if (article || !frame || !root) return { offset: offsetAt(target, total) };
+    const c = chunk.current;
+    const anchor = anchorRef.current;
+    let local = anchor && anchor.spine === c.spineIndex && anchor.chunk === c.index && anchor.page === target
+      ? anchor.offset
+      : firstOffsetOnPage(frame, root, target, layout.current.column, layout.current.gap);
+    // An image-only page has no text of its own; keep the previous estimate rather than save another page's text.
+    if (local !== null) {
+      const found = pageAtReadingText(frame, root, local, layout.current.column, layout.current.gap, total);
+      if (!found || (local !== 0 && found.page !== target)) local = null;
+    }
+    if (local === null) return { offset: offsetAt(target, total) };
+    const textOffset = c.textStart + local;
+    return { offset: Math.min(c.plainLength, Math.round((textOffset / c.fullLength) * c.plainLength)), textOffset };
+  }
+
   /** The saved plain-text locator for a page of the current window. */
   function offsetAt(target: number, total: number): number {
     const c = chunk.current;
@@ -1802,7 +1876,9 @@ export function ReaderPage({
         pageRef.current = next;
         setPage(next);
         turnedAt = performance.now();
-        void remember(spineIndexRef.current, offsetAt(next, pagesRef.current), book.spine[spineIndexRef.current]?.title || "", layout.current.chars, { auto: true });
+        anchorRef.current = startTurnAnchor(next);
+        const saved = readingPosition(next, pagesRef.current);
+        void remember(spineIndexRef.current, saved.offset, book.spine[spineIndexRef.current]?.title || "", layout.current.chars, { auto: true, textOffset: saved.textOffset });
         report();
       };
       // Focus-edge turns only while the selection is being adjusted: a pointer/mouse is down, or iOS handle drags,
@@ -1872,7 +1948,7 @@ export function ReaderPage({
     const inkLayers = () => [doc.getElementById("vm-side"), doc.getElementById("vm-text")].filter((el): el is HTMLElement => Boolean(el));
     const setOffset = (x: number) => {
       offset = x;
-      root.style.transform = tx(x);
+      root.style.transform = tx(x / marginFlowScale(root));
       for (const layer of inkLayers()) layer.style.transform = tx(x);
       if (peek) peek.style.transform = `translate3d(${peekDir * step() + x}px,0,0)`;
     };
@@ -1904,7 +1980,10 @@ export function ReaderPage({
       const remaining = Math.abs(target - from) / Math.max(1, step());
       const duration = Math.round((quick ? 240 : 300) * Math.min(1, Math.max(0.4, remaining)));
       const timing: KeyframeAnimationOptions = { duration, easing: "cubic-bezier(.22,.7,.3,1)", fill: "forwards" };
-      anims = [root, ...inkLayers()].map((el) => el.animate([{ transform: tx(from) || "none" }, { transform: tx(target) || "none" }], timing));
+      anims = [root, ...inkLayers()].map((el) => {
+        const k = el === root ? marginFlowScale(root) : 1;
+        return el.animate([{ transform: tx(from / k) || "none" }, { transform: tx(target / k) || "none" }], timing);
+      });
       if (peek) anims.push(peek.animate([{ transform: `translate3d(${peekDir * step() + from}px,0,0)` }, { transform: `translate3d(${peekDir * step() + target}px,0,0)` }], timing));
       anims[0].onfinish = finish;
       // Safety: a hidden or throttled document may never finish its animation.
@@ -1914,6 +1993,7 @@ export function ReaderPage({
     /** Within the window: the next page is already beside this one. */
     const commitWithin = (delta: number, next: number) => () => {
       scroller.scrollLeft = next * step();
+      notifyMarginPage(scroller);
       setOffset(0);
       promote(false);
       void live.current.turn(delta);
@@ -2559,12 +2639,15 @@ export function ReaderPage({
       return;
     }
     showPage(frame, next, layout.current.column, layout.current.gap);
+    pageRef.current = next;
     setPage(next);
-    void remember(spineIndex, offsetAt(next, pages), chapterTitle, layout.current.chars);
+    anchorRef.current = startTurnAnchor(next);
+    const saved = readingPosition(next, pages);
+    void remember(spineIndex, saved.offset, chapterTitle, layout.current.chars, { textOffset: saved.textOffset });
     window.__vellumPerf = { ...(window.__vellumPerf || {}), turnMs: Math.round(performance.now() - started) };
   }
 
-  async function remember(index: number, offset: number, title: string, chars: number, how: { auto?: boolean; fraction?: number; event?: JumpEvent } = {}) {
+  async function remember(index: number, offset: number, title: string, chars: number, how: { auto?: boolean; fraction?: number; event?: JumpEvent; textOffset?: number } = {}) {
     const before = book.spine.slice(0, index).reduce((sum, item) => sum + item.chars, 0);
     const total = book.spine.reduce((sum, item) => sum + item.chars, 0) || 1;
     const progress = how.fraction ?? bookFraction(before, chars, offset, total);
@@ -2576,11 +2659,11 @@ export function ReaderPage({
       if (!jumpMaySave(event, visit.current.progress, progress)) return;
       endVisit();
     }
-    if (last && last.spineIndex === index && last.charOffset === offset && Math.abs(placeRef.current.progress - progress) < 0.0005) return;
+    if (last && last.spineIndex === index && last.charOffset === offset && last.textOffset === how.textOffset && Math.abs(placeRef.current.progress - progress) < 0.0005) return;
     if (!how.auto) moved.current = true;
     // Reading on from a book you marked unread puts it back under Reading.
     const resume = book.read === false && Math.abs(progress - book.progress) > 0.001 ? { read: undefined } : {};
-    const locator: Locator = { spineIndex: index, charOffset: offset, chapterTitle: title, at: Date.now(), device: deviceName(), deviceId: deviceId() };
+    const locator: Locator = { spineIndex: index, charOffset: offset, chapterTitle: title, at: Date.now(), device: deviceName(), deviceId: deviceId(), ...(how.textOffset !== undefined ? { textOffset: how.textOffset } : {}) };
     placeRef.current = { locator, progress };
     setPercent(progress);
     setElsewhere(null);
@@ -2609,7 +2692,7 @@ export function ReaderPage({
     endVisit();
     placingJump.current = true;
     try {
-      await showChapter(held.locator?.spineIndex ?? 0, held.locator?.charOffset ?? 0);
+      await showChapter(held.locator?.spineIndex ?? 0, held.locator?.charOffset ?? 0, performance.now(), settings, held.locator ? exactLocatorText(held.locator) : undefined);
     } finally {
       placingJump.current = false;
     }
@@ -2618,7 +2701,8 @@ export function ReaderPage({
   /** "Continue here": make the place on screen the saved reading position. */
   function continueHere() {
     if (!visit.current) return;
-    void remember(spineIndexRef.current, offsetAt(pageRef.current, pagesRef.current), chapterTitle, layout.current.chars, { event: "continue" });
+    const saved = readingPosition(pageRef.current, pagesRef.current);
+    void remember(spineIndexRef.current, saved.offset, chapterTitle, layout.current.chars, { event: "continue", textOffset: saved.textOffset });
     endVisit();
   }
 
@@ -2642,7 +2726,7 @@ export function ReaderPage({
     setPercent(there.progress);
     onBook({ ...book, progress: there.progress, locator: there.locator });
     moved.current = false;
-    await showChapter(there.locator.spineIndex, there.locator.charOffset);
+    await showChapter(there.locator.spineIndex, there.locator.charOffset, performance.now(), settings, exactLocatorText(there.locator));
   }
 
   function stayHere() {
@@ -2675,6 +2759,7 @@ export function ReaderPage({
     layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
     const target = pageOfRange(frame, range, measured.column, measured.gap, measured.pages);
     showPage(frame, target, measured.column, measured.gap);
+    if (!article) anchorRef.current = { spine: item.spineIndex, chunk: chunk.current.index, offset: found.start - base, page: target };
     setPages(measured.pages);
     setPage(target);
     flash(frame, range, item.id, target);

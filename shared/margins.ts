@@ -79,6 +79,38 @@ export function marginGeometry(width: number): { scale: number; column: number; 
   return { scale, column, side };
 }
 
+/** The portrait reading area of this device, using the original portrait Margin Mode layout. */
+export function portraitMarginPage(pxWidth: number, pxHeight: number) {
+  const w = Math.max(1, pxWidth), h = Math.max(1, pxHeight);
+  const old = marginGeometry(w);
+  const column = Math.max(1, w - old.side * 2);
+  return {
+    pxWidth: w, pxHeight: h, scale: old.scale, side: old.side, column,
+    width: w / old.scale, height: h / old.scale,
+    left: -old.side / old.scale, right: (w - old.side) / old.scale,
+  };
+}
+export type PortraitMarginPage = ReturnType<typeof portraitMarginPage>;
+
+export type MarginOverflow = { x: number; y: number; top?: number; bottom?: number; left?: number; right?: number };
+
+/** Fit this device's portrait sheet into the available area. Overflow only adds display space for older ink. */
+export function fixedMarginGeometry(width: number, height: number, overflow: MarginOverflow = { x: 0, y: 0 }, sheet: PortraitMarginPage = portraitMarginPage(width, height)) {
+  const w = Math.max(1, width), h = Math.max(1, height);
+  const above = overflow.top ?? overflow.y, below = overflow.bottom ?? overflow.y;
+  const before = overflow.left ?? overflow.x, after = overflow.right ?? overflow.x;
+  const scale = Math.min(w / (sheet.width + before + after), h / (sheet.height + above + below));
+  const k = scale / sheet.scale;
+  const pageHeight = sheet.pxHeight * k;
+  const pageWidth = sheet.pxWidth * k;
+  const left = (w - pageWidth + (before - after) * scale) / 2;
+  const right = left + pageWidth;
+  const margin = sheet.side * k;
+  const side = left + margin;
+  const column = sheet.column * k;
+  return { sheet, scale, column, side, margin, left, right, top: Math.max(0, (h - pageHeight + (above - below) * scale) / 2), pageHeight };
+}
+
 /** A new note's id: `bookId.m<spine>.<time><random>` (fits the record-id alphabet). */
 export function marginId(bookId: string, spineIndex: number, now = Date.now()): string {
   const rand = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, "0");

@@ -1,6 +1,6 @@
 import { pageCount, pageForOffset } from "../../shared/pages";
 import { FONTS, MARGINS, fontFaces, frameCss, type ReadingPrefs } from "./prefs";
-import { marginGeometry } from "../../shared/margins";
+import { fixedMarginGeometry, portraitMarginPage, type MarginOverflow, type PortraitMarginPage } from "../../shared/margins";
 
 export const COLUMN_GAP = 28;
 
@@ -53,6 +53,9 @@ export function readerDocument(body: string, prefs: ReadingPrefs, dropCap = true
     img,svg{max-height:calc(100vh - 40px);object-fit:contain;}
     img.vfig,svg.vfig{display:block;margin:0 auto .9em;width:auto;max-width:100%;}
     svg.vfig{width:100%;height:calc(100vh - 40px);}
+    /* Margin Mode uses this device's portrait layout; large figures scale with that whole sheet. */
+    #flow[data-margin="1"] img,#flow[data-margin="1"] svg,#flow[data-margin="1"].vsolo img.vfig{max-height:var(--margin-figure-h,calc(100vh - 40px));}
+    #flow[data-margin="1"] svg.vfig{height:var(--margin-figure-h,calc(100vh - 40px));}
     /* Margin Mode ink layers span every page of the chapter: never capped to one page like book pictures. */
     svg.vm-layer,svg.vm-layer svg{max-width:none!important;max-height:none!important;}
     /* Ink layers are only for margin layout. If a layer is left behind, it still cannot show. */
@@ -163,14 +166,17 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
   const fontPx = style ? parseFloat(style.fontSize) || 20 : 20;
   const minColumn = Math.max(SPREAD_MIN_COLUMN, fontPx * 20);
   const measure = Number(flow.dataset.measure) || MAX_MEASURE;
+  if (flow.dataset.margin !== "1" || flow.dataset.scroll === "1") clearMarginScale(flow);
   if (flow.dataset.scroll === "1") {
     const measured = layoutScroll(scroller, flow, style, baseSides, measure);
     scroller.scrollTop = keepTop;
     scroller.dataset.appTop = String(scroller.scrollTop); // the app's own scroll, not the reader's
     return measured;
   }
-  if (flow.dataset.margin === "1") return layoutMargin(doc, scroller, flow, width, baseSides);
+  if (flow.dataset.margin === "1") return layoutMargin(frame, doc, scroller, flow, width, baseSides);
   flow.style.removeProperty("--mu");
+  flow.style.removeProperty("--margin-figure-h");
+  flow.style.removeProperty("margin-top");
   const spread = landscape && width - baseSides >= 2 * minColumn + SPREAD_GAP;
   let sides = baseSides;
   if (!spread && width - baseSides > measure) {
@@ -215,23 +221,145 @@ export function layoutFrame(frame: HTMLIFrameElement): { pages: number; column: 
 }
 
 /**
- * Margin mode: one text column of fixed width in margin units, centred, with the rest of the screen as writable
- * margins. The gap between columns is both margins, so one page turn is exactly one screen.
+ * Margin mode: this device's portrait sheet, scaled and centred in the screen.
  */
-function layoutMargin(doc: Document, scroller: HTMLElement, flow: HTMLElement, width: number, baseSides: number) {
-  const { scale, side } = marginGeometry(width);
-  flow.style.setProperty("--mu", String(scale));
-  flow.style.paddingLeft = `${side}px`;
-  flow.style.paddingRight = `${side}px`;
-  const column = Math.max(1, width - side * 2);
-  const gap = side * 2;
-  const height = Math.max(1, scroller.clientHeight);
-  flow.style.height = `${height}px`;
-  flow.style.columnWidth = `${column}px`;
-  flow.style.columnGap = `${gap}px`;
+export function getMarginOverflow(frame: HTMLIFrameElement): MarginOverflow {
+  const flow = frame.contentDocument?.getElementById("flow");
+  const [x, y, top, bottom, left, right] = (flow?.dataset.marginOverflow || "0,0").split(",").map(Number);
+  const out: MarginOverflow = { x: x || 0, y: y || 0 };
+  if (top !== undefined) { out.top = top || 0; out.bottom = bottom || 0; }
+  if (left !== undefined) { out.left = left || 0; out.right = right || 0; }
+  return out;
+}
+
+export function setMarginOverflow(frame: HTMLIFrameElement, overflow: MarginOverflow): void {
+  const flow = frame.contentDocument?.getElementById("flow");
+  if (flow) flow.dataset.marginOverflow = [
+    overflow.x, overflow.y, overflow.top ?? overflow.y, overflow.bottom ?? overflow.y,
+    overflow.left ?? overflow.x, overflow.right ?? overflow.x,
+  ].join(",");
+}
+
+const portraitMeasurements = new Map<string, string>();
+
+/**
+ * This device's portrait reading area, even when the reader first opens in landscape.
+ * The screen size is independent of Split View; reduced windows scale this same sheet.
+ */
+function marginPortraitPage(frame: HTMLIFrameElement): PortraitMarginPage {
+  const doc = frame.contentDocument!;
+  const scroller = doc.getElementById("scroller")!;
+  const width = Math.max(1, scroller.clientWidth), height = Math.max(1, scroller.clientHeight);
+  const win = frame.ownerDocument?.defaultView;
+  const sw = win?.screen?.width || 0, sh = win?.screen?.height || 0;
+  const fallback = () => {
+    const w = win && win.innerWidth > 0 ? win.innerWidth : width;
+    const h = win && win.innerHeight > 0 ? win.innerHeight : height;
+    if (w <= h) return portraitMarginPage(width, height);
+    const chrome = Math.max(0, h - height);
+    return portraitMarginPage(h, Math.max(1, w - chrome));
+  };
+  if (!win || !sw || !sh) return fallback();
+  const short = Math.min(sw, sh), long = Math.max(sw, sh);
+  const winW = win.innerWidth, winH = win.innerHeight;
+  if (winW > long + 2 || winH > long + 2) return fallback();
+  const landscape = winW > winH;
+  const reader = frame.closest?.(".reader") as HTMLElement | null;
+  const fullWidth = Math.abs(winW - (landscape ? long : short)) <= 2;
+  const frameFullWidth = Math.abs(width - winW) <= 2;
+  const standalone = Boolean((win.navigator as Navigator & { standalone?: boolean })?.standalone) ||
+    Boolean(win.matchMedia?.("(display-mode: standalone)").matches);
+  const key = "vellum:margin-portrait:" + short + "x" + long + ":" + (standalone ? "app" : "browser");
+
+  // A full portrait window is the reference: keep the deployed layout exactly.
+  if (!landscape && fullWidth && frameFullWidth) {
+    if (reader && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+      const value = width + "," + height;
+      if (portraitMeasurements.get(key) !== value) {
+        portraitMeasurements.set(key, value);
+        try { win.localStorage.setItem(key, value); } catch { /* storage can be unavailable */ }
+      }
+    }
+    return portraitMarginPage(width, height);
+  }
+
+  if (reader) {
+    let value = portraitMeasurements.get(key);
+    if (!value) {
+      try { value = win.localStorage.getItem(key) || undefined; } catch { /* storage can be unavailable */ }
+    }
+    const saved = (value || "").split(",").map(Number);
+    if (saved.length === 2 && Math.abs(saved[0] - short) <= 2 && saved[1] > 0 && saved[1] <= long) {
+      return portraitMarginPage(saved[0], saved[1]);
+    }
+  }
+
+  const portraitBar = short <= 800 ? 50 : 52;
+  let chrome = portraitBar + 44;
+  if (reader) {
+    const currentBar = parseFloat(win.getComputedStyle(reader).getPropertyValue("--bar-h"));
+    const currentChrome = winH - height;
+    if (Number.isFinite(currentBar) && currentChrome >= 0) chrome = currentChrome - currentBar + portraitBar;
+  }
+  // Safari occupies part of the screen; estimate its toolbar from a full-width window.
+  const browserChrome = !standalone && fullWidth ? Math.max(0, (landscape ? short : long) - winH) : 0;
+  return portraitMarginPage(Math.round(short), Math.max(1, Math.round(long - browserChrome - chrome)));
+}
+
+/** Visual scale between the canonical Margin Mode sheet and the screen. */
+export function marginFlowScale(flow: HTMLElement): number {
+  const value = Number(flow.dataset.marginScaled === "1" ? flow.style.scale : 0);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+/** The page-turn displacement of the text, in screen pixels. */
+export function flowSwipeTransform(flow: HTMLElement): string {
+  const k = marginFlowScale(flow);
+  const moved = flow.style.transform;
+  if (k === 1 || !moved) return moved;
+  const m = moved.match(/^translate3d\(([-\d.e+]+)px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+  return m ? `translate3d(${Number(m[1]) * k}px,0,0)` : moved;
+}
+
+function clearMarginScale(flow: HTMLElement) {
+  if (flow.dataset.marginScaled !== "1") return;
+  const moved = flowSwipeTransform(flow);
+  for (const prop of ["scale", "transform-origin", "width", "max-width"]) flow.style.removeProperty(prop);
+  delete flow.dataset.marginScaled;
+  flow.style.transform = moved;
+}
+
+function layoutMargin(frame: HTMLIFrameElement, doc: Document, scroller: HTMLElement, flow: HTMLElement, width: number, baseSides: number) {
+  const sheet = marginPortraitPage(frame);
+  const { scale, side, column, top } = fixedMarginGeometry(width, scroller.clientHeight, getMarginOverflow(frame), sheet);
+  // Typeset at this device's original portrait size in both orientations, preserving its exact font metrics and line breaks.
+  const k = scale / sheet.scale;
+  const moved = flowSwipeTransform(flow);
+  flow.style.setProperty("--mu", String(sheet.scale));
+  flow.style.setProperty("--margin-figure-h", Math.max(1, sheet.pxHeight - 40) + "px");
+  const gap = Math.max(0, width - column);
+  flow.style.paddingLeft = Math.max(0, side) / k + "px";
+  flow.style.paddingRight = Math.max(0, width - side - column) / k + "px";
+  if (top > 0.001) flow.style.marginTop = top + "px";
+  else flow.style.removeProperty("margin-top");
+  flow.style.height = sheet.pxHeight + "px";
+  flow.style.columnWidth = sheet.column + "px";
+  flow.style.columnGap = gap / k + "px";
+  if (Math.abs(k - 1) > 1e-8) {
+    flow.dataset.marginScaled = "1";
+    flow.style.width = width / k + "px";
+    flow.style.maxWidth = "none";
+    flow.style.transformOrigin = "0 0";
+    flow.style.scale = String(k);
+    const m = moved.match(/^translate3d\(([-\d.e+]+)px/);
+    if (m) flow.style.transform = "translate3d(" + Number(m[1]) / k + "px,0,0)";
+  } else {
+    clearMarginScale(flow);
+    if (moved) flow.style.transform = moved;
+  }
   flow.style.columnFill = "auto";
   flow.dataset.spread = "1";
-  const pages = Math.max(1, pageCount(flow.scrollWidth - (side * 2 - baseSides), column, gap));
+  const pages = Math.max(1, pageCount(flow.scrollWidth - (gap / k - baseSides / k), sheet.column, gap / k));
   let spacer = doc.getElementById("vellum-spacer");
   if (!spacer) {
     spacer = doc.createElement("div");
@@ -241,19 +369,20 @@ function layoutMargin(doc: Document, scroller: HTMLElement, flow: HTMLElement, w
     scroller.style.position = "relative";
     scroller.appendChild(spacer);
   }
-  spacer.style.width = `${pages * (column + gap)}px`;
+  spacer.style.width = pages * (column + gap) + "px";
+
   return { pages, column, gap, spread: false };
 }
 
 /** Margin mode's geometry for the frame now (px per unit, column, side), or null when it is off. */
-export function marginLayout(frame: HTMLIFrameElement): { scale: number; column: number; side: number; step: number; height: number } | null {
+export function marginLayout(frame: HTMLIFrameElement): { scale: number; column: number; side: number; step: number; height: number; left: number; right: number; top: number; pageHeight: number; sheet: PortraitMarginPage } | null {
   const doc = frame.contentDocument;
   const flow = doc?.getElementById("flow");
   const scroller = doc?.getElementById("scroller");
   if (!flow || !scroller || flow.dataset.margin !== "1") return null;
   const width = scroller.clientWidth;
-  const { scale, side } = marginGeometry(width);
-  return { scale, side, column: width - side * 2, step: width, height: scroller.clientHeight };
+  const { scale, side, column, left, right, top, pageHeight, sheet } = fixedMarginGeometry(width, scroller.clientHeight, getMarginOverflow(frame), marginPortraitPage(frame));
+  return { scale, side, column, step: width, height: scroller.clientHeight, left, right, top, pageHeight, sheet };
 }
 
 /**
@@ -286,7 +415,18 @@ export function showPage(frame: HTMLIFrameElement, page: number, column: number,
   if (isScrolling(frame)) {
     scroller.scrollTop = Math.max(0, page) * column;
     scroller.dataset.appTop = String(scroller.scrollTop); // the app's own scroll, not the reader's
-  } else scroller.scrollLeft = Math.max(0, page) * (column + gap);
+  } else {
+    scroller.scrollLeft = Math.max(0, page) * (column + gap);
+    notifyMarginPage(scroller);
+  }
+}
+
+/** Let margin ink adapt synchronously when this frame moves to another page. */
+export function notifyMarginPage(scroller: HTMLElement): void {
+  const view = scroller.ownerDocument.defaultView;
+  if (view && scroller.ownerDocument.getElementById("flow")?.dataset.margin === "1") {
+    scroller.dispatchEvent(new view.Event("vellum-margin-page"));
+  }
 }
 
 export function pageFromOffset(offset: number, chars: number, pages: number): number {

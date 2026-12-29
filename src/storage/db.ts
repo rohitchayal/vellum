@@ -9,7 +9,7 @@ import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
 import { migratedId, migratable, questionFromHighlight, type AiQuestion } from "../../shared/questions";
 
-export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string; at?: number; device?: string; deviceId?: string };
+export type Locator = { spineIndex: number; charOffset: number; chapterTitle: string; at?: number; device?: string; deviceId?: string; textOffset?: number };
 
 export type BookRecord = {
   id: string;

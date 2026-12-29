@@ -5,9 +5,10 @@
  * blended, so the words read through). Fingers keep turning pages and selecting text unless Draw is on.
  */
 import { encodeStroke, simplify, strokePath, type InkPoint } from "../../shared/ink";
-import { MARGIN_LAYOUT, OVER_TEXT_OPACITY, findAnchor, marginId, marginMarkup, marginWidth, marginColour, strokesNear, type MarginColour, type MarginInk, type MarginTool } from "../../shared/margins";
+import { MARGIN_COLUMN, MARGIN_LAYOUT, OVER_TEXT_OPACITY, findAnchor, marginId, marginMarkup, marginWidth, marginColour, strokesNear, type MarginColour, type MarginInk, type MarginTool } from "../../shared/margins";
 import { decodeStroke } from "../../shared/ink";
-import { marginLayout, offsetsOf, rangeFromOffsets, firstOffsetOnPage } from "../reader/engine";
+import { flowSwipeTransform, getMarginOverflow, layoutFrame, setMarginOverflow, marginLayout, offsetsOf, rangeFromOffsets, firstOffsetOnPage } from "../reader/engine";
+import type { MarginOverflow } from "../../shared/margins";
 import { notePen, penSeen } from "../ink/Ink";
 import { putMarginInk, stamp } from "../storage/db";
 import { findScratchOutTargets, type ExistingStroke } from "./scratch";
@@ -28,6 +29,8 @@ export type MarginHost = {
   changed: () => void;
   /** The layout id new notes carry (the book's margin text). */
   layout?: () => string;
+  /** Legacy ink outside the fixed sheet changed the display scale. */
+  relaid?: (frame: HTMLIFrameElement) => void;
 };
 
 type Placed = { x: number; y: number; page: number };
@@ -87,10 +90,12 @@ function livePen(c: Ctx, look: { colour: string; marker: boolean; night: boolean
   };
   const alpha = look.marker ? "opacity:.5;" : "";
   // The margins: one small canvas each side of the text column.
-  const sideL = make("vm-c-side", alpha, 0, Math.max(1, colLeft));
-  const sideR = make("vm-c-side-r", alpha, colRight, Math.max(1, w - colRight));
+  const clip = () => `clip-path:inset(${c.geo.top}px 0 ${Math.max(0, h - c.geo.top - c.geo.pageHeight)}px 0);`;
+  const sideL = make("vm-c-side", alpha + clip(), c.geo.left, Math.max(1, colLeft - c.geo.left));
+  const sideR = make("vm-c-side-r", alpha + clip(), colRight, Math.max(1, c.geo.right - colRight));
   const text = make("vm-c-text", `opacity:${(look.marker ? 0.5 : 1) * OVER_TEXT_OPACITY};${BLEND_LIVE ? `mix-blend-mode:${look.night ? "screen" : "multiply"};` : ""}`, colLeft, Math.max(1, colRight - colLeft));
-  const pred = make("vm-c-pred", `opacity:${look.marker ? 0.25 : 0.6};`);
+  const pred = make("vm-c-pred", `opacity:${look.marker ? 0.25 : 0.6};clip-path:inset(${c.geo.top}px ${Math.max(0, w - c.geo.right)}px ${Math.max(0, h - c.geo.top - c.geo.pageHeight)}px ${c.geo.left}px);`);
+  text.canvas.style.clipPath = `inset(${c.geo.top}px 0 ${Math.max(0, h - c.geo.top - c.geo.pageHeight)}px 0)`;
   const show = (on: boolean) => { for (const g of [sideL, sideR, text, pred]) g.canvas.style.display = on ? "block" : "none"; };
   let last: [number, number] = [0, 0];
   // A segment is drawn on each canvas it crosses (each canvas clips to itself, so a stroke stays continuous).
@@ -243,7 +248,7 @@ export class MarginInkController {
     for (let k = 0; k < 24; k++) {
       const dy = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 6;
       const py = y + dy;
-      if (py < 0 || py > geo.height) continue;
+      if (py < geo.top || py > geo.top + geo.pageHeight) continue;
       const caret = caretAt(doc, cx, py);
       if (!caret || caret.node.nodeType !== Node.TEXT_NODE || !root.contains(caret.node)) continue;
       const range = doc.createRange();
@@ -300,7 +305,7 @@ export class MarginInkController {
   }
 
   private paint(frame: HTMLIFrameElement | null, chunk: { spineIndex: number; textStart: number; textLength: number }, main: boolean) {
-    const c = this.ctx(frame);
+    let c = this.ctx(frame);
     const doc = frame?.contentDocument;
     if (!c || !this.host.on()) {
       doc?.getElementById("vm-side")?.remove();
@@ -310,25 +315,99 @@ export class MarginInkController {
     }
     const text = c.root.textContent || "";
     if (main) this.placed.clear();
-    const width = Math.max(c.scroller.scrollWidth, c.geo.step);
+    // Older notes may extend beyond the fixed sheet. Fit only the page containing those notes into view,
+    // without changing stored strokes, their alignment, or the writable sheet. Other pages keep their normal size.
+    const positions = new Map<string, Placed | null>();
+    const pageOverflow = new Map<string, MarginOverflow>();
+    for (const note of this.notes.values()) {
+      if (note.deleted || !note.strokes.length || note.spineIndex !== chunk.spineIndex) continue;
+      const at = this.place(note, c, text, chunk);
+      positions.set(note.id, at);
+      if (!at) continue;
+      let top = 0, bottom = 0, before = 0, after = 0;
+      const sheet = c.geo.sheet;
+      const originY = (at.y - c.geo.top) / c.geo.scale;
+      for (const stroke of note.strokes) {
+        const points = decodeStroke(stroke.p);
+        const radius = marginWidth(points, stroke.t) / 2;
+        for (const [x, y] of points) {
+          const l = sheet.left - (x - radius), r = x + radius - sheet.right;
+          const above = -(originY + y - radius), below = originY + y + radius - sheet.height;
+          if (l > 0.5) before = Math.max(before, Math.ceil(l + 4));
+          if (r > 0.5) after = Math.max(after, Math.ceil(r + 4));
+          if (above > 0.5) top = Math.max(top, Math.ceil(above + 4));
+          if (below > 0.5) bottom = Math.max(bottom, Math.ceil(below + 4));
+        }
+      }
+      if (before || after || top || bottom) {
+        const key = String(at.page);
+        const old = pageOverflow.get(key) || { x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0 };
+        const t = Math.max(old.top || 0, top), b = Math.max(old.bottom || 0, bottom);
+        const l = Math.max(old.left || 0, before), r = Math.max(old.right || 0, after);
+        pageOverflow.set(key, { x: Math.max(l, r), y: Math.max(t, b), top: t, bottom: b, left: l, right: r });
+      }
+    }
+    const visiblePage = Math.max(0, Math.round(c.scroller.scrollLeft / Math.max(1, c.geo.step)));
+    const none: MarginOverflow = { x: 0, y: 0 };
+    const overflow = pageOverflow.get(String(visiblePage)) || none;
+    c.root.dataset.marginPageOverflow = JSON.stringify(Object.fromEntries(pageOverflow));
+    const scroller = c.scroller as HTMLElement & { marginPageChanged?: () => void };
+    if (scroller.marginPageChanged) scroller.removeEventListener("vellum-margin-page", scroller.marginPageChanged);
+    scroller.marginPageChanged = () => {
+      const current = frame ? this.ctx(frame) : null;
+      if (!current || !frame || !this.host.on()) return;
+      const map = JSON.parse(current.root.dataset.marginPageOverflow || "{}") as Record<string, MarginOverflow>;
+      const p = Math.max(0, Math.round(current.scroller.scrollLeft / Math.max(1, current.geo.step)));
+      const wanted = map[String(p)] || none;
+      const now = getMarginOverflow(frame);
+      if (wanted.x !== now.x || wanted.y !== now.y || (wanted.top || 0) !== (now.top || 0) || (wanted.bottom || 0) !== (now.bottom || 0) || (wanted.left || 0) !== (now.left || 0) || (wanted.right || 0) !== (now.right || 0)) {
+        this.paint(frame, chunk, main);
+      }
+    };
+    if (pageOverflow.size) {
+      scroller.addEventListener("vellum-margin-page", scroller.marginPageChanged);
+    }
+    const beforeOverflow = frame ? getMarginOverflow(frame) : overflow;
+    if (frame && (beforeOverflow.x !== overflow.x || beforeOverflow.y !== overflow.y || (beforeOverflow.top || 0) !== (overflow.top || 0) || (beforeOverflow.bottom || 0) !== (overflow.bottom || 0) || (beforeOverflow.left || 0) !== (overflow.left || 0) || (beforeOverflow.right || 0) !== (overflow.right || 0))) {
+      const scroll = c.scroller.scrollLeft;
+      setMarginOverflow(frame, overflow);
+      layoutFrame(frame);
+      c.scroller.scrollLeft = scroll;
+      this.host.relaid?.(frame);
+      const next = this.ctx(frame);
+      if (!next) return;
+      c = next;
+      // The sheet moved and changed scale: locate every note again against the new text layout.
+      for (const note of this.notes.values()) {
+        if (positions.has(note.id)) positions.set(note.id, this.place(note, c, text, chunk));
+      }
+    }
+    const expanded = overflow.x > 0 || overflow.y > 0;
+
+    const spacer = c.doc.getElementById("vellum-spacer");
+    const width = Math.max(spacer ? parseFloat(spacer.style.width) || 0 : c.scroller.scrollWidth, c.geo.step);
     const height = c.geo.height;
     const pages = Math.ceil(width / c.geo.step);
     const read = this.host.night() ? this.host.readColour() : undefined;
     let notes = "";
     for (const note of this.notes.values()) {
       if (note.deleted || !note.strokes.length) continue;
-      const at = this.place(note, c, text, chunk);
+      const at = positions.get(note.id) ?? null;
       if (!at) continue;
       if (main) this.placed.set(note.id, at);
       const left = at.page * c.geo.step;
-      notes += `<svg x="${left}" y="0" width="${c.geo.step}" height="${height}" overflow="hidden" data-note="${note.id}"><g transform="translate(${(at.x - left).toFixed(1)} ${at.y.toFixed(1)}) scale(${c.geo.scale.toFixed(4)})">${marginMarkup(note.strokes, read)}</g></svg>`;
+      notes += `<svg x="${expanded ? left : left + c.geo.left}" y="${expanded ? 0 : c.geo.top}" width="${expanded ? c.geo.step : c.geo.right - c.geo.left}" height="${expanded ? height : c.geo.pageHeight}" overflow="hidden" data-note="${note.id}"><g transform="translate(${(at.x - left - (expanded ? 0 : c.geo.left)).toFixed(1)} ${(at.y - (expanded ? 0 : c.geo.top)).toFixed(1)}) scale(${c.geo.scale.toFixed(4)})">${marginMarkup(note.strokes, read)}</g></svg>`;
     }
     let sideRects = "";
     let textRects = "";
     for (let k = 0; k < pages; k++) {
       const left = k * c.geo.step;
-      sideRects += `<rect x="${left}" y="0" width="${c.geo.side}" height="${height}"/><rect x="${left + c.geo.side + c.geo.column}" y="0" width="${c.geo.step - c.geo.side - c.geo.column}" height="${height}"/>`;
-      textRects += `<rect x="${left + c.geo.side}" y="0" width="${c.geo.column}" height="${height}"/>`;
+      const clipLeft = expanded ? 0 : c.geo.left;
+      const clipRight = expanded ? c.geo.step : c.geo.right;
+      const clipTop = expanded ? 0 : c.geo.top;
+      const clipHeight = expanded ? height : c.geo.pageHeight;
+      sideRects += `<rect x="${left + clipLeft}" y="${clipTop}" width="${c.geo.side - clipLeft}" height="${clipHeight}"/><rect x="${left + c.geo.side + c.geo.column}" y="${clipTop}" width="${clipRight - c.geo.side - c.geo.column}" height="${clipHeight}"/>`;
+      textRects += `<rect x="${left + c.geo.side}" y="${clipTop}" width="${c.geo.column}" height="${clipHeight}"/>`;
     }
     const layer = (id: string, rects: string, style: string) => {
       let svg = c.doc.getElementById(id) as SVGSVGElement | null;
@@ -342,11 +421,31 @@ export class MarginInkController {
       svg.setAttribute("width", String(width));
       svg.setAttribute("height", String(height));
       // The layer moves with the text: a page being dragged or turned carries its ink (see the reader's setOffset).
-      const moved = c.root.style.transform;
+      const moved = flowSwipeTransform(c.root);
       svg.setAttribute("style", `position:absolute;left:0;top:0;width:${width}px;height:${height}px;pointer-events:none;overflow:hidden;z-index:4;${moved ? `transform:${moved};` : ""}${style}`);
       svg.innerHTML = `<defs><clipPath id="${id}-clip" clipPathUnits="userSpaceOnUse">${rects}</clipPath></defs><g clip-path="url(#${id}-clip)">${notes}<path class="vm-live" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>`;
     };
     layer("vm-side", sideRects, "");
+    if (c.geo.left > 1 || c.geo.top > 1) {
+      const sideLayer = c.doc.getElementById("vm-side");
+      const ns = "http://www.w3.org/2000/svg";
+      const outline = c.doc.createElementNS(ns, "g");
+      outline.setAttribute("class", "vm-page-outline");
+      outline.setAttribute("fill", "none");
+      outline.setAttribute("stroke", "currentColor");
+      outline.setAttribute("stroke-opacity", "0.16");
+      for (let k = 0; k < pages; k++) {
+        const rect = c.doc.createElementNS(ns, "rect");
+        rect.setAttribute("x", String(k * c.geo.step + c.geo.left));
+        rect.setAttribute("y", String(c.geo.top));
+        rect.setAttribute("width", String(c.geo.right - c.geo.left));
+        rect.setAttribute("height", String(c.geo.pageHeight));
+        rect.setAttribute("rx", "3");
+        rect.setAttribute("vector-effect", "non-scaling-stroke");
+        outline.appendChild(rect);
+      }
+      sideLayer?.appendChild(outline);
+    }
     // Over the words: translucent and blended (multiply on paper, screen on a dark page) so the text reads through.
     layer("vm-text", textRects, `opacity:${OVER_TEXT_OPACITY};mix-blend-mode:${this.host.night() ? "screen" : "multiply"};`);
     if (main) c.doc.documentElement.dataset.marginNotes = String(this.placed.size);
@@ -390,8 +489,10 @@ export class MarginInkController {
   attach(doc: Document) {
     if (this.attached.has(doc)) return;
     this.attached.add(doc);
+    let outsidePen: number | null = null;
     const stop = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault(); };
     doc.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary) outsidePen = null;
       if (event.pointerType === "pen") notePen();
       if (this.live || !this.draws(event) || !event.isPrimary) return;
       stop(event);
@@ -399,6 +500,17 @@ export class MarginInkController {
       // Everything the stroke needs is measured once, here: a pen move does no layout reads.
       const c = this.ctx();
       if (!c) return;
+      const vx = event.clientX - c.box.left, vy = event.clientY - c.box.top;
+      const erasing = this.tools.tool === "eraser" || (event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) === 32));
+      const previous = getMarginOverflow(c.frame);
+      // Legacy ink remains visible and erasable even where it lies outside the fixed sheet.
+      const legacyErase = erasing && (previous.x > 0 || previous.y > 0);
+      if (!legacyErase && (vx < c.geo.left || vx > c.geo.right || vy < c.geo.top || vy > c.geo.top + c.geo.pageHeight)) {
+        // Outside the fixed sheet: consume the drawing gesture and create no ink.
+        outsidePen = event.pointerId;
+        this.lastStrokeAt = performance.now();
+        return;
+      }
       const eraser = this.tools.tool === "eraser" || (event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) === 32));
       const [x, y] = this.content(c, event.clientX, event.clientY);
       const tool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
@@ -410,6 +522,7 @@ export class MarginInkController {
       else this.drawLive();
     }, true);
     doc.addEventListener("pointermove", (event) => {
+      if (outsidePen === event.pointerId) { stop(event); return; }
       const live = this.live;
       if (!live || event.pointerId !== live.id) return;
       stop(event);
@@ -417,11 +530,17 @@ export class MarginInkController {
       const events = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
       const tool = this.tools.tool === "eraser" ? "pen" : this.tools.tool;
       for (const e of events.length ? events : [event]) {
-        const [x, y] = this.content(c, e.clientX, e.clientY);
+        const cx = Math.min(c.box.left + c.geo.right, Math.max(c.box.left + c.geo.left, e.clientX));
+        const cy = Math.min(c.box.top + c.geo.top + c.geo.pageHeight, Math.max(c.box.top + c.geo.top, e.clientY));
+        const currentOverflow = getMarginOverflow(c.frame);
+        const legacyErase = live.eraser && (currentOverflow.x > 0 || currentOverflow.y > 0 || live.before.size > 0);
+        const [x, y] = legacyErase ? this.content(c, e.clientX, e.clientY) : this.content(c, cx, cy);
+        const outside = cx !== e.clientX || cy !== e.clientY;
+        if (live.eraser && outside && !legacyErase) return;
         live.points.push([x, y, e.pressure || 0.5]);
         if (live.eraser) this.erase(x, y);
         // Straight onto the canvas, in this event: no state, no waiting for a frame.
-        else live.pen?.to(e.clientX, e.clientY, this.liveWidth(live.points, tool, c.geo.scale));
+        else live.pen?.to(cx, cy, this.liveWidth(live.points, tool, c.geo.scale));
       }
       if (live.pen) {
         // Where the pen is about to be (iPadOS predicts a few ms ahead): drawn faintly ahead, replaced on the next move.
@@ -430,6 +549,12 @@ export class MarginInkController {
       } else if (!live.eraser && !live.frame) live.frame = requestAnimationFrame(() => { live.frame = 0; this.drawLive(); });
     }, true);
     const up = (event: PointerEvent) => {
+      if (outsidePen === event.pointerId) {
+        outsidePen = null;
+        this.lastStrokeAt = performance.now();
+        stop(event);
+        return;
+      }
       const live = this.live;
       if (!live || event.pointerId !== live.id) return;
       stop(event);
