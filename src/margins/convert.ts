@@ -567,6 +567,48 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
       if (!passage && !chapterNote) continue;
 
       const clusterKey = mark.kind === "margin" ? mark.cluster.strokes.map((stroke) => stroke.key).sort().join(",") : "";
+      // An underline over a passage that is already highlighted (e.g. the same passage underlined earlier,
+      // or partly on the previous page) belongs to that highlight: never create a second, overlapping one.
+      let reuse: Highlight | undefined;
+      if (!chapterNote && !standaloneSide) {
+        const spanLen = Math.max(1, absEnd - absStart);
+        let bestOverlap = 0;
+        for (const item of existingHighlights) {
+          if (item.deleted || item.spineIndex !== ctx.spineIndex || !(item.start < item.end)) continue;
+          if (item.id.startsWith("mhl-") && item.id.includes("-ch-")) continue;
+          const ov = Math.min(absEnd, item.end) - Math.max(absStart, item.start);
+          if (ov <= 0) continue;
+          const itemLen = Math.max(1, item.end - item.start);
+          if (ov / spanLen >= 0.6 || ov / itemLen >= 0.6) {
+            if (ov > bestOverlap) { bestOverlap = ov; reuse = item; }
+          }
+        }
+      }
+      if (reuse) {
+        const target = await getHighlightRaw(reuse.id);
+        if (target && !target.deleted) {
+          const clusterSig = clusters.map((c) => c.id).sort().join("||");
+          const cachedComment = clusterSig ? state.ocr[clusterSig] : undefined;
+          const note = composeMarginNote({ existing: target.note, comment: cachedComment, tags: circledWords });
+          const now = Date.now();
+          const inkPreview = clusters.length ? handwritingInkFromClusters(clusters, now) : undefined;
+          const sig = markSignature(mark);
+          const same = state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
+          if (!same) {
+            await putHighlight({ ...target, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now }, { silent: true });
+            updated++;
+          }
+          state.marks[target.id] = sig;
+          if (clusters.length && clusterSig && cachedComment === undefined) {
+            const image = renderHandwritingPng(clusters);
+            if (image) {
+              newJobs.push({ id: "ocr-" + target.id + "-" + clusterSig.slice(0, 24), highlightId: target.id, bookId: ctx.book.id, image, clusterSig, createdAt: now });
+              queuedOcr++;
+            }
+          }
+          continue;
+        }
+      }
       const highlightId = standaloneSide
         ? `${marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1)}-ch-${chapterKeyFor(page)}-side-${clusterKey.slice(0, 48)}`
         : chapterNote
@@ -614,10 +656,16 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
             sourceKind: ctx.book.kind === "article" ? "article" : "book",
             url: ctx.book.url,
             note,
+            source: "margin",
             ...(inkPreview ? { ink: inkPreview } : {}),
           };
 
       await putHighlight(highlight, { silent: true });
+      {
+        const idx = existingHighlights.findIndex((h) => h.id === highlight.id);
+        if (idx >= 0) existingHighlights[idx] = highlight;
+        else existingHighlights.push(highlight);
+      }
       state.marks[highlightId] = sig;
       if (existingRaw && !existingRaw.deleted) updated++;
       else created++;

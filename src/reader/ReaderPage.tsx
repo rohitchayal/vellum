@@ -830,6 +830,8 @@ export function ReaderPage({
     if (!ready) return;
     marginInk.current.render();
     setMarginTick((value) => value + 1);
+    // Entering/leaving Margin Mode changes which highlights show their yellow fill.
+    repaint(frameRef.current, spineIndexRef.current);
   }, [ready, layoutVersion, marginOn, prefs.theme, spineIndex]);
 
   /** Convert Margin Mode ink in this chapter into real Vault highlights before leaving Margin Mode. */
@@ -1312,7 +1314,7 @@ export function ReaderPage({
     const root = doc.getElementById("flow");
     if (root) {
       const ranges = highlightsRef.current
-        .filter((item) => item.spineIndex === t.spine)
+        .filter((item) => item.spineIndex === t.spine && !(marginOnRef.current && isMarginInkHighlight(item)))
         .map((item) => rangeFromOffsets(root, item.start - part.textStart, item.end - part.textStart))
         .filter((range): range is Range => Boolean(range) && !range!.collapsed);
       paintHighlights(el, ranges);
@@ -1542,12 +1544,21 @@ export function ReaderPage({
     return Math.min(c.plainLength, Math.round((textPos / c.fullLength) * c.plainLength));
   }
 
+  /**
+   * Highlights that came from Margin Mode ink. In Margin Mode the ink itself marks the passage, so their
+   * yellow fill is hidden there and shown only in normal mode. Selection highlights (no ink origin) stay visible.
+   * Older margin highlights predate the source field and are recognised by their mhl- id prefix.
+   */
+  function isMarginInkHighlight(item: Highlight): boolean {
+    return item.source === "margin" || item.id.startsWith("mhl-");
+  }
+
   function repaint(frame: HTMLIFrameElement | null, index: number, rows = highlightsRef.current) {
     const root = frame?.contentDocument?.getElementById("flow");
     if (!frame || !root) return;
     const base = chunk.current.textStart;
     const ranges = rows
-      .filter((item) => item.spineIndex === index)
+      .filter((item) => item.spineIndex === index && !(marginOnRef.current && isMarginInkHighlight(item)))
       .map((item) => rangeFromOffsets(root, item.start - base, item.end - base))
       .filter((range): range is Range => Boolean(range) && !range!.collapsed);
     paintHighlights(frame, ranges);

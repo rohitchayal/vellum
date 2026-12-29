@@ -105,6 +105,12 @@ function pathLength(points: [number, number][]): number {
   return len;
 }
 
+function horizontalTravel(points: [number, number][]): number {
+  let travel = 0;
+  for (let i = 1; i < points.length; i++) travel += Math.abs(points[i][0] - points[i - 1][0]);
+  return travel;
+}
+
 /** Total signed winding angle (radians) of points around (cx, cy). A full circle is ~2π (6.28). */
 function windingAngle(points: [number, number][], cx: number, cy: number): number {
   if (points.length < 4) return 0;
@@ -132,7 +138,8 @@ function insideColumnRatio(box: Box): number {
 function strokeHasWordsUnder(box: Box, words: TextWordBox[], lineHeight: number): boolean {
   for (const w of words) {
     const dyBottom = box.cy - w.y1;
-    const verticallyAligned = dyBottom >= -lineHeight * 0.55 && dyBottom <= lineHeight * 0.38;
+    // Under the line, through its lower half, or drawn just above it (an overline marks the same line).
+    const verticallyAligned = box.cy >= w.y0 - lineHeight * 0.45 && dyBottom <= lineHeight * 0.38;
     const horizontallyOverlaps = w.x1 >= box.x0 - 4 && w.x0 <= box.x1 + 4;
     if (verticallyAligned && horizontallyOverlaps) return true;
   }
@@ -203,13 +210,15 @@ export function classifyStroke(
   const len = pathLength(points);
   const startEnd = Math.hypot(points[points.length - 1][0] - points[0][0], points[points.length - 1][1] - points[0][1]);
 
-  // Underline: mostly horizontal single sweep directly under a line of real text.
+  // Underline: a thin, mostly horizontal stroke directly under (or just above) a line of real text.
+  // Judged by overall shape, not by path length: a Pencil underline is often retraced back and forth,
+  // and coalesced samples jitter, so its path can be 2-3x its width while it stays a flat horizontal band.
+  // Horizontal travel (sum of |dx|) must still cover the width, so a vertical zigzag is not an underline.
   if (
     box.w >= 24 &&
-    box.h <= Math.max(16, box.w * 0.25) &&
+    box.h <= Math.max(12, box.w * 0.16) &&
     box.w / Math.max(1, box.h) >= 3.0 &&
-    startEnd >= box.w * 0.55 &&
-    len <= box.w * 1.65
+    horizontalTravel(points) >= box.w * 0.8
   ) {
     if (pageWords === undefined || strokeHasWordsUnder(box, pageWords, lineHeight)) return "underline";
     return "handwriting";
@@ -376,6 +385,24 @@ function sideOf(box: Box): "left" | "right" | "text" {
   return "text";
 }
 
+/**
+ * Side of a handwriting cluster. A margin note often starts inside the text column (written in the gap
+ * between two lines) and continues into the margin; its merged box centre can land in the text column.
+ * If a meaningful part of the cluster's ink is in a side margin, it is a margin note.
+ */
+function clusterSide(strokes: PageStroke[], box: Box): "left" | "right" | "text" {
+  const base = sideOf(box);
+  if (base !== "text") return base;
+  let right = 0, left = 0;
+  for (const s of strokes) {
+    if (s.box.cx > MARGIN_COLUMN - 12) right++;
+    else if (s.box.cx < 12) left++;
+  }
+  if (right && right >= left) return "right";
+  if (left) return "left";
+  return "text";
+}
+
 /** Cluster nearby handwriting strokes into one handwritten note (preserving multi-line free-writing across margins). */
 export function clusterHandwriting(strokes: PageStroke[], maxDx = 38, maxDy = 34): HandwritingCluster[] {
   if (!strokes.length) return [];
@@ -407,13 +434,33 @@ export function clusterHandwriting(strokes: PageStroke[], maxDx = 38, maxDy = 34
     const box = mergeBoxes(members.map((s) => s.box));
     clusters.push({
       id: members.map((s) => s.key).sort().join("|"),
-      side: sideOf(box),
+      side: clusterSide(members, box),
       strokes: members,
       box,
     });
   }
 
   return clusters.sort((a, b) => a.box.y0 - b.box.y0);
+}
+
+/**
+ * Distance from a margin note's first line to a passage, or null when the note does not sit beside it.
+ * The note's top may be up to ~1.2 lines above the passage top (written level with or slightly above it)
+ * and may start anywhere down to the passage bottom plus a small gap.
+ */
+function startDistance(note: Box, passage: Box, lineHeight: number): number | null {
+  const top = note.y0;
+  // The note must reach the passage vertically (a tall note may start well above the line it comments on).
+  if (note.y1 < passage.y0 - lineHeight * 0.8) return null;
+  if (top > passage.y1 + lineHeight * 0.9) return null;
+  // Distance from the note's top to the passage's vertical span (0 when the top is inside it).
+  const d = top < passage.y0 ? passage.y0 - top : top > passage.y1 ? top - passage.y1 : 0;
+  return d;
+}
+
+function boxesShareLines(a: Box, b: Box, lineHeight: number): boolean {
+  const overlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return overlap >= -lineHeight * 0.3;
 }
 
 /** Pair circles and side-margin handwriting clusters with underline groups on the same page. */
@@ -489,30 +536,28 @@ export function pairPageMarks(strokes: PageStroke[], lineHeight = MARGIN_FONT * 
       standaloneMargin.push(cluster);
       continue;
     }
+    // A margin note is written beside the passage it comments on, starting level with it and often
+    // running down the margin past the next paragraph. Score by where the note STARTS (its top line),
+    // not by its centre or total overlap, so a long note is not pulled onto the paragraph below.
     let bestU: UnderlineGroup | null = null;
-    let bestScore = -Infinity;
+    let bestScore = Infinity;
     for (const u of underlines) {
-      const maxPairedHeight = Math.max(u.box.h + lineHeight * 2.5, lineHeight * 4.5);
-      if (cluster.box.h > maxPairedHeight) continue;
-      if (cluster.box.y0 > u.box.y1 + lineHeight * 0.8) continue;
-      const overlap = Math.min(cluster.box.y1 + 18, u.box.y1 + 18) - Math.max(cluster.box.y0 - 18, u.box.y0 - 18);
-      const centerDist = Math.abs(cluster.box.cy - u.box.cy);
-      if (overlap > 0 || centerDist <= lineHeight * 1.8) {
-        const score = overlap * 2 - centerDist;
-        if (score > bestScore) { bestScore = score; bestU = u; }
-      }
+      const d = startDistance(cluster.box, u.box, lineHeight);
+      if (d !== null && d < bestScore) { bestScore = d; bestU = u; }
     }
     let bestE: { highlightId: string; box: Box; handwriting: HandwritingCluster[] } | null = null;
-    let bestEScore = -Infinity;
+    let bestEScore = Infinity;
     for (const e of existingMarks) {
-      const overlap = Math.min(cluster.box.y1 + 18, e.box.y1 + 18) - Math.max(cluster.box.y0 - 18, e.box.y0 - 18);
-      const centerDist = Math.abs(cluster.box.cy - e.box.cy);
-      if (overlap > 0 || centerDist <= lineHeight * 1.8) {
-        const score = overlap * 2 - centerDist;
-        if (score > bestEScore) { bestEScore = score; bestE = e; }
-      }
+      const d = startDistance(cluster.box, e.box, lineHeight);
+      if (d !== null && d < bestEScore) { bestEScore = d; bestE = e; }
     }
-    if (bestE && (!bestU || bestEScore > bestScore)) {
+    // An underline drawn over an existing highlight is that same passage: prefer the existing highlight
+    // when both describe the same lines, so the comment lands on the highlight the reader already has.
+    if (bestE && bestU && boxesShareLines(bestE.box, bestU.box, lineHeight)) {
+      bestE.handwriting.push(cluster);
+      continue;
+    }
+    if (bestE && (!bestU || bestEScore <= bestScore + lineHeight * 0.5)) {
       bestE.handwriting.push(cluster);
       continue;
     }

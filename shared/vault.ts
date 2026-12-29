@@ -54,6 +54,8 @@ export type VaultItem = {
   capturedFrom?: string;
   /** Who said a pasted quote (optional). */
   attribution?: string;
+  /** "margin" when this highlight was created from Margin Mode ink (underline/circle/margin note). */
+  source?: "margin";
   /** A pasted link's site name and one line about it. */
   siteName?: string;
   excerpt?: string;
