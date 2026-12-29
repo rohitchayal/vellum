@@ -37,7 +37,6 @@
 .tag-page .tp-unlinked { margin-top: 18px; padding-top: 0; border-top: 0; }
 .tag-page .tp-unlinked .hs-heading { margin-top: 0; margin-bottom: 4px; }
 .tag-page .tp-block { padding-top: 3px; padding-bottom: 3px; }
-.hs-empty { margin: 4px 0 0; }
 
 .tag-page .tp-card { margin: 7px 0; padding: 10px 15px 11px; }
 .tag-page .tp-card.ai {
@@ -92,7 +91,7 @@
 }
 .app.tag-page .tp-head-title {
   margin: 0;
-  padding: 18px 20px 10px;
+  padding: 18px 20px 0;
 }
 .app.tag-page .tp-head-title .tp-title {
   margin: 0;
@@ -108,7 +107,7 @@
 .app.tag-page .tp-main {
   position: relative;
   z-index: 0;
-  padding-top: 8px;
+  padding-top: 0;
   padding-left: 20px;
   padding-right: 20px;
   overflow-x: hidden;
@@ -163,6 +162,8 @@
   pointer-events: none;
 }
 .app.tag-page .hs-writing > .tp-block-wrap { flex: none; }
+/* Remove part of the first line's internal leading so the writing sits naturally under the title. */
+.app.tag-page .hs-writing > .tp-block-wrap:first-child { margin-top: -5px; }
 .app.tag-page .tp-block-wrap .link-suggest { margin-left: 16px; }
 
 .tag-page .hs-heading { margin: 10px 0 2px; }
@@ -171,3 +172,6 @@
 .tag-page .tp-card { margin: 6px 0; padding: 8px 14px 9px; }
 .tag-page .tp-card .tp-text { margin-top: 4px; line-height: 1.4; }
 .tag-page .tp-card .tp-comment { padding-top: 3px; padding-bottom: 3px; min-height: 0; }
+
+/* Empty groups keep only their heading, with even spacing to the next group. */
+.tag-page .hs-heading.hs-group-empty { margin-bottom: 0; }

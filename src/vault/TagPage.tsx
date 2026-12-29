@@ -353,7 +353,7 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
     setExportToast("Exported " + fname);
   };
 
-  const linkedHeading = <h2 className="hs-heading" data-testid="linked-heading">Linked <span className="tp-count">{linked.size}</span></h2>;
+  const linkedHeading = <h2 className={"hs-heading" + (linked.size ? "" : " hs-group-empty")} data-testid="linked-heading">Linked <span className="tp-count">{linked.size}</span></h2>;
 
   const firstLinkedIndex = shown.findIndex((entry) => entry.t === "n");
   const topWritingEnd = firstLinkedIndex < 0 ? shown.length : firstLinkedIndex;
@@ -426,12 +426,11 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
                 {shown.slice(0, topWritingEnd).map((entry) => renderEntry(entry))}
               </div>
               {shown.slice(topWritingEnd).map((entry) => renderEntry(entry))}
-              {!linked.size ? <>{linkedHeading}<p className="note hs-empty">No confirmed highlights yet.</p></> : null}
+              {!linked.size ? linkedHeading : null}
             </section>
             <section className="tp-unlinked" aria-label="Unlinked" data-testid="unlinked">
-              <h2 className="hs-heading">Unlinked <span className="tp-count">{unlinkedRows.length}</span></h2>
-              {unlinkedRows.length ? unlinkedRows.map((row) => { const item = byId.get(row.id); return item ? card(item, row.mode) : null; })
-                : <p className="note hs-empty">No other notes mention {title}.</p>}
+              <h2 className={"hs-heading" + (unlinkedRows.length ? "" : " hs-group-empty")}>Unlinked <span className="tp-count">{unlinkedRows.length}</span></h2>
+              {unlinkedRows.map((row) => { const item = byId.get(row.id); return item ? card(item, row.mode) : null; })}
               {hidden.length ? (
                 <div className="tp-hidden">
                   <button type="button" className="tp-hidden-toggle" data-testid="hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden((value) => !value)}>{hidden.length} hidden {showHidden ? "▴" : "▾"}</button>
@@ -440,11 +439,11 @@ export function TagPage({ name, books, onBack, onOpenVideo }: { name: string; bo
               ) : null}
             </section>
             <section className="tp-unlinked hs-section" aria-label="Suggested" data-testid="suggested">
-              <h2 className="hs-heading hs-suggested-heading">
+              <h2 className={"hs-heading hs-suggested-heading" + (suggested.length ? "" : " hs-group-empty")}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" /></svg>
                 Suggested <span className="tp-count">{suggested.length}</span>
               </h2>
-              {suggested.length ? suggested.map((item) => card(item, "ai")) : <p className="note hs-empty">No suggested highlights for this page.</p>}
+              {suggested.map((item) => card(item, "ai"))}
             </section>
           </>
         ) : <p className="note">Opening…</p>}
