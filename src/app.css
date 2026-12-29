@@ -1302,7 +1302,10 @@ html.keyboard-open .vsheet { padding-bottom: 14px; }
   animation: vsheet-up .5s var(--spring) both; transition: transform .45s var(--spring), top .32s var(--spring), bottom .32s var(--spring);
 }
 html.keyboard-open .pop.note-sheet { padding-bottom: 10px; }
-.pop.note-sheet .pop-head, .pop.note-sheet .pop-answer, .pop.note-sheet .pop-voice, .pop.note-sheet .pop-foot { display: none; }
+.pop.note-sheet .pop-head, .pop.note-sheet .pop-answer { display: none; }
+/* Existing voice notes and the footer stay available on every screen; dictation itself is inside the note field. */
+.pop.note-sheet .pop-foot { display: flex; }
+.pop.note-sheet .pop-voice { display: flex; }
 .pop.note-sheet .pop-kept { flex: 1; min-height: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 0; }
 .pop.note-sheet .pop-composer { flex: 1; min-height: 0; padding: 0; border-radius: 0; background: transparent; box-shadow: none; align-items: stretch; }
 .pop.note-sheet .pop-comment { flex: 1; min-height: 96px; height: auto !important; padding: 10px 0 0; font-family: Outfit, sans-serif; font-size: max(17px, 1.0625rem); line-height: 1.45; color: var(--read); }

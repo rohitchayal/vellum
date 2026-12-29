@@ -1,3 +1,4 @@
+import { mergeNoteInk, type NoteInk } from "./noteInk";
 /**
  * Sync model shared by the server and the browser.
  *
@@ -37,6 +38,25 @@ export function mergeFields(current: Fields, incoming: Fields): { merged: Fields
     if (wins(write, current[name]) && JSON.stringify(write) !== JSON.stringify(current[name])) {
       merged[name] = write;
       changed = true;
+    }
+  }
+  const was = current.noteInk;
+  const incomingInk = incoming.noteInk;
+  if (was && incomingInk) {
+    const a = Array.isArray(was[0]) ? was[0] as NoteInk[] : [];
+    const b = Array.isArray(incomingInk[0]) ? incomingInk[0] as NoteInk[] : [];
+    if (a.length || b.length) {
+      const same = (x: unknown, y: unknown) => JSON.stringify(x ?? []) === JSON.stringify(y ?? []);
+      const union = mergeNoteInk(a, b);
+      let next: FieldWrite;
+      if (same(a, b)) next = merged.noteInk;
+      else if (same(union, a)) {
+        // The incoming copy is missing ink. Keep ours, and send ours back if the incoming write would win.
+        next = wins(incomingInk, was) ? [was[0], incomingInk[1] + 1] : was;
+      } else if (same(union, b)) next = [incomingInk[0], Math.max(was[1], incomingInk[1])];
+      else next = [union, Math.max(was[1], incomingInk[1]) + 1];
+      merged.noteInk = next;
+      if (JSON.stringify(next) !== JSON.stringify(was)) changed = true;
     }
   }
   return { merged, changed };

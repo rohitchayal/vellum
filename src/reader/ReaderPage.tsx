@@ -29,7 +29,7 @@ import { displayTitle, findPattern } from "../formats/epub/toc";
 import { EDGE_HOLD_MS, focusEdge, pageForX, pointerEdge } from "../../shared/crossPage";
 import { ARTICLE_FILE, ensureBookBytes } from "../library/importArticle";
 import { openBuffer, readBytes, readText } from "../session";
-import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
+import { deleteHighlight, getBook, getHighlight, listFigureInk, listHighlights, listMarginInk, mutateHighlight, patchBook, putFigureInk, putHighlight, type BookRecord, type Highlight, type Locator, type Settings } from "../storage/db";
 import { FigureViewer, type FigureTarget } from "../figures/FigureViewer";
 import { inkedUrl, MIN_FIGURE } from "../figures/compose";
 import { figureId, type FigureInk } from "../../shared/figures";
@@ -54,6 +54,11 @@ import { turnStyle } from "./turnStyle";
 import { RecordingBar, VoicePlayer, micIcon } from "../voice/Voice";
 import { keepRecording, transcribe } from "../voice/notes";
 import { useRecorder, type Recording } from "../voice/useRecorder";
+import { isDesktopNote, useNoteCard } from "../notes/NoteCard";
+import { NoteComposer } from "../notes/NoteComposer";
+import { useCommentEditor } from "../notes/useCommentEditor";
+import { saveComment } from "../notes/comments";
+import { appendNoteText } from "../../shared/noteInk";
 import { Dimmer, setDisplay, useDisplay } from "../display";
 import { ReadingTime, type ReadingPlace } from "./ReadingTime";
 import { wordsOf } from "../../shared/readingTime";
@@ -300,7 +305,30 @@ export function ReaderPage({
   const [shift, setShift] = useState(0);
   const shiftRef = useRef(0);
   const noteTimer = useRef(0);
+  const noteCardRequested = useRef<string>("");
   const noteLive = useRef<{ saved: Highlight | null; draft: string }>({ saved: null, draft: "" });
+  const commentEditor = useCommentEditor(saved?.id, (change, added) => {
+    const item = change.item;
+    const add = (draft: string) => added.reduce((text, words) => appendNoteText(text, words), draft);
+    if (noteLive.current.saved?.id === item.id) {
+      noteLive.current = { saved: item, draft: add(noteLive.current.draft) };
+      if (added.length) setNoteDraft(noteLive.current.draft);
+    }
+    setSaved((prev) => (prev?.id === item.id ? item : prev));
+    const rows = highlightsRef.current.map((row) => (row.id === item.id ? item : row));
+    highlightsRef.current = rows;
+    setHighlights(rows);
+  });
+  function saveReaderComment(id: string, value: string) {
+    return saveComment(commentEditor.current, id, value).then((row) => {
+      if (!row) return;
+      linkWorldChanged();
+      setSaved((prev) => (prev?.id === id ? row : prev));
+      const rows = highlightsRef.current.map((item) => (item.id === id ? row : item));
+      highlightsRef.current = rows;
+      setHighlights(rows);
+    });
+  }
   const [panel, setPanel] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   /** The Contents entry the reader is in (index into the list shown); null while unknown. */
@@ -744,8 +772,8 @@ export function ReaderPage({
       ?? 0);
     // Writing a comment on a touch screen: a bottom sheet (about 70% of the screen on a phone, 60% on a tablet), the
     // passage kept in view above it.
-    if (noteOpen && saved && !menuBox && (phone || coarse)) {
-      const sheetHeight = Math.round(vh * (phone ? 0.7 : 0.6));
+    if (noteOpen && saved && !menuBox) {
+      const sheetHeight = Math.round(window.innerHeight / 2);
       const sheetWidth = phone ? vw : Math.min(vw, 680);
       const sheetTop = vh - sheetHeight;
       // The passage is quoted at the top of the sheet, so the page never slides (nothing jumps when the keyboard opens).
@@ -2556,8 +2584,8 @@ export function ReaderPage({
   async function patchHighlight(id: string, patch: Partial<Highlight>) {
     const current = highlightsRef.current.find((item) => item.id === id);
     if (!current) return;
-    const next = { ...current, ...patch, updatedAt: Date.now() };
-    await putHighlight(next);
+    const next = await mutateHighlight(id, (latest) => ({ ...latest, ...patch, updatedAt: Date.now() }));
+    if (!next) return;
     const rows = highlightsRef.current.map((item) => (item.id === id ? next : item));
     highlightsRef.current = rows;
     setHighlights(rows);
@@ -2585,9 +2613,7 @@ export function ReaderPage({
     // A comment typed but not yet saved is kept, never lost to a tap elsewhere.
     const pending = noteLive.current;
     if (pending.saved && highlightsRef.current.some((item) => item.id === pending.saved!.id) && pending.draft.trim() !== (pending.saved.note || "")) {
-      const next = { ...pending.saved, note: pending.draft.trim() || undefined, updatedAt: Date.now() };
-      void putHighlight(next);
-      highlightsRef.current = highlightsRef.current.map((item) => (item.id === next.id ? next : item));
+      void saveReaderComment(pending.saved.id, pending.draft);
       setHighlights(highlightsRef.current);
     }
     setNoteOpen(false);
@@ -3222,8 +3248,8 @@ export function ReaderPage({
 
   async function updateSaved(patch: Partial<Highlight>) {
     if (!saved) return;
-    const next = { ...saved, ...patch, updatedAt: Date.now() };
-    await putHighlight(next);
+    const next = await mutateHighlight(saved.id, (current) => ({ ...current, ...patch, updatedAt: Date.now() }));
+    if (!next) return;
     linkWorldChanged();
     // The reader may have moved on to another selection while this was writing.
     setSaved((prev) => (prev?.id === next.id ? next : prev));
@@ -3263,14 +3289,9 @@ export function ReaderPage({
   const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || Boolean(inkTarget) || (!ready && !openedOnce.current);
   // A sheet or a kept passage's card is open: the page behind stays put (no scroll, no page turn, no rubber-band).
   const noteSheetOpen = Boolean(popPos?.sheet && saved && keptMode !== "menu");
+  const noteCard = useNoteCard(noteSheetOpen);
   useScrollLock(noteSheetOpen || (coarse && Boolean(selection) && (Boolean(saved) || ask?.origin === "chip")) || (panel && narrow) || (settingsOpen && coarse));
   // iPhone: the page steps back behind the note sheet, like a stacked iOS sheet.
-  useEffect(() => {
-    if (!noteSheetOpen || !phone) return;
-    const html = document.documentElement;
-    html.classList.add("sheet-stacked");
-    return () => html.classList.remove("sheet-stacked");
-  }, [noteSheetOpen, phone]);
   useEffect(() => {
     window.clearTimeout(chromeTimer.current);
     if (busy) {
@@ -3371,19 +3392,24 @@ export function ReaderPage({
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.4l3 3L7 16H4v-3z" /><path d="M11.8 5.2l3 3" /></svg>
   );
   const noteSheet = Boolean(popPos?.sheet && saved && !menu);
-  const doneNote = () => { if (saved && noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); closeSelection(); };
+  const doneNote = () => {
+    const live = saved && noteLive.current.saved?.id === saved.id ? noteLive.current : null;
+    const draft = live ? live.draft : noteDraft;
+    if (saved && draft.trim() !== ((live?.saved || saved)?.note || "")) void saveReaderComment(saved.id, draft);
+    closeSelection();
+  };
   const popover = selection && !selHeld && (chips.length || menu) ? (
     <div
       ref={popRef}
       data-sheet=""
-      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? " note-sheet" : ""}${saved && !menu ? " kept" : ""}${popSettled && !popPos?.sheet ? " settled" : ""}`}
+      className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? (noteSheet ? (isDesktopNote() && !phone && !coarse ? " note-sheet note-card desktop-note" : " note-sheet note-card") : " note-sheet") : ""}${saved && !menu ? " kept" : ""}${popSettled && !popPos?.sheet ? " settled" : ""}`}
       // Placed with the `translate` property (composited; separate from the sheet's own transform): a new word, a growing answer or a flip glides there (no jump, no re-fade).
       style={popPos?.sheet
-        ? { left: popPos.left, top: popPos.top, width: popPos.width, maxHeight: popPos.maxHeight, height: popPos.maxHeight }
+        ? noteCard.style
         : { left: 0, top: 0, translate: `${popPos?.left ?? -9999}px ${popPos?.top ?? -9999}px`, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight }}
       data-testid="chips"
       role="dialog"
-      aria-label={menu ? "Kept passage" : "Ask about the selection"}
+      aria-label={menu ? "Kept passage" : noteSheet ? "Note" : "Ask about the selection"}
       onMouseDown={(event) => {
         // Keep the temporary highlight, but never cancel the click on a button — iOS won't fire click
         // after a real touch if mousedown is preventDefault'd on the control.
@@ -3394,6 +3420,8 @@ export function ReaderPage({
         // iPad: Apple Pencil on the sheet (not in the comment, where Scribble turns writing into text)
         // writes a handwritten note for this passage straight away. No button needed.
         if (event.pointerType !== "pen" || !saved || /^(INPUT|TEXTAREA)$/.test((event.target as HTMLElement).tagName)) return;
+        // The note card keeps its own handwriting; touching its controls or padding never starts a drawing on the page.
+        if (noteSheet) return;
         event.preventDefault();
         const anchor = anchorOf(saved);
         if (anchor) startInk(saved, anchor, { x: event.clientX, y: event.clientY, pressure: event.pressure || 0.5, pointerId: event.pointerId });
@@ -3419,12 +3447,11 @@ export function ReaderPage({
       ) : null}
       {noteSheet && saved ? (
         <>
-          <div className="vsheet-head note-head" data-testid="note-head" onPointerDown={(event) => dragToDismiss(event, popRef.current, doneNote)}>
-            <div className="vsheet-title"><h2>Note</h2><span className="vsheet-sub">{new Date(saved.createdAt || Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
-            <div className="vsheet-actions">
-              <button type="button" className="vsheet-round primary" data-testid="note-done" aria-label="Done" title="Done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4.2 4.2L18.5 7.5" /></svg>
-              </button>
+          {noteCard.grip}
+          <div className="vsheet-head note-head" data-testid="note-head">
+            <div className="vsheet-title"><h2>Note</h2></div>
+            <div className="note-card-actions">
+              <button type="button" className="note-card-done" data-testid="note-done" aria-label="Done" title="Done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button>
             </div>
           </div>
           <blockquote className="note-quote" data-testid="note-quote">{saved.text}</blockquote>
@@ -3522,17 +3549,17 @@ export function ReaderPage({
       {saved ? (
         <div className="pop-kept">
           {suggestNote.list}
-          <div className="pop-composer">
+          <NoteComposer key={saved.id} id={saved.id} value={noteDraft} ink={saved.noteInk} card={noteSheet} onInkStart={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = saved.id; setNoteOpen(true); }}>
             <textarea
               ref={commentRef}
               className="pop-comment"
               data-testid="comment"
               rows={2}
               value={noteDraft}
-              placeholder={noteSheet ? "Add a note…" : "Add a note — #tags work"}
+              placeholder={isIPad() ? "Add a note with Apple Pencil…" : noteSheet ? "Add a note…" : "Add a note — #tags work"}
               aria-label="Comment"
               enterKeyHint="done"
-              onChange={(event) => { setNoteDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
+              onChange={(event) => { noteLive.current = { saved, draft: event.target.value }; setNoteDraft(event.target.value); suggestNote.refresh(event.target.value, event.target.selectionStart ?? undefined); event.target.style.height = "auto"; event.target.style.height = `${Math.min(160, event.target.scrollHeight)}px`; }}
               onSelect={() => suggestNote.refresh()}
               // Focusing opens the note sheet and re-flows the pop under the finger; the touch's follow-up click
               // must stay in the comment, never press a chip (which would ask the AI).
@@ -3542,7 +3569,7 @@ export function ReaderPage({
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined });
+                  if (noteDraft.trim() !== (saved.note || "")) void saveReaderComment(saved.id, noteLive.current.saved?.id === saved.id ? noteLive.current.draft : noteDraft);
                   closeSelection();
                   return;
                 }
@@ -3550,32 +3577,37 @@ export function ReaderPage({
                   event.preventDefault();
                   // Return saves, puts the keyboard away and settles back to the kept passage's card
                   // (the keyboard's own dismiss keeps the sheet; ✓, a tap outside, a swipe down or Escape close it).
-                  void updateSaved({ note: noteDraft.trim() || undefined });
+                  void saveReaderComment(saved.id, noteLive.current.saved?.id === saved.id ? noteLive.current.draft : noteDraft);
                   event.currentTarget.blur();
                   setNoteOpen(false);
                 }
               }}
-              onFocus={() => { window.clearTimeout(noteTimer.current); setNoteOpen(true); }}
+              onFocus={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = ""; setNoteOpen(true); }}
               // The note sheet stays open when the keyboard goes down (✓, a tap outside or a swipe down close it).
-              onBlur={() => { suggestNote.close(); window.clearTimeout(noteTimer.current); if (!noteSheet) noteTimer.current = window.setTimeout(() => setNoteOpen(false), 220); if (noteDraft.trim() !== (saved.note || "")) void updateSaved({ note: noteDraft.trim() || undefined }); }}
+              onBlur={() => { suggestNote.close(); window.clearTimeout(noteTimer.current); if (!noteSheet) noteTimer.current = window.setTimeout(() => {
+                if (popRef.current?.contains(document.activeElement) && document.activeElement?.closest(".note-mic")) return;
+                if (noteCardRequested.current === saved.id && popRef.current?.classList.contains("note-card")) return;
+                setNoteOpen(false);
+              }, 220); if (noteDraft.trim() !== (saved.note || "")) void saveReaderComment(saved.id, noteLive.current.saved?.id === saved.id ? noteLive.current.draft : noteDraft); }}
             />
-            {noteSheet ? null : <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button>}
-          </div>
+          </NoteComposer>
+          {noteSheet ? null : <div className="note-compact-done"><button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button></div>}
           {saved.voice ? (
             <div className="pop-voice" data-testid="pop-voice">
               <VoicePlayer cardId={saved.id} voice={saved.voice} compact />
               <span className="pop-voice-text" data-testid="pop-voice-text">{saved.voice.state === "transcribing" && !saved.voice.transcript ? "Transcribing…" : saved.voice.state === "failed" && !saved.voice.transcript ? "Not transcribed yet · open the Vault to retry" : saved.voice.transcript.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, name: string, label?: string) => label || name)}</span>
             </div>
           ) : null}
-          <div className="pop-foot">
+          {noteSheet ? <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span> : null}
+          {noteSheet && saved.ink ? <div className="pop-foot"><span className="pop-ink note-legacy-ink" data-testid="has-ink">{saved.ink.text || "Handwriting on the page"}</span></div> : null}
+          {noteSheet ? null : <div className="pop-foot">
             {saved.ink ? <span className="pop-ink" data-testid="has-ink">{saved.ink.text || "Handwritten"}</span> : <span className="pop-ink-slot" aria-hidden="true" />}
             <span data-testid="note-status" className="visually-hidden" role="status">{saved.note && saved.note === noteDraft.trim() ? "Saved to Vault" : ""}</span>
             <div className="pop-actions">
-              {!saved.voice ? <button type="button" className="pop-icon" data-testid="voice-record" aria-label="Record a voice note" title="Record a voice note" disabled={rec.state === "recording" || rec.state === "asking"} {...activate(() => { recTarget.current = saved.id; void rec.start(); })}>{micIcon}</button> : null}
-              {phone ? null : <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>}
+              {phone || isIPad() ? null : <button type="button" className="pop-icon" data-testid="handwrite" aria-label={saved.ink ? "Edit handwriting" : "Handwrite"} title={saved.ink ? "Edit handwriting" : "Handwrite"} onClick={() => handwrite(saved)}>{pencil}</button>}
               {onVault ? <button type="button" className="pop-icon" data-testid="open-vault" aria-label="Open Vault" title="Open Vault" {...activate(onVault)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8h8.2A1.8 1.8 0 0 1 16 5.6v10.6H6.2A1.7 1.7 0 0 1 4.5 14.5V5.5A1.7 1.7 0 0 1 6.2 3.8Z" /><path d="M4.5 14.6A1.7 1.7 0 0 1 6.2 13H16" /></svg></button> : null}
             </div>
-          </div>
+          </div>}
         </div>
       ) : null}
       {menu || noteSheet ? null : (
@@ -3808,7 +3840,7 @@ export function ReaderPage({
           <span className="page-label" data-testid="page-label">{ready ? (article ? percentLabel(percent) : `Page ${page + 1} · ${percentLabel(percent)}`) : "Opening"}</span>
         </div>
       </footer>
-      {noteSheet ? <div className="note-backdrop" data-testid="note-backdrop" aria-hidden="true" /> : null}
+      {noteSheet ? <div className="note-backdrop note-card-backdrop" data-testid="note-backdrop" aria-hidden="true" /> : null}
       <Boundary name="selection" onError={() => closeSelection()}>{popover}</Boundary>
       <div className="ink-layer" aria-hidden="true">
         {inkMarks.map((mark) => (mark.ink.pad

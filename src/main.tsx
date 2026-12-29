@@ -8,6 +8,8 @@ import "@fontsource-variable/outfit/wght.css";
 import "@fontsource-variable/newsreader/wght-italic.css";
 import { App } from "./App";
 import "./app.css";
+import "./notes/note-card.css";
+import { watchNoteInk } from "./notes/comments";
 import { bootChrome } from "./display";
 import { watchViewport } from "./shell/sheet";
 import { watchForUpdates } from "./update";
@@ -19,6 +21,7 @@ watchSignedOut();
 openLibraryOnLaunch();
 bootChrome();
 watchViewport();
+watchNoteInk();
 
 // updateViaCache "none": the browser always asks the server for sw.js itself (never its HTTP cache).
 if ("serviceWorker" in navigator && !DEMO) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined);

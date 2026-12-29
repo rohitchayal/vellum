@@ -6,6 +6,7 @@
  */
 
 import type { Ink } from "./ink";
+import type { NoteInk } from "./noteInk";
 
 export type VaultAnswer = { intent: string; label: string; text: string };
 /** A follow-up question asked under an answer, and its reply. */
@@ -91,6 +92,8 @@ export type VaultItem = {
   aiClips?: AiClip[];
   /** Handwritten note (Apple Pencil), with its recognised text. */
   ink?: Ink;
+  /** Handwriting written directly into the comment field. Independent of ink on the page. */
+  noteInk?: NoteInk[];
   updatedAt?: number;
   /** Tombstone: the reader deleted it. Kept so the deletion reaches other devices. */
   deleted?: boolean;

@@ -168,6 +168,13 @@ app.post("/api/transcribe", async (c) => {
   const ip = c.req.header("x-forwarded-for") || "local";
   if (!allow(ip)) return c.json({ message: "Too many requests. Give it a moment." }, 429);
   if (!underDailyCap()) return c.json({ message: CAP_MESSAGE }, 429);
+  // Dictation is transcribed in memory and returned to the comment. No audio is stored.
+  if (c.req.query("mode") === "dictation") {
+    if (Number(c.req.header("content-length") || 0) > VOICE_MAX_BYTES + 64 * 1024) return c.json({ message: "That recording is too long." }, 413);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    const result = await transcribeAudio(bytes, c.req.header("content-type") || "");
+    return c.json(result.body, result.status as 200);
+  }
   const id = c.req.query("id") || "";
   const name = c.req.query("name") || "";
   if (!ID_NAME.test(id) || !FILE_NAME.test(name) || !/^voice-[a-z0-9]+\.(m4a|webm|ogg|aac|mp3|wav)$/.test(name)) return c.json({ message: "Which recording?" }, 400);

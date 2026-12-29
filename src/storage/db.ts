@@ -4,6 +4,7 @@ import { BIN_MS, INBOX_ID, itemLabel, mergeOneField, nextNoteHistory, type Vault
 import type { FigureInk } from "../../shared/figures";
 import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
+import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
 import type { ReadingSettings } from "../reader/prefs";
 import { diffFields, type Fields, type Kind, type SyncRecord } from "../../shared/sync";
@@ -209,6 +210,11 @@ export async function applyRemote(records: SyncRecord[]): Promise<{ books: boole
     let changed = !local;
     for (const [name, [value, t]] of Object.entries(record.f)) {
       const mine = pending?.f[name];
+      if (record.kind === "highlight" && name === "noteInk" && (Array.isArray(row.noteInk) || Array.isArray(value))) {
+        const union = mergeNoteInk(row.noteInk as NoteInk[] | undefined, Array.isArray(value) ? value as NoteInk[] : []);
+        if (union.length && JSON.stringify(row.noteInk) !== JSON.stringify(union)) { row.noteInk = union; changed = true; }
+        continue;
+      }
       if (mine && mine[1] > t) continue;
       if (value === null || value === undefined) {
         if (name in row) { delete row[name]; changed = true; }
@@ -354,6 +360,7 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   const row: Highlight = { ...highlight };
   // Callers hold copies that may predate the history; never let a stale copy erase it.
   if (row.noteHistory === undefined && before?.noteHistory) row.noteHistory = before.noteHistory;
+  if (before?.noteInk?.length && !row.purged) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
   // A comment that is cleared is kept as a version (recoverable from the Bin); one that comes back stops being "cleared".
   if (before && !row.deleted) {
     const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
@@ -364,6 +371,34 @@ export async function putHighlight(highlight: Highlight, options: { silent?: boo
   await tx.done;
   wrote();
   if ((before?.note || "").trim() && !(row.note || "").trim() && !row.deleted && !options.silent) announce("vellum:note-cleared", { id: row.id, text: before!.note });
+}
+
+/** Change only what `update` changes, on the latest stored copy, in one transaction. */
+export async function mutateHighlight(id: string, update: (current: Highlight) => Highlight | null, options: { silent?: boolean; includeDeleted?: boolean } = {}): Promise<Highlight | undefined> {
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  const before = (await tx.objectStore("highlights").get(id)) as Highlight | undefined;
+  if (!before || before.purged || (before.deleted && !options.includeDeleted)) {
+    await tx.done;
+    return undefined;
+  }
+  const changed = update(before);
+  if (!changed) {
+    await tx.done;
+    return before;
+  }
+  const row: Highlight = { ...changed, id: before.id };
+  if (before.noteInk?.length) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
+  if (before && !row.deleted) {
+    const history = nextNoteHistory(row.noteHistory, before.note, row.note, Date.now());
+    if (history !== row.noteHistory && JSON.stringify(history) !== JSON.stringify(row.noteHistory)) row.noteHistory = history;
+  }
+  await tx.objectStore("highlights").put(row, row.id);
+  await queueFields(tx.objectStore("outbox") as never, "highlight", row.id, diffFields(before, row as never, stamp()));
+  await tx.done;
+  wrote();
+  if ((before.note || "").trim() && !(row.note || "").trim() && !row.deleted && !options.silent) announce("vellum:note-cleared", { id: row.id, text: before.note });
+  return row;
 }
 
 /**

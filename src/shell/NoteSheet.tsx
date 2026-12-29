@@ -1,16 +1,14 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKey, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { checkIcon, dragToDismiss, useClosing, useScrollLock } from "./sheet";
+import { useClosing, useScrollLock } from "./sheet";
+import { isDesktopNote, useNoteCard } from "../notes/NoteCard";
+import { NoteComposer } from "../notes/NoteComposer";
+import { isIPad } from "../device";
+import type { NoteInk } from "../../shared/noteInk";
 
-/**
- * The Apple Books-style note sheet used in the reader: the page steps back, the passage sits
- * under a highlight bar, and a borderless field fills the space above the keyboard. Vault
- * reuses this same sheet (don't build a second one). ✓, swipe down, a tap on the dimmed page
- * or Escape save and close; Return saves and puts the keyboard away, leaving the sheet open.
- */
+/** The resizable note card used by the Vault, matching the reader's note card. */
 export function NoteSheet({
   quote,
-  createdAt,
   value,
   onChange,
   onSave,
@@ -22,6 +20,7 @@ export function NoteSheet({
   testId = "vault-note-sheet",
   label = "Comment",
   multiline = false,
+  item,
 }: {
   quote: string;
   createdAt?: number;
@@ -34,31 +33,27 @@ export function NoteSheet({
   suggest?: ReactNode;
   onKeyDown?: (event: ReactKey<HTMLTextAreaElement>) => boolean | void;
   testId?: string;
-  /** What the field is called ("Note" when it is the body of a one-field note). */
   label?: string;
-  /** Return writes a new line (a one-field note, Logseq style) instead of putting the keyboard away. */
   multiline?: boolean;
+  item?: { id: string; noteInk?: NoteInk[]; voice?: ReactNode };
 }) {
   const card = useRef<HTMLDivElement>(null);
   const localField = useRef<HTMLTextAreaElement>(null);
   const field = fieldRef || localField;
   const live = useRef({ value, onSave, onClose });
   live.current = { value, onSave, onClose };
-  const { closing, close } = useClosing(() => {
+  const { close } = useClosing(() => {
     live.current.onSave(live.current.value);
     live.current.onClose();
   });
   useScrollLock(true);
+  const noteCard = useNoteCard(true);
   useEffect(() => {
-    const html = document.documentElement;
-    html.classList.add("sheet-stacked");
     const node = field.current;
-    // After the sheet has risen, put the caret in the field (iOS shows the keyboard).
+    // On iPad, leave the Pencil free to write without raising the keyboard first.
+    if (isIPad()) return;
     const id = window.setTimeout(() => node?.focus({ preventScroll: true }), 40);
-    return () => {
-      window.clearTimeout(id);
-      html.classList.remove("sheet-stacked");
-    };
+    return () => window.clearTimeout(id);
   }, [field]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -71,55 +66,54 @@ export function NoteSheet({
     return () => window.removeEventListener("keydown", key);
   });
 
-  const time = new Date(createdAt || Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const textarea = (
+    <textarea
+      ref={field as RefObject<HTMLTextAreaElement>}
+      className="pop-comment"
+      data-testid="comment"
+      rows={multiline ? 6 : 3}
+      value={value}
+      placeholder={isIPad() && placeholder === "Add a note…" ? "Add a note with Apple Pencil…" : placeholder}
+      aria-label={label}
+      enterKeyHint={multiline ? "enter" : "done"}
+      autoCapitalize="sentences"
+      onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? undefined)}
+      onKeyDown={(event) => {
+        if (onKeyDown?.(event)) return;
+        if (event.key === "Enter" && !event.shiftKey && !multiline) {
+          event.preventDefault();
+          live.current.onSave(live.current.value);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
   return createPortal(
     <>
-      <div className="note-backdrop" data-testid="note-backdrop" aria-hidden="true" onPointerDown={(event) => { event.preventDefault(); close(); }} />
+      <div className="note-backdrop note-card-backdrop" data-testid="note-backdrop" aria-hidden="true" onPointerDown={(event) => { event.preventDefault(); close(); }} />
       <div
         ref={card}
-        className={`pop note-sheet kept${closing ? " closing" : ""}`}
+        className={"pop note-sheet note-card kept" + (isDesktopNote() ? " desktop-note" : "")}
+        style={noteCard.style}
         data-sheet=""
         data-testid={testId}
         role="dialog"
         aria-label="Note"
         aria-modal="true"
       >
-        <div className="vsheet-head note-head" data-testid="note-head" onPointerDown={(event) => dragToDismiss(event, card.current, close)}>
-          <div className="vsheet-title">
-            <h2>Note</h2>
-            <span className="vsheet-sub">{time}</span>
-          </div>
-          <div className="vsheet-actions">
-            <button type="button" className="vsheet-round primary" data-testid="note-done" aria-label="Done" title="Done" onPointerDown={(event) => event.preventDefault()} onClick={close}>
-              {checkIcon}
-            </button>
+        {noteCard.grip}
+        <div className="vsheet-head note-head" data-testid="note-head">
+          <div className="vsheet-title"><h2>Note</h2></div>
+          <div className="note-card-actions">
+            <button type="button" className="note-card-done" data-testid="note-done" aria-label="Done" title="Done" onPointerDown={(event) => event.preventDefault()} onClick={close}>Done</button>
           </div>
         </div>
         {quote ? <blockquote className="note-quote" data-testid="note-quote">{quote}</blockquote> : null}
         <div className="pop-kept">
           {suggest}
-          <div className="pop-composer">
-            <textarea
-              ref={field as RefObject<HTMLTextAreaElement>}
-              className="pop-comment"
-              data-testid="comment"
-              rows={multiline ? 6 : 3}
-              value={value}
-              placeholder={placeholder}
-              aria-label={label}
-              enterKeyHint={multiline ? "enter" : "done"}
-              autoCapitalize="sentences"
-              onChange={(event) => onChange(event.target.value, event.target.selectionStart ?? undefined)}
-              onKeyDown={(event) => {
-                if (onKeyDown?.(event)) return;
-                if (event.key === "Enter" && !event.shiftKey && !multiline) {
-                  event.preventDefault();
-                  live.current.onSave(live.current.value);
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-          </div>
+          {item ? <NoteComposer key={item.id} id={item.id} value={value} ink={item.noteInk} card>{textarea}</NoteComposer> :
+            <div className="pop-composer">{textarea}</div>}
+          {item?.voice}
         </div>
       </div>
     </>,
