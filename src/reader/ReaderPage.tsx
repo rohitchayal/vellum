@@ -51,6 +51,7 @@ import { MarginSetup } from "../margins/MarginSetup";
 import { MARGIN_TEXT, lockedMarginText, marginLayoutId, marginMarkup, type MarginInk, type MarginText } from "../../shared/margins";
 import { decodeStroke } from "../../shared/ink";
 import { isIPad, isIPhone } from "../device";
+import { ipadPopupPanel } from "./popupPanel";
 import { startCurl, type Curl } from "./curl";
 import { turnStyle } from "./turnStyle";
 import { RecordingBar, micIcon } from "../voice/Voice";
@@ -409,7 +410,8 @@ export function ReaderPage({
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimer = useRef(0);
   // Tapping a kept passage first offers a small menu; "open" shows the comment and chips.
-  const [keptMode, setKeptMode] = useState<"menu" | "open">("open");
+  const [keptMode, setKeptMode] = useState<"menu" | "open" | "ask">("open");
+  const [savedFromAsk, setSavedFromAsk] = useState("");
   // Articles scroll: how far down (0..1), for the progress line.
   const [scrolled, setScrolled] = useState(0);
   // The synced place: what the library shows, the same number on every device.
@@ -2650,6 +2652,11 @@ export function ReaderPage({
     const box = frame.getBoundingClientRect();
     askToken.current++;
     setAsk(null);
+    if (isIPad() && !isIPhone()) {
+      window.clearTimeout(noteTimer.current);
+      setNoteOpen(false);
+      setSavedFromAsk("");
+    }
     setSaved(item);
     setKeptMode("menu");
     setNoteDraft(item.note || "");
@@ -3172,6 +3179,10 @@ export function ReaderPage({
     setHighlights(next);
     setSaved(highlight);
     setKeptMode("open");
+    if (isIPad() && !isIPhone()) {
+      setNoteOpen(false);
+      setSavedFromAsk(ask?.origin === "chip" ? highlight.id : "");
+    }
     repaint(frameRef.current, spineIndex, next);
     // The kept colour shows clean once the native selection (iOS blue, and its edit menu) is gone.
     frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
@@ -3284,6 +3295,11 @@ export function ReaderPage({
         highlightsRef.current = next;
         setHighlights(next);
         setSaved(highlight);
+        if (isIPad() && !isIPhone()) {
+          setKeptMode("open");
+          setNoteOpen(false);
+          setSavedFromAsk(highlight.id);
+        }
         repaint(frameRef.current, spineIndex, next);
         frameRef.current?.contentDocument?.getSelection()?.removeAllRanges();
       }
@@ -3427,7 +3443,7 @@ export function ReaderPage({
   }, [tocOpen, tocNow]);
   const busy = settingsOpen || tocOpen || panel || highlightsOpen || Boolean(selection) || (!ready && !openedOnce.current);
   // A sheet or a kept passage's card is open: the page behind stays put (no scroll, no page turn, no rubber-band).
-  const noteSheetOpen = Boolean(popPos?.sheet && saved && keptMode !== "menu");
+  const noteSheetOpen = Boolean((isIPad() && !isIPhone() ? noteOpen : popPos?.sheet) && saved && keptMode !== "menu");
   const noteCard = useNoteCard(noteSheetOpen);
   useScrollLock(noteSheetOpen || (coarse && Boolean(selection) && (Boolean(saved) || ask?.origin === "chip")) || (panel && narrow) || (settingsOpen && coarse));
   // iPhone: the page steps back behind the note sheet, like a stacked iOS sheet.
@@ -3531,9 +3547,25 @@ export function ReaderPage({
   const pencil = (
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.4l3 3L7 16H4v-3z" /><path d="M11.8 5.2l3 3" /></svg>
   );
-  const noteSheet = Boolean(popPos?.sheet && saved && !menu);
+  const ipadReader = isIPad() && !isIPhone();
+  const ipadPanel = ipadPopupPanel({ ipad: ipadReader, saved: Boolean(saved), mode: keptMode, noteOpen, answer: Boolean(chipAsk) });
+  const noteSheet = ipadReader ? ipadPanel === "note" : Boolean(popPos?.sheet && saved && !menu);
   // An Ask answer is its own panel. Notes remain available from the highlight and in the full note card.
-  const askAnswer = Boolean(chipAsk && !noteSheet && !menu);
+  const askAnswer = ipadReader ? ipadPanel === "ask" : Boolean(chipAsk && !noteSheet && !menu);
+  const openIPadComment = () => {
+    if (!saved || !ipadReader) return;
+    window.clearTimeout(noteTimer.current);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    // The Pencil writes directly; a finger tap on the field mounts the textarea and raises the keyboard.
+    focusComment.current = false;
+    noteCardRequested.current = saved.id;
+    setKeptMode("open");
+    setSavedFromAsk("");
+    setAsk((prev) => (prev?.origin === "chip" ? null : prev));
+    askToken.current++;
+    setNoteOpen(true);
+  };
+  const hasComment = Boolean(saved && (noteDraft.trim() || saved.note?.trim() || saved.ink?.strokes.length || saved.noteInk?.length || saved.voice));
   const doneNote = () => {
     const live = saved && noteLive.current.saved?.id === saved.id ? noteLive.current : null;
     const draft = live ? live.draft : noteDraft;
@@ -3546,7 +3578,7 @@ export function ReaderPage({
       data-sheet=""
       className={`pop${popPos?.below ? " below" : ""}${chipAsk ? " open" : ""}${menu ? " menu" : ""}${popPos?.sheet ? (noteSheet ? (isDesktopNote() && !phone && !coarse ? " note-sheet note-card desktop-note" : " note-sheet note-card") : " note-sheet") : ""}${saved && !menu ? " kept" : ""}${popSettled && !popPos?.sheet ? " settled" : ""}`}
       // Placed with the `translate` property (composited; separate from the sheet's own transform): a new word, a growing answer or a flip glides there (no jump, no re-fade).
-      style={popPos?.sheet
+      style={popPos?.sheet || (ipadReader && noteSheet)
         ? noteCard.style
         : { left: 0, top: 0, translate: `${popPos?.left ?? -9999}px ${popPos?.top ?? -9999}px`, width: menu ? undefined : popPos?.width, maxHeight: popPos?.maxHeight }}
       data-testid="chips"
@@ -3572,18 +3604,22 @@ export function ReaderPage({
         <div className="kept-menu" data-testid="kept-menu" role="menu">
           <button type="button" role="menuitem" {...activate(() => removeKept(saved))} data-testid="kept-delete" className="danger">Delete</button>
           <button type="button" role="menuitem" {...activate(() => {
-            if (isIPad() && (saved.ink?.strokes.length || saved.noteInk?.length)) {
-              // Let the reader choose: a finger tap on the field raises the keyboard, the Pencil writes.
-              focusComment.current = false;
-              noteCardRequested.current = saved.id;
-              setKeptMode("open");
-              setNoteOpen(true);
+            if (ipadReader) {
+              openIPadComment();
             } else {
               focusComment.current = true;
               setKeptMode("open");
             }
           })}>{saved.note ? "Edit comment" : "Comment"}</button>
-          <button type="button" role="menuitem" {...activate(() => setKeptMode("open"))}>Ask</button>
+          <button type="button" role="menuitem" {...activate(() => {
+            if (ipadReader) {
+              window.clearTimeout(noteTimer.current);
+              focusComment.current = false;
+              setNoteOpen(false);
+              setSavedFromAsk("");
+              setKeptMode("ask");
+            } else setKeptMode("open");
+          })}>Ask</button>
           {onVault ? <button type="button" role="menuitem" {...activate(onVault)}>Open in Vault</button> : null}
         </div>
       ) : null}
@@ -3623,7 +3659,7 @@ export function ReaderPage({
         ))}
       </div>
       </div>
-      {menu || noteSheet || askAnswer ? null : (
+      {menu || noteSheet || (ipadReader ? Boolean(chipAsk) : askAnswer) ? null : (
         <form className="pop-ask" data-testid="pop-ask" onSubmit={(event) => { event.preventDefault(); const q = popAskDraft.trim(); if (!q || !selection) return; setPopAskDraft(""); void runAsk("chip", "freeform", q, selection.text, q); }}>
           <input
             data-testid="pop-ask-input"
@@ -3698,7 +3734,21 @@ export function ReaderPage({
           ) : null}
         </div>
       ) : null}
-      {saved && !askAnswer ? (
+      {saved && ipadPanel === "saved" ? (
+        <div className="pop-kept pop-saved-comment" data-testid="saved-comment">
+          <button type="button" className="pop-add-comment" data-testid="add-comment" {...activate(openIPadComment)}>
+            {pencil}
+            <span>{hasComment ? "Edit comment" : "Add a comment"}</span>
+          </button>
+          {noteDraft.trim() || saved.voice?.transcript ? <p className="pop-saved-preview">{noteDraft.trim() || saved.voice?.transcript}</p> : null}
+          <div className="pop-foot">
+            <div className="pop-actions">
+              {onVault ? <button type="button" className="pop-icon" data-testid="open-vault" aria-label="Open Vault" title="Open Vault" {...activate(onVault)}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8h8.2A1.8 1.8 0 0 1 16 5.6v10.6H6.2A1.7 1.7 0 0 1 6.2 13H16" /></svg></button> : null}
+            </div>
+            <button type="button" className="pop-done" data-testid="note-done" onPointerDown={(event) => event.preventDefault()} {...activate(doneNote)}>Done</button>
+          </div>
+        </div>
+      ) : saved && !askAnswer ? (
         <div className="pop-kept">
           {suggestNote.list}
           <NoteComposer reader key={saved.id} id={saved.id} value={noteDraft} ink={saved.noteInk} legacyInk={saved.ink} card={noteSheet} onInkStart={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = saved.id; setNoteOpen(true); }}>
@@ -3755,7 +3805,13 @@ export function ReaderPage({
         </div>
       ) : null}
       {menu || noteSheet ? null : (
-        <div className="pop-save-foot">
+        <div className={`pop-save-foot${saved && ipadPanel === "ask" && savedFromAsk === saved.id ? " with-comment" : ""}`}>
+          {saved && ipadPanel === "ask" && savedFromAsk === saved.id ? (
+            <button type="button" className="pop-add-comment" data-testid="add-comment" {...activate(openIPadComment)}>
+              {pencil}
+              <span>{hasComment ? "Edit comment" : "Add a comment"}</span>
+            </button>
+          ) : null}
           {saved ? (
             <span className="pop-check pop-save-done" data-testid="saved" role="status" aria-label="Saved to Vault" title="Saved to Vault">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.8 10.4l3.3 3.3 7.1-7.4" /></svg>
