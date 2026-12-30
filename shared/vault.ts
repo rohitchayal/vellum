@@ -113,6 +113,10 @@ export type VaultItem = {
   noteInk?: NoteInk[];
   /** Handwriting explicitly deleted by the reader; prevents stale copies from restoring it. */
   inkDeleted?: InkDeletions;
+  /** Highlights whose content was combined into this one across page breaks. */
+  joinedFrom?: string[];
+  /** The kept highlight, when this one went to the Bin after a join. */
+  mergedInto?: string;
   updatedAt?: number;
   /** Tombstone: the reader deleted it. Kept so the deletion reaches other devices. */
   deleted?: boolean;

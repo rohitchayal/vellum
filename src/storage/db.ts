@@ -6,6 +6,7 @@ import type { MarginInk } from "../../shared/margins";
 import type { PageRecord } from "../../shared/tagPages";
 import { mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { enforceInkDeletions, mergeInkDeletions, type InkDeletions } from "../../shared/inkDeletion";
+import { combineHighlightContent } from "../../shared/joinHighlights";
 import { trackComment, preserveIntegratedComments } from "../../shared/commentIntegration";
 import { isOneField } from "../../shared/vault";
 import { migrateTagsField as migrateTags } from "../../shared/tagPages";
@@ -493,6 +494,51 @@ export async function migrateTagsField(): Promise<number> {
   await tx.done;
   if (changed) wrote();
   return changed;
+}
+
+/** Join highlights in one transaction: save all combined content and move the other pieces to the Bin together. */
+export async function joinStoredHighlights(primaryId: string, otherIds: string[], range: Pick<Highlight, "start" | "end" | "text" | "prefix" | "suffix" | "cfi">): Promise<Highlight | undefined> {
+  const database = await db();
+  const tx = database.transaction(["highlights", "outbox"], "readwrite");
+  try {
+    const store = tx.objectStore("highlights");
+    const before = (await store.get(primaryId)) as Highlight | undefined;
+    const others: Highlight[] = [];
+    for (const id of otherIds) {
+      const other = (await store.get(id)) as Highlight | undefined;
+      if (!other) throw new Error("join-cancelled");
+      others.push(other);
+    }
+    if (!before) throw new Error("join-cancelled");
+    let next: Highlight = { ...before };
+    for (const item of [before, ...others]) {
+      if (item.deleted || item.purged || item.start < range.start || item.end > range.end || item.mergedInto) throw new Error("join-cancelled");
+    }
+    for (const other of others) {
+      const combined = combineHighlightContent(next, other);
+      if (!combined) throw new Error("join-cancelled");
+      next = combined;
+    }
+    next = { ...next, ...range, id: before.id, updatedAt: Date.now() };
+    const row: Highlight = { ...trackComment(before, next, stamp()) };
+    if (before.noteInk?.length) row.noteInk = mergeNoteInk(before.noteInk, row.noteInk);
+    enforceInkDeletions(row, before.inkDeleted);
+    await store.put(row, row.id);
+    await queueFields(tx.objectStore("outbox") as never, "highlight", row.id, diffFields(before as never, row as never, stamp()));
+    for (const other of others) {
+      const removed: Highlight = { ...other, deleted: true, deletedAt: Date.now(), mergedInto: before.id };
+      await store.put(removed, other.id);
+      await queueFields(tx.objectStore("outbox") as never, "highlight", other.id, diffFields(other as never, removed as never, stamp()));
+    }
+    await tx.done;
+    wrote();
+    return row;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already finished */ }
+    await tx.done.catch(() => undefined);
+    if (error instanceof Error && error.message === "join-cancelled") return undefined;
+    throw error;
+  }
 }
 
 /** Tell the Undo toast (and tests) that something was just removed. */

@@ -31,7 +31,8 @@ import {
   type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listBookHighlightsIncludingDeleted, listHighlights, mutateHighlight, putHighlight, deleteHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { joinInk, ownsJoinedFiles } from "../../shared/joinHighlights";
+import { joinStoredHighlights, getHighlight, getHighlightRaw, getMeta, listAllHighlights, listBookHighlightsIncludingDeleted, listHighlights, mutateHighlight, putHighlight, deleteHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -258,6 +259,8 @@ export function handwritingInkFromClusters(clusters: HandwritingCluster[], now =
 type ConvertedRecord = {
   /** Maps deterministic highlightId -> last converted markSignature. */
   marks: Record<string, string>;
+  /** Several pages can contribute separate marks to one joined highlight. */
+  joinedMarks?: Record<string, string[]>;
   /** Maps handwriting cluster signature -> transcribed text (so we never re-OCR the same strokes). */
   ocr: Record<string, string>;
 };
@@ -494,26 +497,7 @@ function isMarginHighlight(h: Highlight): boolean {
 }
 
 function contentScore(h: Highlight): number {
-  return Number(Boolean(h.ink?.strokes.length)) + Number(Boolean(h.note?.trim())) + Number(Boolean(h.voice)) + Number(Boolean(h.noteInk?.length)) + Number(Boolean(h.tags?.length));
-}
-
-function mergeInk(a: Ink | undefined, b: Ink | undefined): Ink | undefined {
-  if (!a?.strokes.length) return b;
-  if (!b?.strokes.length) return a;
-  const seen = new Set(a.strokes.map(legacyShape));
-  const extra = b.strokes.filter((s) => !seen.has(legacyShape(s)));
-  if (!extra.length) return a;
-  return { ...a, w: Math.max(a.w, b.w), h: a.h + b.h, strokes: [...a.strokes, ...shiftInk(extra, a.h)] };
-}
-
-function mergeNotes(a: string | undefined, b: string | undefined): string | undefined {
-  const left = (a || "").trim();
-  const right = (b || "").trim();
-  if (!right) return a;
-  if (!left) return b;
-  if (left.includes(right)) return a;
-  if (right.includes(left)) return b;
-  return left + "\n" + right;
+  return Number(Boolean(h.answer || h.thread?.length || h.aiClips?.length)) + Number(Boolean(h.ink?.strokes.length)) + Number(Boolean(h.note?.trim())) + Number(Boolean(h.voice)) + Number(Boolean(h.noteInk?.length)) + Number(Boolean(h.tags?.length));
 }
 
 /**
@@ -530,7 +514,8 @@ function underlineSpansByPage(ctx: ConvertContext): { spans: UnderlineSpan[]; pa
   }
   const lastPage = Math.max(0, Math.ceil(ctx.scroller.scrollWidth / Math.max(1, ctx.geo.step)) - 1);
   const pages = new Set<number>();
-  for (let p = 0; p <= lastPage; p++) pages.add(p);
+  // Only annotated pages can contribute an underline or the continuation of one.
+  for (const p of byPage.keys()) if (p >= 0 && p <= lastPage) pages.add(p);
   const allWords = measureWordsOnPages(ctx.doc, ctx.root, ctx.scroller, ctx.geo, ctx.box, pages);
   const lineHeight = allWords.length
     ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
@@ -660,39 +645,23 @@ async function reconcileContinuedUnderlines(ctx: ConvertContext): Promise<number
     const deletedInside = all.some((h) => h.deleted && isMarginHighlight(h) && h.start >= group.start && h.end <= group.end && h.start < h.end);
     if (deletedInside && !overlapping.some((h) => h.start === group.start && h.end === group.end)) continue;
 
-    const sorted = [...overlapping].sort((a, b) => contentScore(b) - contentScore(a) || a.start - b.start);
+    // Respect a piece the reader restored from the Bin after an earlier join.
+    if (overlapping.some((h) => h.mergedInto)) continue;
+    // Recordings and other files live under their card's id: keep the card that owns them.
+    const sorted = [...overlapping].sort((a, b) => Number(ownsJoinedFiles(b)) - Number(ownsJoinedFiles(a)) || contentScore(b) - contentScore(a) || a.start - b.start);
     const primary = sorted[0];
     const others = sorted.slice(1);
-    const blocked = others.some((o) => o.voice && primary.voice && o.voice.audio !== primary.voice.audio);
-    if (blocked) continue;
 
     const passage = (ctx.root.textContent || "").slice(group.start - ctx.chunkTextStart, group.end - ctx.chunkTextStart).replace(/\s+/g, " ").trim();
-    await mutateHighlight(primary.id, (current) => {
-      let next: Highlight = {
-        ...current,
-        start: group.start,
-        end: group.end,
-        text: passage,
-        ...quoteContext(ctx.fullText, group.start, group.end),
-        cfi: cfiFor(ctx.spineIndex, group.start, group.end),
-        updatedAt: now(),
-      };
-      for (const other of others) {
-        next = {
-          ...next,
-          note: mergeNotes(next.note, other.note),
-          ink: mergeInk(next.ink, other.ink),
-          voice: next.voice || other.voice,
-          noteInk: [...(next.noteInk || []), ...(other.noteInk || []).filter((n) => !(next.noteInk || []).includes(n))],
-          tags: [...new Set([...(next.tags || []), ...(other.tags || [])])],
-        };
-        if (!next.tags?.length) delete next.tags;
-        if (!next.noteInk?.length) delete next.noteInk;
-      }
-      return next;
-    }, { silent: true });
+    const saved = await joinStoredHighlights(primary.id, others.map((o) => o.id), {
+      start: group.start,
+      end: group.end,
+      text: passage,
+      ...quoteContext(ctx.fullText, group.start, group.end),
+      cfi: cfiFor(ctx.spineIndex, group.start, group.end),
+    });
+    if (!saved) continue;
     for (const other of others) {
-      await deleteHighlight(other.id, { silent: true });
       const idx = live.findIndex((h) => h.id === other.id);
       if (idx >= 0) live.splice(idx, 1);
     }
@@ -738,7 +707,13 @@ async function reconcileContinuedUnderlines(ctx: ConvertContext): Promise<number
     const drop = card.marginPage.strokes.filter((key) => info.underlineKeys.has(key));
     if (!drop.length) continue;
     const keep = card.marginPage.strokes.filter((key) => !info.underlineKeys.has(key));
-    if (!keep.length && (card.note || "").trim()) {
+    const currentCard = (await getHighlightRaw(card.id)) || card;
+    const hasReaderContent = Boolean(
+      currentCard.note?.trim() || currentCard.voice || currentCard.noteInk?.length || currentCard.tags?.length ||
+      currentCard.answer || currentCard.thread?.length || currentCard.aiClips?.length || currentCard.image || currentCard.file ||
+      currentCard.ink?.text?.trim() || currentCard.noteHistory?.length
+    );
+    if (!keep.length && hasReaderContent) {
       await mutateHighlight(card.id, (current) => ({ ...current, marginPage: { ...current.marginPage!, strokes: keep }, updatedAt: now() }), { silent: true });
     } else if (!keep.length) {
       await deleteHighlight(card.id, { silent: true });
@@ -920,9 +895,14 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         const inkPreview = clustersForNote.length ? handwritingInkFromClusters(clustersForNote, now) : undefined;
         const sig = markSignature(mark);
         bind(target.id, clusterSig);
-        if (state.marks[target.id] === sig && note === target.note) continue;
-        await putHighlight({ ...target, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now }, { silent: true });
+        if ((state.marks[target.id] === sig || (target.joinedFrom?.length && (state.joinedMarks?.[target.id] || []).includes(sig))) && note === target.note) continue;
+        const existingInk = inkPreview && target.joinedFrom?.length && target.ink ? joinInk(target.ink, inkPreview) : inkPreview || target.ink;
+        await putHighlight({ ...target, note: note || target.note, ink: existingInk, updatedAt: now }, { silent: true });
         state.marks[target.id] = sig;
+        if (target.joinedFrom?.length) {
+          state.joinedMarks ||= {};
+          state.joinedMarks[target.id] = [...new Set([...(state.joinedMarks[target.id] || []), sig])];
+        }
         updated++;
         if (clustersForNote.length && clusterSig && cachedComment === undefined) {
           const image = renderHandwritingPng(clustersForNote);
@@ -1014,15 +994,25 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
           const corrected = correction.start !== undefined;
           bind(target.id, clusterSig);
           if (previouslyConvertedFragments(mark, sig, state.marks[target.id], state.marks)) state.marks[target.id] = sig;
+          const joinedInk = Boolean(target.joinedFrom?.length);
+          const nextInk = inkPreview
+            ? joinedInk && target.ink ? joinInk(target.ink, inkPreview) : inkPreview
+            : target.ink;
+          const convertedBefore = joinedInk && (state.joinedMarks?.[target.id] || []).includes(sig);
+          if (convertedBefore) state.marks[target.id] = sig;
           const same = !corrected && state.marks[target.id] === sig && (note || undefined) === (target.note || undefined) && (!inkPreview || !!target.ink);
           if (!same) {
-            const next = { ...target, ...correction, note: note || target.note, ink: inkPreview || target.ink, updatedAt: now };
+            const next = { ...target, ...correction, note: note || target.note, ink: nextInk, updatedAt: now };
             await putHighlight(next, { silent: true });
             const idx = existingHighlights.findIndex((h) => h.id === target.id);
             if (idx >= 0) existingHighlights[idx] = next;
             updated++;
           }
           state.marks[target.id] = sig;
+          if (joinedInk) {
+            state.joinedMarks ||= {};
+            state.joinedMarks[target.id] = [...new Set([...(state.joinedMarks[target.id] || []), sig])];
+          }
           if (clusters.length && clusterSig && cachedComment === undefined) {
             const image = renderHandwritingPng(clusters);
             if (image) {
@@ -1463,6 +1453,18 @@ let ocrRunning = false;
  * Drain queued margin handwriting OCR jobs via /api/ocr.
  * Works online immediately and automatically resumes when back online if offline/network fails.
  */
+async function currentJoinedHighlightId(id: string): Promise<string> {
+  const seen = new Set<string>();
+  let current = id;
+  while (!seen.has(current)) {
+    seen.add(current);
+    const h = await getHighlightRaw(current);
+    if (!h || !h.deleted || !h.mergedInto) break;
+    current = h.mergedInto;
+  }
+  return current;
+}
+
 export async function processMarginOcrQueue(
   transcribe: (image: string) => Promise<{ text: string; networkError?: boolean }> = defaultTranscribe,
 ): Promise<number> {
@@ -1482,11 +1484,13 @@ export async function processMarginOcrQueue(
       }
       const res = await transcribe(job.image);
       if (res.networkError) {
+        job.highlightId = await currentJoinedHighlightId(job.highlightId);
         remaining.push(...queue.slice(i));
         await recordMarginTranscription(job, "failed").catch(() => undefined);
         break;
       }
       const text = res.text.trim();
+      job.highlightId = await currentJoinedHighlightId(job.highlightId);
       // Cache the transcription (even empty) so we never re-OCR the same strokes.
       const metaKey = convertedMetaKey(job.bookId, job.spineIndex);
       const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
