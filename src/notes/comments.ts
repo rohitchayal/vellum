@@ -1,12 +1,13 @@
 import { appendNoteText, mergeNoteInk, type NoteInk } from "../../shared/noteInk";
 import { isOneField } from "../../shared/vault";
 import { commentTime, getHighlight, getHighlightRaw, listAllHighlights, mutateHighlight, type Highlight } from "../storage/db";
-import { integrateComment } from "../../shared/commentIntegration";
+import { canIntegrateComment, integrateComment, integrateDeletedVoice, integrateLegacyInk, voiceInComment } from "../../shared/commentIntegration";
+import { filterDeletedBlocks, removeVaultInk, restoreVaultInk, withoutLegacyInk, withoutNoteInk, withoutNoteStrokes, type InkUndo, type UndoableInk } from "../../shared/inkDeletion";
 import { recognise } from "../ink/Ink";
 
 export const COMMENT_CHANGED = "vellum:comment";
-export type CommentChange = { item: Highlight; added?: string; seq?: number; integrated?: Integration };
-type Integration = { seq: number; before: Highlight; after: Highlight; noteAt?: number };
+export type CommentChange = { item: Highlight; inkDeleted?: boolean; added?: string; seq?: number; integrated?: Integration };
+type Integration = { seq: number; before: Highlight; after: Highlight; noteAt?: number; legacyOnly?: boolean };
 
 type Addition = { seq: number; text: string };
 const integrations = new Map<string, Integration[]>();
@@ -22,11 +23,27 @@ function emit(change: CommentChange) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<CommentChange>(COMMENT_CHANGED, { detail: change }));
 }
 
+function appendMissing(text: string, addition: string): string {
+  const clean = addition.trim();
+  return !clean || text.split("\n").some((line) => line.trim() === clean) ? text : appendNoteText(text, clean);
+}
+
 /** Apply transcript integrations that this editor has not seen yet to its unsaved draft. */
 export function integrateDraft(id: string, draft: string, seen: number, until = Infinity): string {
   let text = draft;
   for (const integration of integrations.get(id) || []) {
     if (integration.seq <= seen || integration.seq > until) continue;
+    if (integration.legacyOnly) {
+      if (text === commentOf(integration.before)) text = commentOf(integration.after);
+      else {
+        const previous = commentOf(integration.before);
+        const after = commentOf(integration.after);
+        const oldLines = new Set(previous.split("\n").map((line) => line.trim()));
+        const added = after.split("\n").filter((line) => line.trim() && !oldLines.has(line.trim())).join("\n");
+        text = appendMissing(text, added);
+      }
+      continue;
+    }
     if (text === (integration.before.note || "")) {
       text = integration.after.note || "";
       continue;
@@ -41,8 +58,8 @@ export function integrateDraft(id: string, draft: string, seen: number, until = 
   return text;
 }
 
-function recordIntegration(id: string, before: Highlight, after: Highlight, noteAt?: number): Integration {
-  const integration = { seq: ++sequence, before, after, noteAt };
+function recordIntegration(id: string, before: Highlight, after: Highlight, noteAt?: number, legacyOnly?: boolean): Integration {
+  const integration = { seq: ++sequence, before, after, noteAt, legacyOnly };
   integrations.set(id, [...(integrations.get(id) || []), integration]);
   return integration;
 }
@@ -169,8 +186,10 @@ export async function saveNoteInk(id: string, block: NoteInk): Promise<Highlight
     if (!row) throw new Error("The note is no longer available.");
     const stored = await getHighlightRaw(id);
     const remaining = (readRecovery()[id] || []).filter((pending) => {
+      const kept = filterDeletedBlocks([pending], stored?.inkDeleted)[0];
+      if (!kept) return false;
       const saved = stored?.noteInk?.find((b) => b.id === pending.id);
-      return !saved || JSON.stringify(mergeNoteInk([saved], [pending])[0]) !== JSON.stringify(saved);
+      return !saved || JSON.stringify(mergeNoteInk([saved], [kept])[0]) !== JSON.stringify(saved);
     });
     const now = readRecovery();
     if (remaining.length) { now[id] = remaining; unsaved.set(id, remaining); }
@@ -182,6 +201,151 @@ export async function saveNoteInk(id: string, block: NoteInk): Promise<Highlight
     retryLater();
     throw error;
   }
+}
+
+export type HandwritingDeletion =
+  | { kind: "note"; blockId: string }
+  | { kind: "legacy" }
+  | { kind: "strokes"; targets: { blockId: string; strokes: string[] }[] };
+
+/** Vault handwriting is visual; its older transcription moves into the editable comment once. */
+export async function combineLegacyInk(id: string): Promise<Highlight | undefined> {
+  const current = await getHighlight(id);
+  if (!current || !integrateLegacyInk(current)) return current;
+  const at = await commentTime(id);
+  let integration: Integration | undefined;
+  const row = await mutateHighlight(id, (latest) => {
+    const next = integrateLegacyInk(latest, at);
+    integration = next ? { seq: 0, before: latest, after: next, noteAt: at, legacyOnly: true } : undefined;
+    return next;
+  });
+  if (row && integration) {
+    const recorded = recordIntegration(id, integration.before, row, at, true);
+    emit({ item: row, integrated: recorded });
+  }
+  return row;
+}
+
+/** Vault cards keep handwriting and recording transcripts in their editable comment. */
+function vaultTranscripts(item: Highlight): Highlight | null | "combine" {
+  if (item.deleted || item.purged) return null;
+  if (canIntegrateComment(item) && item.voice?.transcript?.trim() && !voiceInComment(item)) return "combine";
+  return integrateLegacyInk(item);
+}
+
+export async function combineVaultTranscripts(id: string): Promise<Highlight | undefined> {
+  const current = await getHighlight(id);
+  if (!current) return current;
+  const pending = vaultTranscripts(current);
+  if (!pending) return current;
+  return pending === "combine" ? combineComment(id) : combineLegacyInk(id);
+}
+
+/** Delete a Vault handwriting block immediately; Undo restores the saved snapshot. */
+export async function deleteVaultHandwriting(id: string, target: UndoableInk): Promise<{ row: Highlight; undo?: InkUndo }> {
+  let undo: InkUndo | undefined;
+  let integration: Integration | undefined;
+  const row = await mutateHighlight(id, (current) => {
+    // Deleting the drawing must never hide its only copy of the transcription.
+    let combined = target.kind === "legacy" ? integrateLegacyInk(current) : null;
+    if (target.kind === "voice" && current.voice) {
+      combined = integrateDeletedVoice(current, current.voice.transcript || "", current.voice.audio, current.voice.at);
+    }
+    const result = removeVaultInk(combined || current, target);
+    undo = result.undo;
+    if (combined && undo) {
+      const previous = isOneField(current) || current.kind === "voice" ? current.text : current.note || "";
+      const after = isOneField(combined) || combined.kind === "voice" ? combined.text : combined.note || "";
+      if (previous !== after) {
+        const text = target.kind === "voice" ? current.voice?.transcript.trim() : current.ink?.text?.trim();
+        if (text) {
+          const deleted = result.row.inkDeleted!;
+          result.row.inkDeleted = { ...deleted, removals: deleted.removals!.map((r) => r.id === undo!.removalId ? { ...r, movedText: text } : r) };
+        }
+      }
+    }
+    integration = combined && result.undo ? { seq: 0, before: current, after: combined, legacyOnly: true } : undefined;
+    return result.undo ? { ...result.row, updatedAt: Date.now() } : null;
+  });
+  if (!row) throw new Error("The note is no longer available.");
+  const recovery = readRecovery();
+  if (recovery[id]) {
+    recovery[id] = filterDeletedBlocks(recovery[id], row.inkDeleted);
+    if (!recovery[id].length) delete recovery[id];
+    writeRecovery(recovery);
+  }
+  const pending = unsaved.get(id);
+  if (pending) {
+    const kept = filterDeletedBlocks(pending, row.inkDeleted);
+    if (kept.length) unsaved.set(id, kept);
+    else unsaved.delete(id);
+  }
+  if (noteOcrStatus(id) === "failed" && !row.noteInk?.some((b) => !b.transcribed)) setStatus(id, undefined);
+  emit({ item: row, inkDeleted: true, ...(integration ? { integrated: recordIntegration(id, integration.before, row, integration.noteAt, true) } : {}) });
+  return { row, undo };
+}
+
+const lateVoice = new Map<string, string>();
+
+/** A transcription that finished after its recording was deleted still belongs in the comment. */
+export async function keepDeletedVoiceTranscript(id: string, audio: string, transcript: string, at: number): Promise<boolean> {
+  let integrated: Integration | undefined;
+  let handled = false;
+  const row = await mutateHighlight(id, (current) => {
+    if (current.voice?.audio === audio) return null;
+    const removals = (current.inkDeleted?.removals || []).filter((r) => r.voice === audio);
+    if (!removals.length) return null;
+    handled = true;
+    for (const r of removals) lateVoice.set(r.id, transcript);
+    const next = integrateDeletedVoice(current, transcript, audio, at);
+    if (next === current) return null;
+    integrated = { seq: 0, before: current, after: next, legacyOnly: true };
+    return next;
+  });
+  if (row && integrated) emit({ item: row, integrated: recordIntegration(id, integrated.before, row, undefined, true) });
+  return handled;
+}
+
+export async function undoVaultHandwriting(id: string, undo: InkUndo): Promise<Highlight> {
+  const late = lateVoice.get(undo.removalId);
+  if (undo.restore.voice && late !== undefined) {
+    undo = { ...undo, restore: { ...undo.restore, voice: { ...undo.restore.voice, transcript: late, state: "done", error: undefined } } };
+  }
+  const row = await mutateHighlight(id, (current) => {
+    const next = restoreVaultInk(current, undo);
+    return next === current ? null : { ...next, updatedAt: Date.now() };
+  }, { includeDeleted: true });
+  if (!row) throw new Error("The note is no longer available.");
+  emit({ item: row, inkDeleted: true });
+  if (!row.deleted && row.noteInk?.find((b) => !b.transcribed)?.closed) void transcribeNoteInk(id);
+  return row;
+}
+
+/** Delete stored handwriting and leave the comment unchanged. The deletion syncs as a permanent marker. */
+export async function deleteHandwriting(id: string, target: HandwritingDeletion): Promise<Highlight | undefined> {
+  const row = await mutateHighlight(id, (current) => {
+    const next = target.kind === "legacy" ? withoutLegacyInk(current)
+      : target.kind === "note" ? withoutNoteInk(current, target.blockId)
+      : withoutNoteStrokes(current, target.targets);
+    if (next === current) return null;
+    return { ...next, updatedAt: Date.now() };
+  });
+  if (!row) throw new Error("The note is no longer available.");
+  const recovery = readRecovery();
+  if (recovery[id]) {
+    recovery[id] = filterDeletedBlocks(recovery[id], row.inkDeleted);
+    if (!recovery[id].length) delete recovery[id];
+    writeRecovery(recovery);
+  }
+  const pending = unsaved.get(id);
+  if (pending) {
+    const kept = filterDeletedBlocks(pending, row.inkDeleted);
+    if (kept.length) unsaved.set(id, kept);
+    else unsaved.delete(id);
+  }
+  if (noteOcrStatus(id) === "failed" && !row.noteInk?.some((b) => !b.transcribed)) setStatus(id, undefined);
+  emit({ item: row, inkDeleted: true });
+  return row;
 }
 
 /** Keep a stroke synchronously when the page is being hidden. */
@@ -251,6 +415,10 @@ export function transcribeNoteInk(id: string): Promise<void> {
           setStatus(id, "reading");
           let text = "";
           try { text = (await recognise(block)).text.trim(); } catch { text = ""; }
+          // The reader may have erased or deleted some of this handwriting while it was being read.
+          const latest = await getHighlight(id);
+          const latestBlock = latest?.noteInk?.find((b) => b.id === block.id);
+          if (latest && (!latestBlock || JSON.stringify(latestBlock.strokes) !== JSON.stringify(block.strokes))) continue;
           if (!text) {
             setStatus(id, "failed");
             return;
@@ -258,6 +426,7 @@ export function transcribeNoteInk(id: string): Promise<void> {
           await appendComment(id, text, (current) => {
             const now = current.noteInk?.find((b) => b.id === block.id);
             if (!now || now.transcribed) return null;
+            if (JSON.stringify(now.strokes) !== JSON.stringify(block.strokes)) return null;
             return {
               ...current,
               noteInk: current.noteInk!.map((b) => b.id === block.id ? { ...b, text, transcribed: true, updatedAt: Date.now() } : b),

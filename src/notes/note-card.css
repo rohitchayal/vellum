@@ -290,3 +290,33 @@ html.keyboard-open .pop.note-sheet.note-card .note-quote { font-size: 17px; line
   inset: 0;
   pointer-events: none;
 }
+
+.vault-ink-block { box-sizing: border-box; position: relative; display: flex; flex-direction: row; align-items: stretch; width: 100%; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.vault-ink-drawing { flex: 1; max-width: 100%; min-width: 0; padding: 12px 14px 12px 12px; box-sizing: border-box; }
+.vault-ink-drawing .note-ink-drawing { max-height: 240px; object-fit: contain; object-position: left top; }
+.vault-ink-actions { position: relative; display: flex; flex: 0 0 44px; align-items: flex-end; justify-content: flex-end; align-self: stretch; min-height: 44px; }
+.vault-ink-delete { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); opacity: .62; cursor: pointer; touch-action: manipulation; }
+.vault-ink-delete:focus-visible { color: #a33a2b; opacity: 1; outline: 2px solid currentColor; outline-offset: -3px; }
+@media (hover: hover) { .vault-ink-delete:hover { color: #a33a2b; opacity: 1; } }
+.vault-ink-delete svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.vault-ink-error { position: absolute; z-index: 2; right: 44px; bottom: 4px; width: max-content; max-width: 240px; padding: 4px 8px; border-radius: 6px; background: var(--bg); font-size: 12px; color: #a33a2b; }
+
+.voice-block.voice-block-deletable { position: relative; min-height: 60px; box-sizing: border-box; padding-bottom: 0; }
+.voice-block-deletable > .vault-ink-actions { align-self: flex-end; flex: 0 0 44px; width: 44px; margin: 0 -14px 0 auto; }
+.voice-block-deletable > .voice-actions { min-height: 44px; align-items: center; padding-right: 44px; }
+.voice-block-deletable > .voice-actions + .vault-ink-actions { margin-top: -44px; }
+
+.passages .voice-block-deletable > .vault-ink-actions { margin-right: 0; }
+button.margin-page-open { margin: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.vault-ink-drawing .margin-page-ink { width: 100% !important; height: auto !important; max-height: 240px; }
+
+.voice-block.voice-block-player, .passages .voice-block.voice-block-player {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: end;
+  min-height: 0; margin-top: 10px; padding: 8px 0 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: transparent;
+}
+.voice-block-player > .player { align-self: center; min-width: 0; gap: 4px 10px; }
+.voice-block-player { column-gap: 8px; }
+.voice-block-player > .vault-ink-actions, .passages .voice-block.voice-block-player > .vault-ink-actions {
+  align-self: end; margin: 0 0 -8px;
+}

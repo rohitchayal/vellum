@@ -123,7 +123,7 @@ function clock(ms: number): string {
 }
 
 /** A card's voice note: the player and the transcript (tags and [[links]] work as in comments; editable). */
-export function VoiceBlock({ cardId, voice, renderText, excludeId, inComment = false }: { cardId: string; voice: VoiceNote; renderText: (text: string) => ReactNode; excludeId?: string; inComment?: boolean }) {
+export function VoiceBlock({ cardId, voice, renderText, excludeId, inComment = false, deleteAction, playerOnly = false }: { cardId: string; voice: VoiceNote; renderText: (text: string) => ReactNode; excludeId?: string; inComment?: boolean; deleteAction?: ReactNode; playerOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(voice.transcript);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -145,7 +145,7 @@ export function VoiceBlock({ cardId, voice, renderText, excludeId, inComment = f
   }
 
   return (
-    <div className="voice-block" data-testid="voice-block" data-state={voice.state}>
+    <div className={"voice-block" + (deleteAction ? " voice-block-deletable" : "") + (playerOnly ? " voice-block-player" : "")} data-testid="voice-block" data-state={voice.state}>
       <VoicePlayer cardId={cardId} voice={voice} />
       {inComment ? null : editing ? (
         <div className="voice-edit">
@@ -185,6 +185,7 @@ export function VoiceBlock({ cardId, voice, renderText, excludeId, inComment = f
           </div>
         </>
       )}
+      {deleteAction}
     </div>
   );
 }

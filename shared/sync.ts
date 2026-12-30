@@ -1,4 +1,7 @@
 import { mergeNoteInk, type NoteInk } from "./noteInk";
+import { applyInkDeletions, mergeInkDeletions, type InkDeletions } from "./inkDeletion";
+import type { Ink } from "./ink";
+import type { VoiceNote } from "./vault";
 /**
  * Sync model shared by the server and the browser.
  *
@@ -57,6 +60,38 @@ export function mergeFields(current: Fields, incoming: Fields): { merged: Fields
       else next = [union, Math.max(was[1], incomingInk[1]) + 1];
       merged.noteInk = next;
       if (JSON.stringify(next) !== JSON.stringify(was)) changed = true;
+    }
+  }
+  const deletedA = current.inkDeleted?.[0] as InkDeletions | null | undefined;
+  const deletedB = incoming.inkDeleted?.[0] as InkDeletions | null | undefined;
+  if (deletedA || deletedB) {
+    const equal = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const deleted = mergeInkDeletions(deletedA, deletedB);
+    const ta = current.inkDeleted?.[1] ?? 0;
+    const tb = incoming.inkDeleted?.[1] ?? 0;
+    let tomb: FieldWrite;
+    if (current.inkDeleted && equal(deleted, deletedA)) {
+      tomb = incoming.inkDeleted && tb >= ta && !equal(deletedB, deletedA) ? [deleted, tb + 1] : current.inkDeleted;
+    } else if (incoming.inkDeleted && equal(deleted, deletedB)) {
+      tomb = [deleted, Math.max(ta, tb)];
+    } else {
+      tomb = [deleted, Math.max(ta, tb) + 1];
+    }
+    merged.inkDeleted = tomb;
+    if (!equal(tomb, current.inkDeleted)) changed = true;
+
+    const before = {
+      ink: (merged.ink?.[0] || undefined) as Ink | undefined,
+      noteInk: Array.isArray(merged.noteInk?.[0]) ? merged.noteInk![0] as NoteInk[] : undefined,
+      voice: (merged.voice?.[0] || undefined) as VoiceNote | undefined,
+      inkDeleted: deleted,
+    };
+    const after = applyInkDeletions(before, deleted);
+    for (const name of ["ink", "noteInk", "voice"] as const) {
+      if (equal(before[name], after[name])) continue;
+      const t = Math.max(ta, tb, current[name]?.[1] ?? 0, incoming[name]?.[1] ?? 0);
+      merged[name] = [after[name] ?? null, t + 1];
+      changed = true;
     }
   }
   return { merged, changed };

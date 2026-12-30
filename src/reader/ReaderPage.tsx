@@ -273,7 +273,7 @@ export function ReaderPage({
   const [ask, setAsk] = useState<Ask | null>(null);
   const [saved, setSaved] = useState<Highlight | null>(null);
   const [askSel, setAskSel] = useState<{ origin: "chip" | "panel"; text: string; left: number; top: number; below: boolean } | null>(null);
-  const [aiSaveSheet, setAiSaveSheet] = useState<{ origin: "chip" | "panel"; text: string; note: string; quote?: string } | null>(null);
+  const [aiSaveSheet, setAiSaveSheet] = useState<{ origin: "chip" | "panel"; text: string; note: string; quote?: string; highlightId?: string; selection?: Selection; selectionNote?: string } | null>(null);
   const aiSaveTextRef = useRef<HTMLTextAreaElement>(null);
   // Voice notes on a kept passage. The bar floats over the reader, so the recording survives the pop closing;
   // it is attached to the passage it was started on.
@@ -2920,13 +2920,17 @@ export function ReaderPage({
 
   async function placeHighlight(item: Highlight, started = performance.now()) {
     const parts = await chapterParts(item.spineIndex);
-    const found = locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
+    const found = item.marginPage ? { start: item.marginPage.anchor, end: item.marginPage.anchor }
+      : locateQuote(parts.fullText, item) || { start: item.start, end: item.end };
     await showChapter(item.spineIndex, 0, started, settings, found.start);
     const frame = frameRef.current;
     const root = frame?.contentDocument?.getElementById("flow");
     if (!frame || !root) return;
     const base = chunk.current.textStart;
-    const range = rangeFromOffsets(root, found.start - base, found.end - base);
+    // A page anchor is a single point; use the first character there to find its page.
+    const pageAnchor = Boolean(item.marginPage);
+    const endOffset = pageAnchor ? Math.min(root.textContent?.length || 0, found.start - base + 1) : found.end - base;
+    const range = rangeFromOffsets(root, found.start - base, endOffset);
     if (!range) return;
     const measured = layoutFrame(frame);
     layout.current = { ...layout.current, column: measured.column, gap: measured.gap };
@@ -2935,7 +2939,7 @@ export function ReaderPage({
     if (!article) anchorRef.current = { spine: item.spineIndex, chunk: chunk.current.index, offset: found.start - base, page: target };
     setPages(measured.pages);
     setPage(target);
-    flash(frame, range, item.id, target);
+    if (!pageAnchor) flash(frame, range, item.id, target);
   }
 
   function flash(frame: HTMLIFrameElement, range: Range, id: string, target: number) {
@@ -3143,7 +3147,6 @@ export function ReaderPage({
     if (!sel) return;
     const parts = await chapterParts(spineIndex).catch(() => null);
     const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
-    const keepAnswer = ask && ask.origin === "chip" && !ask.streaming && !ask.error && !ask.needsLater && (ask.answer || ask.local) ? { intent: ask.intent, label: ask.label, text: keptText(ask) } : undefined;
     const highlight: Highlight = {
       id: crypto.randomUUID(),
       bookId: book.id,
@@ -3161,8 +3164,6 @@ export function ReaderPage({
       sourceAuthor: book.author,
       sourceKind: article ? "article" : "book",
       url: book.url,
-      answer: keepAnswer,
-      thread: keepAnswer ? keptThread(ask!) : undefined,
       note: noteDraft.trim() || undefined,
     };
     await putHighlight(highlight);
@@ -3228,7 +3229,9 @@ export function ReaderPage({
     window.getSelection()?.removeAllRanges();
     setAskSel(null);
     const quote = origin === "chip" ? (saved?.text || selectionRef.current?.text || "").trim() : "";
-    setAiSaveSheet({ origin, text: clean, note: "", quote: quote || undefined });
+    // Remember where the excerpt came from; the popover can close while this sheet is open.
+    const source = origin === "chip" ? (saved ? { highlightId: saved.id } : { selection: selectionRef.current || undefined, selectionNote: noteDraft.trim() || undefined }) : {};
+    setAiSaveSheet({ origin, text: clean, note: "", quote: quote || undefined, ...source });
   }
 
   async function confirmAiSave() {
@@ -3242,16 +3245,17 @@ export function ReaderPage({
       createdAt: now,
     };
     if (sheet.origin === "chip") {
-      if (saved) {
-        const updated = appendAiClip(saved, clip, now);
-        await putHighlight(updated);
+      const originId = sheet.highlightId || (!sheet.selection ? saved?.id : undefined);
+      if (originId) {
+        const updated = await mutateHighlight(originId, (current) => appendAiClip(current, clip, now) as Highlight);
+        if (!updated) { setAiSaveSheet(null); return; }
         const next = highlightsRef.current.map((item) => (item.id === updated.id ? updated : item));
         highlightsRef.current = next;
         setHighlights(next);
-        setSaved(updated);
+        setSaved((prev) => (prev?.id === updated.id ? updated : prev));
         repaint(frameRef.current, spineIndex, next);
       } else {
-        const sel = selectionRef.current;
+        const sel = sheet.selection || selectionRef.current;
         if (!sel) { setAiSaveSheet(null); return; }
         const parts = await chapterParts(spineIndex).catch(() => null);
         const context = parts ? quoteContext(parts.fullText, sel.start, sel.end) : { prefix: "", suffix: "" };
@@ -3272,7 +3276,7 @@ export function ReaderPage({
           sourceAuthor: book.author,
           sourceKind: article ? "article" : "book",
           url: book.url,
-          note: noteDraft.trim() || undefined,
+          note: sheet.selection ? sheet.selectionNote : noteDraft.trim() || undefined,
           aiClips: [clip],
         };
         await putHighlight(highlight);
@@ -3380,18 +3384,6 @@ export function ReaderPage({
       if (live()) update((turn) => ({ ...turn, streaming: false, error: message }));
     }
   }
-
-  // Whatever answer and follow-ups are showing travel with the kept passage.
-  useEffect(() => {
-    if (!saved || !ask || ask.origin !== "chip" || ask.streaming || ask.error) return;
-    if (ask.thread?.some((turn) => turn.streaming)) return;
-    if (ask.needsLater) return;
-    const text = keptText(ask);
-    if (!text) return;
-    const thread = keptThread(ask);
-    const same = saved.answer?.text === text && saved.answer.intent === ask.intent && JSON.stringify(saved.thread || []) === JSON.stringify(thread);
-    if (!same) void updateSaved({ answer: { intent: ask.intent, label: ask.label, text }, thread: thread.length ? thread : undefined });
-  }, [ask, saved]);
 
   async function updateSaved(patch: Partial<Highlight>) {
     if (!saved) return;
@@ -3503,7 +3495,7 @@ export function ReaderPage({
       // iOS can report the press at a point the box covers while the target is the bar underneath: use the position too.
       const box = popRef.current?.getBoundingClientRect();
       if (box && event.clientX >= box.left - 2 && event.clientX <= box.right + 2 && event.clientY >= box.top - 2 && event.clientY <= box.bottom + 2) return;
-      if (target.closest?.(".toast, .ink-tools, .ink-session, .panel, .sheet, .sheet-backdrop, .reader-rec")) return;
+      if (target.closest?.('.toast, .ink-tools, .ink-session, .panel, .sheet, .sheet-backdrop, .reader-rec, .ai-save-pill, [data-testid="ai-save-sheet"]')) return;
       live.current.closeSelection();
     };
     document.addEventListener("pointerdown", away, true);
@@ -3513,6 +3505,7 @@ export function ReaderPage({
   // A keyboard after Save to Vault: typing goes straight into the comment, no tap needed.
   useEffect(() => {
     if (!saved || keptMode !== "open") return;
+    if (ask?.origin === "chip" && !noteOpen) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
@@ -3526,7 +3519,7 @@ export function ReaderPage({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [saved, keptMode]);
+  }, [saved, keptMode, ask?.origin, noteOpen]);
 
   noteLive.current = { saved, draft: noteDraft };
   const chips: Chip[] = selection ? chipsFor(selection.text) : [];
@@ -3539,6 +3532,8 @@ export function ReaderPage({
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.4l3 3L7 16H4v-3z" /><path d="M11.8 5.2l3 3" /></svg>
   );
   const noteSheet = Boolean(popPos?.sheet && saved && !menu);
+  // An Ask answer is its own panel. Notes remain available from the highlight and in the full note card.
+  const askAnswer = Boolean(chipAsk && !noteSheet && !menu);
   const doneNote = () => {
     const live = saved && noteLive.current.saved?.id === saved.id ? noteLive.current : null;
     const draft = live ? live.draft : noteDraft;
@@ -3565,7 +3560,8 @@ export function ReaderPage({
       }}
       onPointerDown={(event) => {
         // Pencil on the small kept-passage menu or popup opens the note card without raising the keyboard.
-        if (event.pointerType !== "pen" || !saved || noteSheet || !isIPad()) return;
+        // In an Ask answer, leave the Pencil free to select part of the answer.
+        if (event.pointerType !== "pen" || !saved || noteSheet || askAnswer || !isIPad()) return;
         const target = event.target as HTMLElement;
         if (target.closest("input, textarea, button, a, [role=menuitem]")) return;
         event.preventDefault();
@@ -3627,7 +3623,7 @@ export function ReaderPage({
         ))}
       </div>
       </div>
-      {menu || noteSheet ? null : (
+      {menu || noteSheet || askAnswer ? null : (
         <form className="pop-ask" data-testid="pop-ask" onSubmit={(event) => { event.preventDefault(); const q = popAskDraft.trim(); if (!q || !selection) return; setPopAskDraft(""); void runAsk("chip", "freeform", q, selection.text, q); }}>
           <input
             data-testid="pop-ask-input"
@@ -3702,7 +3698,7 @@ export function ReaderPage({
           ) : null}
         </div>
       ) : null}
-      {saved ? (
+      {saved && !askAnswer ? (
         <div className="pop-kept">
           {suggestNote.list}
           <NoteComposer reader key={saved.id} id={saved.id} value={noteDraft} ink={saved.noteInk} legacyInk={saved.ink} card={noteSheet} onInkStart={() => { window.clearTimeout(noteTimer.current); noteCardRequested.current = saved.id; setNoteOpen(true); }}>
@@ -3850,7 +3846,7 @@ export function ReaderPage({
       const vx = box.left + x;
       const vy = box.top + y;
       // The pop, and the floating voice-recording bar: touches on either never reach the page under them.
-      return [popRef.current, document.querySelector(".reader-rec")].some((node) => {
+      return [popRef.current, document.querySelector(".reader-rec"), document.querySelector(".ai-save-pill"), document.querySelector('[data-testid="ai-save-sheet"]')].some((node) => {
         if (!node) return false;
         const r = node.getBoundingClientRect();
         return vx >= r.left && vx <= r.right && vy >= r.top && vy <= r.bottom;
@@ -4373,17 +4369,6 @@ function startDismissDrag(event: React.PointerEvent<HTMLElement>, closest: strin
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", up);
-}
-
-/** Finished follow-ups, as kept in the Vault. */
-function keptThread(ask: Ask): { q: string; a: string }[] {
-  return (ask.thread || []).filter((turn) => !turn.streaming && !turn.error && !turn.needsLater && turn.a.trim()).map((turn) => ({ q: turn.q, a: `${turn.later ? SPOILER_NOTE : ""}${plainAnswer(turn.a).trim()}` }));
-}
-
-/** An answer that used text after the reader's position says so wherever it is kept. */
-const SPOILER_NOTE = "May contain spoilers. ";
-function keptText(ask: Ask): string {
-  return `${ask.later ? SPOILER_NOTE : ""}${answerText(ask)}`;
 }
 
 /** The earlier text could not answer, so the reader decides: nothing after their position is used unless they say so. */

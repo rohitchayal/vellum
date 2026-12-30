@@ -9,8 +9,10 @@
  * - 100% idempotent: deterministic highlight IDs + persisted stroke-group signatures ensure toggling
  *   Margin Mode on/off never duplicates highlights or re-transcribes already-transcribed ink.
  */
-import { encodeStroke, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
+import { decodeStroke, encodeStroke, strokePath, strokeWidth, type Ink, type InkPoint } from "../../shared/ink";
 import { MARGIN_FONT, type MarginInk } from "../../shared/margins";
+import { legacyShape } from "../../shared/inkDeletion";
+import { integrateLegacyInk } from "../../shared/commentIntegration";
 import { inkFingerprint, localMarginTranscription, makeMarginTranscription, type MarginTranscription } from "../../shared/inkTranscription";
 import {
   composeMarginNote,
@@ -29,7 +31,7 @@ import {
   type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listBookHighlightsIncludingDeleted, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -515,6 +517,8 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
     : MARGIN_FONT * 1.6;
 
   const repaired = await repairMarginUnderlineRanges(ctx);
+  const marginCards = (await listBookHighlightsIncludingDeleted(ctx.book.id)).filter((h) => h.spineIndex === ctx.spineIndex);
+  const processedPageCards = new Map<string, HandwritingCluster[]>();
   const existingHighlights = await listHighlights(ctx.book.id).catch(() => [] as Highlight[]);
   const metaKey = convertedMetaKey(ctx.book.id, ctx.spineIndex);
   const state: ConvertedRecord = (await getMeta<ConvertedRecord>(metaKey)) || { marks: {}, ocr: {} };
@@ -605,8 +609,13 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
       });
     }
 
+    const freeClusters: HandwritingCluster[] = [];
     for (let mi = 0; mi < marks.length; mi++) {
       const mark = marks[mi];
+      if (mark.kind === "margin") {
+        freeClusters.push(mark.cluster);
+        continue;
+      }
       let spanStart = -1;
       let chapterNote = false;
       let standaloneSide = false;
@@ -680,23 +689,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         spanEnd = Math.max(...cw.map((w) => w.end));
         circledWords.push(cw.map((w) => w.text).join(" "));
         clusters = mark.handwriting;
-      } else if (!pageWords.length || isBelowChapterEnd(mark.cluster.box.y0, pageWords, endsChapterOn(page), lineHeight)) {
-        // Free-writing below the chapter's last line (or on a blank trailing page): a chapter-level note.
-        chapterNote = true;
-        clusters = [mark.cluster];
-        spanStart = 0;
-        spanEnd = 0;
-      } else {
-        // Standalone margin handwriting, with no underline, circle, or marker on the text:
-        // a note beside the page, never a yellow highlight on a nearby line.
-        chapterNote = true;
-        standaloneSide = true;
-        clusters = [mark.cluster];
-        const mw = wordsForMarginAnchor(pageWords, mark.cluster.box.cy, lineHeight);
-        const anchor = mw.length ? Math.min(...mw.map((w) => w.start)) : 0;
-        spanStart = anchor;
-        spanEnd = anchor;
-      }
+      } else continue;
 
       if (!chapterNote && (spanStart < 0 || spanEnd <= spanStart)) continue;
       const chapterEnd = ctx.chunkTextStart + chunkText.length;
@@ -705,7 +698,7 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
       const passage = rootText.slice(spanStart, spanEnd).replace(/\s+/g, " ").trim();
       if (!passage && !chapterNote) continue;
 
-      const clusterKey = mark.kind === "margin" ? mark.cluster.strokes.map((stroke) => stroke.key).sort().join(",") : "";
+      const clusterKey = "";
       // An underline over a passage that is already highlighted (e.g. the same passage underlined earlier,
       // or partly on the previous page) belongs to that highlight: never create a second, overlapping one.
       let reuse: Highlight | undefined;
@@ -853,6 +846,169 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
         }
       }
     }
+    if (freeClusters.length) {
+      const chapterStart = chapterKeyFor(page);
+      const anchor = pageWords.length ? ctx.chunkTextStart + Math.min(...pageWords.map((w) => w.start))
+        : placedNotes[0]?.note.anchor.start ?? ctx.chunkTextStart;
+      const end = pageWords.length ? ctx.chunkTextStart + Math.max(...pageWords.map((w) => w.end)) : anchor + 1;
+
+      // Strokes already stored in cards from before page grouping stay exactly where they are.
+      const oldCards = marginCards.filter((h) => !h.marginPage && h.id.startsWith("mhl-") && h.id.includes("-ch-"));
+      const oldKeys = new Set<string>();
+      for (const h of oldCards) {
+        const sigs = [state.marks[h.id] || "", ...(h.marginTranscription?.clusters.map((c) => c.sig) || [])];
+        for (const sig of sigs) {
+          for (const part of sig.split("|")) {
+            const body = part.replace(/^[uchem]:/, "");
+            for (const key of body.split(",")) if (key) oldKeys.add(key);
+          }
+        }
+      }
+      for (const cluster of freeClusters) {
+        if (!oldCards.length) break;
+        const clusterKey = cluster.strokes.map((stroke) => stroke.key).sort().join(",");
+        const base = marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1);
+        const oldSideId = base + "-ch-" + chapterKeyFor(page) + "-side-" + clusterKey.slice(0, 48);
+        let known = oldCards.some((h) => h.id === oldSideId);
+        if (!known) {
+          // Very old cards may have neither a local conversion record nor synced transcription metadata.
+          const unknown = oldCards.filter((h) => !state.marks[h.id] && !h.marginTranscription?.clusters.length);
+          if (unknown.length) {
+            const shapes = cluster.strokes.map((stroke) => legacyShape(encodeStroke(decodeStroke(stroke.raw.p).map(([x, y]) => [x, y, 0.5] as InkPoint))));
+            known = unknown.some((h) => {
+              const have = new Set([...(h.ink?.strokes || []).map(legacyShape), ...(h.inkDeleted?.legacy || [])]);
+              return shapes.every((shape) => have.has(shape));
+            });
+          }
+        }
+        if (known) for (const stroke of cluster.strokes) oldKeys.add(stroke.key);
+      }
+
+      let remaining = filterClusters(freeClusters, (key) => !oldKeys.has(key));
+      if (remaining.length) {
+        const keys = new Set(remaining.flatMap((c) => c.strokes.map((stroke) => stroke.key)));
+        const pageCards = marginCards.filter((h) => h.marginPage);
+        let existing = pageCards.find((h) => h.marginPage!.strokes.some((key) => keys.has(key)));
+        if (!existing) {
+          existing = pageCards.slice().reverse().find((h) => {
+            const m = h.marginPage!;
+            if (m.chapterStart !== chapterStart && h.chapterTitle !== chapterTitleFor(page)) return false;
+            return (m.anchor >= anchor && m.anchor < end) || (anchor >= m.anchor && anchor < m.end);
+          });
+        }
+
+        const baseId = marginHighlightId(ctx.book.id, ctx.spineIndex, -1, -1) + "-ch-" + chapterStart + "-page-" + anchor;
+        let id = existing?.id || baseId;
+        if (existing?.deleted) {
+          const known = new Set(pageCards.filter((h) => h.deleted).flatMap((h) => h.marginPage!.strokes));
+          remaining = filterClusters(remaining, (key) => !known.has(key));
+          existing = undefined;
+          // Writing added after the previous card was deleted gets a new card.
+          const first = remaining[0]?.strokes[0]?.key || "";
+          id = baseId + "-" + inkFingerprint({ strokes: [first] }).replace(/[^A-Za-z0-9]/g, "");
+          if (remaining.length) existing = await getHighlightRaw(id);
+        }
+
+        if (remaining.length && !existing?.deleted) {
+          existing = await getHighlightRaw(id);
+          const previousClusters = processedPageCards.get(id) || [];
+          const combined = [...previousClusters, ...remaining];
+          processedPageCards.set(id, combined);
+          const now = Date.now();
+          const allKeys = combined.flatMap((c) => c.strokes.map((stroke) => stroke.key));
+          const storedKeys = [...new Set([...(existing?.marginPage?.strokes || []), ...allKeys])];
+
+          const generated = pageHandwritingPreview(combined, now);
+          let preview = generated;
+          const missing = (existing?.marginPage?.strokes || []).filter((key) => !allKeys.includes(key));
+          if (existing?.ink && generated && missing.length) {
+            const currentSource = new Set(ctx.placed.filter((n) => !n.note.deleted).flatMap((n) => n.note.strokes.map((_, i) => n.note.id + ":" + i)));
+            if (missing.some((key) => currentSource.has(key))) {
+              const have = new Set(generated.strokes.map(legacyShape));
+              const extra = existing.ink.strokes.filter((stroke) => !have.has(legacyShape(stroke)));
+              if (extra.length) {
+                preview = {
+                  ...generated,
+                  w: Math.max(generated.w, existing.ink.w),
+                  h: existing.ink.h + generated.h,
+                  strokes: [...existing.ink.strokes, ...shiftInk(generated.strokes, existing.ink.h)],
+                };
+              }
+            }
+          }
+
+          const beforeKeys = new Set(existing?.marginPage?.strokes || []);
+          const changed = !existing || JSON.stringify([...beforeKeys].sort()) !== JSON.stringify([...storedKeys].sort());
+          if (changed) {
+            const appendCached = (note: string | undefined) => {
+              let next = note;
+              for (const c of combined) {
+                const cached = state.ocr[c.id];
+                if (cached !== undefined && c.strokes.some((stroke) => !beforeKeys.has(stroke.key))) next = composeMarginNote({ existing: next, comment: cached });
+              }
+              return next;
+            };
+            if (existing) {
+              await mutateHighlight(id, (current) => {
+                const fresh = integrateLegacyInk(current) || current;
+                return {
+                  ...fresh, note: appendCached(fresh.note), ink: preview || fresh.ink,
+                  marginPage: { ...(fresh.marginPage || existing!.marginPage!), strokes: storedKeys }, updatedAt: now,
+                };
+              }, { silent: true });
+              updated++;
+            } else {
+              const context = quoteContext(ctx.fullText, anchor, anchor);
+              await putHighlight({
+                id,
+                bookId: ctx.book.id,
+                spineIndex: ctx.spineIndex,
+                start: anchor,
+                end: anchor,
+                text: "",
+                chapterTitle: chapterTitleFor(page),
+                createdAt: now,
+                href: ctx.book.spine[ctx.spineIndex]?.href,
+                prefix: context.prefix,
+                suffix: context.suffix,
+                cfi: cfiFor(ctx.spineIndex, anchor, anchor),
+                sourceTitle: ctx.book.title,
+                sourceAuthor: ctx.book.author,
+                sourceKind: ctx.book.kind === "article" ? "article" : "book",
+                url: ctx.book.url,
+                note: appendCached(undefined),
+                source: "margin",
+                ink: preview,
+                marginPage: { page: page + 1, chapterStart, anchor, end, strokes: storedKeys },
+              });
+              created++;
+            }
+            const savedCard = await getHighlightRaw(id);
+            if (savedCard) {
+              const at = marginCards.findIndex((h) => h.id === id);
+              if (at >= 0) marginCards[at] = savedCard;
+              else marginCards.push(savedCard);
+            }
+          }
+          state.marks[id] = "m:" + storedKeys.join(",");
+
+          const queued = changed ? await readQueuedMarginJobs() : [];
+          for (const c of combined) {
+            bind(id, c.id);
+            if (!changed || state.ocr[c.id] !== undefined) continue;
+            if (existing?.marginTranscription?.clusters.some((t) => t.sig === c.id && t.state === "done")) continue;
+            if (queued.some((j) => j.highlightId === id && j.clusterSig === c.id)) continue;
+            const jobId = ocrJobId(id, c.id);
+            if (newJobs.some((j) => j.id === jobId)) continue;
+            const image = renderHandwritingPng([c]);
+            if (image) {
+              newJobs.push({ id: jobId, highlightId: id, bookId: ctx.book.id, image, clusterSig: c.id, createdAt: now });
+              queuedOcr++;
+            }
+          }
+        }
+      }
+    }
   }
 
   await setMeta(metaKey, state);
@@ -895,6 +1051,39 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
   }
 
   return { created, updated, queuedOcr };
+}
+
+/** Show separate margin notes together without the large gaps between their positions on the page. */
+function pageHandwritingPreview(clusters: HandwritingCluster[], now: number): Ink | undefined {
+  if (clusters.length <= 1) return handwritingInkFromClusters(clusters, now);
+  const parts = [...clusters]
+    .sort((a, b) => Math.min(...a.strokes.map((s) => s.box.y0)) - Math.min(...b.strokes.map((s) => s.box.y0)))
+    .map((cluster) => handwritingInkFromClusters([cluster], now))
+    .filter((ink): ink is Ink => Boolean(ink));
+  if (!parts.length) return undefined;
+  let y = 0;
+  const strokes: string[] = [];
+  for (const part of parts) {
+    strokes.push(...shiftInk(part.strokes, y));
+    y += part.h;
+  }
+  return { w: Math.max(...parts.map((part) => part.w)), h: y, strokes, createdAt: now };
+}
+
+function shiftInk(strokes: string[], dy: number): string[] {
+  return strokes.map((stroke) => encodeStroke(decodeStroke(stroke).map(([x, y, pressure]) => [x, y + dy, pressure] as InkPoint)));
+}
+
+function filterClusters(clusters: HandwritingCluster[], keep: (key: string) => boolean): HandwritingCluster[] {
+  return clusters.flatMap((cluster) => {
+    const strokes = cluster.strokes.filter((stroke) => keep(stroke.key));
+    if (!strokes.length) return [];
+    return [strokes.length === cluster.strokes.length ? cluster : { ...cluster, id: strokes.map((stroke) => stroke.key).sort().join("|"), strokes }];
+  });
+}
+
+async function readQueuedMarginJobs(): Promise<MarginOcrJob[]> {
+  return (await getMeta<MarginOcrJob[]>(OCR_QUEUE_KEY)) || [];
 }
 
 type StoredJob = MarginOcrJob & { spineIndex: number };

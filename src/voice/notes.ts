@@ -1,7 +1,8 @@
 import { duration, type VoiceNote } from "../../shared/vault";
 import { getHighlight, putHighlight, type Highlight } from "../storage/db";
 import { loadBytes, saveBytes } from "../storage/files";
-import { combineComment } from "../notes/comments";
+import { canIntegrateComment } from "../../shared/commentIntegration";
+import { combineComment, keepDeletedVoiceTranscript } from "../notes/comments";
 
 /** Voice notes: the recording is kept on this device and queued for the server (sync uploads it, offline too);
  *  the transcript comes from the server (Gemini) on save, and stays editable. */
@@ -68,6 +69,14 @@ export async function transcribe(cardId: string): Promise<void> {
       result = { message: "Transcribing needs a connection. The recording is kept; try again when you are online." };
     }
     const latest = (await getHighlight(cardId)) || card;
+    if (!latest.voice || latest.voice.audio !== card.voice.audio) {
+      const deleted = latest.inkDeleted?.removals?.some((r) => r.voice === card.voice!.audio);
+      if (deleted) {
+        if (ok && result.transcript?.trim()) await keepDeletedVoiceTranscript(cardId, card.voice.audio, result.transcript.trim(), card.voice.at);
+        announce(cardId);
+        return;
+      }
+    }
     if (ok) {
       // Someone may have typed a transcript meanwhile: theirs wins.
       const typed = latest.voice?.transcript?.trim();
@@ -82,12 +91,19 @@ export async function transcribe(cardId: string): Promise<void> {
 
 async function write(card: Highlight, change: Partial<VoiceNote>) {
   if (!card.voice) return;
+  const current = await getHighlight(card.id);
+  if (current && (!current.voice || current.voice.audio !== card.voice.audio)) {
+    if (current.inkDeleted?.removals?.some((r) => r.voice === card.voice!.audio)) {
+      if (change.transcript?.trim()) await keepDeletedVoiceTranscript(card.id, card.voice.audio, change.transcript.trim(), card.voice.at);
+      return;
+    }
+  }
   const voice = { ...card.voice, ...change };
   const next: Highlight = { ...card, voice, updatedAt: Date.now() };
   if (card.kind === "voice") next.text = voice.transcript;
   await putHighlight(next);
-  // If this note already uses one combined comment, include a newly arrived transcript there too.
-  if (next.commentIntegration && voice.transcript.trim()) await combineComment(card.id);
+  // A transcript that arrives later joins the same editable comment.
+  if (canIntegrateComment(next) && voice.transcript.trim()) await combineComment(card.id);
   announce(card.id);
 }
 

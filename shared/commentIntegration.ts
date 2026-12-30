@@ -1,4 +1,5 @@
-import type { VaultItem } from "./vault";
+import { isOneField, type VaultItem } from "./vault";
+import { appendNoteText } from "./noteInk";
 
 export type CommentIntegration = {
   /** Recordings whose transcript is now editable text in the comment. Originals remain on the item. */
@@ -157,6 +158,40 @@ function insert(item: VaultItem, text: string, at: number, noteAt?: number): Vau
   return { ...item, note: lines.map((l) => l.text).join("\n"), commentTimeline: lines };
 }
 
+/** Match whole words so a short transcription isn't mistaken for part of a different word. */
+function containsInkText(comment: string, text: string): boolean {
+  const c = norm(comment), t = norm(text);
+  if (!t) return true;
+  const word = (ch: string | undefined) => Boolean(ch && /[\p{L}\p{N}_]/u.test(ch));
+  for (let i = c.indexOf(t); i >= 0; i = c.indexOf(t, i + 1)) {
+    if ((!word(t[0]) || !word(c[i - 1])) && (!word(t[t.length - 1]) || !word(c[i + t.length]))) return true;
+  }
+  return contains(comment, text);
+}
+
+/** Move only the older handwriting transcription into the card's comment, once. */
+export function integrateLegacyInk<T extends VaultItem>(item: T, noteAt?: number): T | null {
+  if (item.deleted || item.purged || !item.ink?.text?.trim() || inkInComment(item)) return null;
+  if (canIntegrateComment(item)) {
+    const voice = item.voice;
+    const next = integrateComment({ ...item, voice: undefined }, noteAt);
+    if (!next) return null;
+    if (voice !== undefined) return { ...next, voice };
+    const out = { ...next };
+    delete out.voice;
+    return out as T;
+  }
+  const text = item.ink.text.trim();
+  const one = isOneField(item);
+  const comment = (one ? item.text : item.note) || "";
+  const merged = containsInkText(comment, text) ? comment : appendNoteText(comment, text);
+  return {
+    ...item,
+    ...(one ? { text: merged } : { note: merged }),
+    commentIntegration: { ...(item.commentIntegration || {}), ink: [...(item.commentIntegration?.ink || []), inkKey(item)] },
+  };
+}
+
 /** Copy separately stored transcripts into the comment once. Audio and handwriting are never changed. */
 export function integrateComment<T extends VaultItem>(item: T, noteAt?: number): T | null {
   if (!canIntegrateComment(item)) return null;
@@ -179,9 +214,7 @@ export function integrateComment<T extends VaultItem>(item: T, noteAt?: number):
     else marker.voices = [...(marker.voices || []), add.key];
 
     const comment = next.note || "";
-    const duplicate = add.kind === "ink"
-      ? norm(comment).includes(norm(add.text))
-      : contains(comment, add.text);
+    const duplicate = containsInkText(comment, add.text);
     if (!duplicate) {
       if (comment.trim()) {
         // Freeze the inferred times before inserting.
@@ -236,4 +269,62 @@ export function trackComment(before: VaultItem | undefined, after: VaultItem, no
     else if (line.trim()) result[i].at = now;
   }
   return { ...after, commentTimeline: result };
+}
+
+/** Keep a recording's transcript when its audio is removed from the Vault. */
+export function integrateDeletedVoice<T extends VaultItem>(item: T, transcript: string, audio: string, at: number): T {
+  const text = transcript.trim();
+  if (!text) return item;
+  const marker = voiceKey(item) || audio;
+  if (item.commentIntegration?.voices?.includes(marker)) return item;
+  const commentIntegration = {
+    ...(item.commentIntegration || {}),
+    voices: [...(item.commentIntegration?.voices || []), marker],
+  };
+  if (canIntegrateComment(item)) {
+    const next = containsInkText(item.note || "", text) ? item : insert(item, text, at || item.createdAt);
+    return { ...next, commentIntegration } as T;
+  }
+  const one = isOneField(item) || item.kind === "voice";
+  const current = (one ? item.text : item.note) || "";
+  const merged = containsInkText(current, text) ? current : appendNoteText(current, text);
+  return { ...item, ...(one ? { text: merged } : { note: merged }), commentIntegration };
+}
+
+/** Preserve transcripts already integrated into a card when an older copy of that card is saved. */
+export function preserveIntegratedComments<T extends VaultItem>(before: T, incoming: T, row: T): T {
+  if (!before.commentIntegration) return row;
+  const out = { ...row };
+  const seen = incoming.commentIntegration;
+  const legacyField = (item: VaultItem): "text" | "note" => isOneField(item) ? "text" : "note";
+  const voiceField = (item: VaultItem): "text" | "note" => isOneField(item) || item.kind === "voice" ? "text" : "note";
+  const preserve = (field: "text" | "note", text: string | undefined, at: number) => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    const current = out[field] || "";
+    if (containsInkText(current, clean)) return;
+    if (field === "note" && canIntegrateComment(before)) {
+      Object.assign(out, insert(out, clean, at));
+    } else out[field] = appendNoteText(current, clean);
+  };
+
+  if (before.ink?.text?.trim() && inkInComment(before) && !seen?.ink?.includes(inkKey(before))) {
+    preserve(legacyField(before), before.ink.text, before.ink.createdAt || before.createdAt);
+  }
+  if (before.voice?.transcript.trim() && voiceInComment(before) && !seen?.voices?.includes(voiceKey(before))) {
+    preserve(voiceField(before), before.voice.transcript, before.voice.at || before.createdAt);
+  }
+  const known = new Set((incoming.inkDeleted?.removals || []).map((r) => r.id));
+  for (const removal of before.inkDeleted?.removals || []) {
+    if (!removal.movedText) continue;
+    const key = removal.voice || "";
+    if (removal.voice) {
+      if (seen?.voices?.includes(key) || known.has(removal.id)) continue;
+      preserve(voiceField(before), removal.movedText, before.createdAt);
+    } else if (removal.legacy) {
+      if (known.has(removal.id)) continue;
+      preserve(legacyField(before), removal.movedText, before.createdAt);
+    }
+  }
+  return out;
 }
