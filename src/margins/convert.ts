@@ -31,7 +31,7 @@ import {
   type ExistingHighlightAnchor,
 } from "../../shared/marginConvert";
 import { cfiFor, quoteContext } from "../../shared/vault";
-import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listBookHighlightsIncludingDeleted, listHighlights, mutateHighlight, putHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
+import { getHighlight, getHighlightRaw, getMeta, listAllHighlights, listBookHighlightsIncludingDeleted, listHighlights, mutateHighlight, putHighlight, deleteHighlight, setMeta, type BookRecord, type Highlight } from "../storage/db";
 import type { marginLayout } from "../reader/engine";
 type MarginLayout = NonNullable<ReturnType<typeof marginLayout>>;
 
@@ -481,8 +481,273 @@ async function repairUnderlineRanges(ctx: ConvertContext): Promise<number> {
       }
     }
   }
+  updated += await reconcileContinuedUnderlines(ctx);
   if (updated && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true, repair: true } }));
   return updated;
+}
+
+
+type UnderlineSpan = { page: number; start: number; end: number; keys: string[] };
+
+function isMarginHighlight(h: Highlight): boolean {
+  return (h.source === "margin" || h.id.startsWith("mhl-")) && !(h.id.startsWith("mhl-") && h.id.includes("-ch-"));
+}
+
+function contentScore(h: Highlight): number {
+  return Number(Boolean(h.ink?.strokes.length)) + Number(Boolean(h.note?.trim())) + Number(Boolean(h.voice)) + Number(Boolean(h.noteInk?.length)) + Number(Boolean(h.tags?.length));
+}
+
+function mergeInk(a: Ink | undefined, b: Ink | undefined): Ink | undefined {
+  if (!a?.strokes.length) return b;
+  if (!b?.strokes.length) return a;
+  const seen = new Set(a.strokes.map(legacyShape));
+  const extra = b.strokes.filter((s) => !seen.has(legacyShape(s)));
+  if (!extra.length) return a;
+  return { ...a, w: Math.max(a.w, b.w), h: a.h + b.h, strokes: [...a.strokes, ...shiftInk(extra, a.h)] };
+}
+
+function mergeNotes(a: string | undefined, b: string | undefined): string | undefined {
+  const left = (a || "").trim();
+  const right = (b || "").trim();
+  if (!right) return a;
+  if (!left) return b;
+  if (left.includes(right)) return a;
+  if (right.includes(left)) return b;
+  return left + "\n" + right;
+}
+
+/**
+ * Underline passages drawn on each page, in chapter offsets, using the same classification and word
+ * mapping as conversion.
+ */
+function underlineSpansByPage(ctx: ConvertContext): { spans: UnderlineSpan[]; pageRange: Map<number, { start: number; end: number }>; underlineKeys: Set<string>; chapterOf: (page: number) => number; endsChapter: (page: number) => boolean } {
+  const byPage = new Map<number, { note: MarginInk; originYUnits: number }[]>();
+  for (const item of ctx.placed) {
+    if (item.note.deleted || !item.note.strokes.length) continue;
+    const list = byPage.get(item.at.page) || [];
+    list.push({ note: item.note, originYUnits: item.at.y / ctx.geo.scale });
+    byPage.set(item.at.page, list);
+  }
+  const lastPage = Math.max(0, Math.ceil(ctx.scroller.scrollWidth / Math.max(1, ctx.geo.step)) - 1);
+  const pages = new Set<number>();
+  for (let p = 0; p <= lastPage; p++) pages.add(p);
+  const allWords = measureWordsOnPages(ctx.doc, ctx.root, ctx.scroller, ctx.geo, ctx.box, pages);
+  const lineHeight = allWords.length
+    ? Math.max(18, Math.min(44, (allWords[0].y1 - allWords[0].y0) * 1.35))
+    : MARGIN_FONT * 1.6;
+  const wordsByPage = new Map<number, WordBox[]>();
+  for (const w of allWords) {
+    const list = wordsByPage.get(w.page) || [];
+    list.push(w);
+    wordsByPage.set(w.page, list);
+  }
+  const pageRange = new Map<number, { start: number; end: number }>();
+  for (const [page, words] of wordsByPage) {
+    pageRange.set(page, {
+      start: ctx.chunkTextStart + Math.min(...words.map((w) => w.start)),
+      end: ctx.chunkTextStart + Math.max(...words.map((w) => w.end)),
+    });
+  }
+  const heads = chapterHeadsInChunk(ctx.doc, ctx.root, ctx.scroller, ctx.box, ctx.geo.step, ctx.chunkTextStart);
+  const chunkText = ctx.root.textContent || "";
+  const chunkEnd = ctx.chunkTextStart + chunkText.length;
+  const chapterOf = (page: number) => {
+    const before = heads.filter((h) => h.page <= page);
+    return before.length ? before[before.length - 1].offset : ctx.chunkTextStart;
+  };
+  const endsChapter = (page: number) => pageEndsChapter(page, lastPage, heads.map((h) => h.page), chunkEnd, ctx.fullText);
+
+  const spans: UnderlineSpan[] = [];
+  const underlineKeys = new Set<string>();
+  for (const [page, placed] of byPage) {
+    const words = wordsByPage.get(page) || [];
+    const strokes = extractPageStrokes(placed, words, lineHeight);
+    for (const s of strokes) if (s.kind === "underline") underlineKeys.add(s.key);
+    for (const group of groupUnderlines(strokes.filter((s) => s.kind === "underline"), lineHeight)) {
+      const hit = group.lines.flatMap((line) => wordsForUnderlineLine(words, line, lineHeight));
+      if (!hit.length) continue;
+      spans.push({
+        page,
+        start: ctx.chunkTextStart + Math.min(...hit.map((w) => w.start)),
+        end: ctx.chunkTextStart + Math.max(...hit.map((w) => w.end)),
+        keys: group.strokes.map((s) => s.key),
+      });
+    }
+  }
+  return { spans, pageRange, underlineKeys, chapterOf, endsChapter };
+}
+
+type JoinedSpan = { start: number; end: number; pages: number[]; parts: UnderlineSpan[] };
+
+/**
+ * An underline on one page continues onto the next page only when it reaches the last word of its page
+ * and the next page's underline starts at the first word of that page, with only whitespace between them,
+ * on consecutive pages of the same chapter. If either underline stops short of the page break, or a word
+ * sits between them, they are separate underlines.
+ */
+export function underlineContinuesAcrossPage(input: {
+  previousEnd: number;
+  previousPageEnd: number;
+  nextStart: number;
+  nextPageStart: number;
+  gap: string;
+  sameChapter: boolean;
+  consecutivePages: boolean;
+}): boolean {
+  if (!input.consecutivePages || !input.sameChapter) return false;
+  if (input.previousEnd < input.previousPageEnd) return false;
+  if (input.nextStart > input.nextPageStart) return false;
+  return !input.gap.trim();
+}
+
+/** Join underline spans that continue from the end of one page onto the start of the next page. */
+function joinedUnderlineSpans(ctx: ConvertContext, info: ReturnType<typeof underlineSpansByPage>): JoinedSpan[] {
+  const text = ctx.root.textContent || "";
+  const spans = [...info.spans].sort((a, b) => a.page - b.page || a.start - b.start);
+  const used = new Set<UnderlineSpan>();
+  const out: JoinedSpan[] = [];
+  for (const span of spans) {
+    if (used.has(span)) continue;
+    used.add(span);
+    const parts = [span];
+    let current = span;
+    for (;;) {
+      const range = info.pageRange.get(current.page);
+      const nextRange = info.pageRange.get(current.page + 1);
+      if (!range || !nextRange) break;
+      const next = spans.find((s) => !used.has(s) && s.page === current.page + 1 && s.start <= nextRange.start);
+      if (!next) break;
+      const gap = text.slice(current.end - ctx.chunkTextStart, next.start - ctx.chunkTextStart);
+      if (!underlineContinuesAcrossPage({
+        previousEnd: current.end,
+        previousPageEnd: range.end,
+        nextStart: next.start,
+        nextPageStart: nextRange.start,
+        gap,
+        sameChapter: !info.endsChapter(current.page) && info.chapterOf(current.page) === info.chapterOf(current.page + 1),
+        consecutivePages: true,
+      })) break;
+      used.add(next);
+      parts.push(next);
+      current = next;
+    }
+    out.push({ start: parts[0].start, end: parts[parts.length - 1].end, pages: parts.map((p) => p.page), parts });
+  }
+  return out;
+}
+
+/**
+ * One highlight for an underline continued onto the next page.
+ * Also repairs highlights saved before this join, and shrinks a joined highlight when one part was erased.
+ * Never drops a comment, handwriting, tags or a recording.
+ */
+async function reconcileContinuedUnderlines(ctx: ConvertContext): Promise<number> {
+  if (!ctx.placed.length) return 0;
+  const info = underlineSpansByPage(ctx);
+  const joined = joinedUnderlineSpans(ctx, info);
+  let changed = 0;
+  const now = () => Date.now();
+
+  const all = (await listBookHighlightsIncludingDeleted(ctx.book.id)).filter((h) => h.spineIndex === ctx.spineIndex);
+  const live = all.filter((h) => !h.deleted && !h.purged && h.start < h.end && isMarginHighlight(h));
+
+  for (const group of joined) {
+    if (group.pages.length < 2) continue;
+    const overlapping = live.filter((h) => h.start < group.end && h.end > group.start && h.start >= group.start && h.end <= group.end);
+    if (!overlapping.length) continue;
+    if (overlapping.some((h) => h.start === group.start && h.end === group.end) && overlapping.length === 1) continue;
+    // A reader who deleted one part's highlight should not get that passage back through the join.
+    const deletedInside = all.some((h) => h.deleted && isMarginHighlight(h) && h.start >= group.start && h.end <= group.end && h.start < h.end);
+    if (deletedInside && !overlapping.some((h) => h.start === group.start && h.end === group.end)) continue;
+
+    const sorted = [...overlapping].sort((a, b) => contentScore(b) - contentScore(a) || a.start - b.start);
+    const primary = sorted[0];
+    const others = sorted.slice(1);
+    const blocked = others.some((o) => o.voice && primary.voice && o.voice.audio !== primary.voice.audio);
+    if (blocked) continue;
+
+    const passage = (ctx.root.textContent || "").slice(group.start - ctx.chunkTextStart, group.end - ctx.chunkTextStart).replace(/\s+/g, " ").trim();
+    await mutateHighlight(primary.id, (current) => {
+      let next: Highlight = {
+        ...current,
+        start: group.start,
+        end: group.end,
+        text: passage,
+        ...quoteContext(ctx.fullText, group.start, group.end),
+        cfi: cfiFor(ctx.spineIndex, group.start, group.end),
+        updatedAt: now(),
+      };
+      for (const other of others) {
+        next = {
+          ...next,
+          note: mergeNotes(next.note, other.note),
+          ink: mergeInk(next.ink, other.ink),
+          voice: next.voice || other.voice,
+          noteInk: [...(next.noteInk || []), ...(other.noteInk || []).filter((n) => !(next.noteInk || []).includes(n))],
+          tags: [...new Set([...(next.tags || []), ...(other.tags || [])])],
+        };
+        if (!next.tags?.length) delete next.tags;
+        if (!next.noteInk?.length) delete next.noteInk;
+      }
+      return next;
+    }, { silent: true });
+    for (const other of others) {
+      await deleteHighlight(other.id, { silent: true });
+      const idx = live.findIndex((h) => h.id === other.id);
+      if (idx >= 0) live.splice(idx, 1);
+    }
+    changed++;
+  }
+
+  // One part erased or undone: a highlight that covered the joined passage now covers only what is still underlined.
+  const singles = joined.filter((g) => g.pages.length === 1);
+  for (const h of [...live]) {
+    const fresh = await getHighlightRaw(h.id);
+    if (!fresh || fresh.deleted) continue;
+    const coversJoin = joined.some((g) => g.pages.length >= 2 && g.start === fresh.start && g.end === fresh.end);
+    if (coversJoin) continue;
+    // Was this range a join of neighbouring pages whose continuation is now missing?
+    const startPage = [...info.pageRange.entries()].find(([, r]) => fresh.start >= r.start && fresh.start <= r.end)?.[0];
+    const endPage = [...info.pageRange.entries()].find(([, r]) => fresh.end >= r.start && fresh.end <= r.end)?.[0];
+    if (startPage === undefined || endPage === undefined || endPage <= startPage) continue;
+    const remaining = singles.filter((g) => g.start >= fresh.start && g.end <= fresh.end);
+    if (remaining.length !== 1) continue;
+    const keep = remaining[0];
+    if (keep.start === fresh.start && keep.end === fresh.end) continue;
+    // Only shrink when the missing part is exactly the continuation across the page break.
+    const startRange = info.pageRange.get(startPage)!;
+    const endRange = info.pageRange.get(endPage)!;
+    const wasJoinedShape = fresh.start <= startRange.end && fresh.end >= endRange.start;
+    if (!wasJoinedShape) continue;
+    const passage = (ctx.root.textContent || "").slice(keep.start - ctx.chunkTextStart, keep.end - ctx.chunkTextStart).replace(/\s+/g, " ").trim();
+    await mutateHighlight(fresh.id, (current) => ({
+      ...current,
+      start: keep.start,
+      end: keep.end,
+      text: passage,
+      ...quoteContext(ctx.fullText, keep.start, keep.end),
+      cfi: cfiFor(ctx.spineIndex, keep.start, keep.end),
+      updatedAt: now(),
+    }), { silent: true });
+    changed++;
+  }
+
+  // A stroke that is now an underline no longer belongs on the page's handwriting card.
+  for (const card of all) {
+    if (!card.marginPage || card.deleted) continue;
+    const drop = card.marginPage.strokes.filter((key) => info.underlineKeys.has(key));
+    if (!drop.length) continue;
+    const keep = card.marginPage.strokes.filter((key) => !info.underlineKeys.has(key));
+    if (!keep.length && (card.note || "").trim()) {
+      await mutateHighlight(card.id, (current) => ({ ...current, marginPage: { ...current.marginPage!, strokes: keep }, updatedAt: now() }), { silent: true });
+    } else if (!keep.length) {
+      await deleteHighlight(card.id, { silent: true });
+    } else {
+      await mutateHighlight(card.id, (current) => ({ ...current, marginPage: { ...current.marginPage!, strokes: keep }, updatedAt: now() }), { silent: true });
+    }
+    changed++;
+  }
+  return changed;
 }
 
 /**
@@ -1045,6 +1310,8 @@ export async function convertMarginInkToVault(ctx: ConvertContext): Promise<Conv
     await enqueueMarginOcrJobs(newJobs, ctx.book.id, ctx.spineIndex);
     void processMarginOcrQueue().catch(() => undefined);
   }
+
+  updated += await reconcileContinuedUnderlines(ctx);
 
   if (created || updated) {
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("vellum:synced", { detail: { highlights: true } }));

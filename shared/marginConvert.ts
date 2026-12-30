@@ -139,7 +139,7 @@ function insideColumnRatio(box: Box): number {
 /** Whether a horizontal stroke actually sits directly under (or through the bottom half of) real words. */
 function strokeHasWordsUnder(box: Box, words: TextWordBox[], lineHeight: number): boolean {
   for (const w of words) {
-    const dyBottom = box.cy - w.y1;
+    const dyBottom = box.y0 - w.y1;
     // Under the line, through its lower half, or drawn just above it (an overline marks the same line).
     const verticallyAligned = box.cy >= w.y0 - lineHeight * 0.45 && dyBottom <= lineHeight * 0.38;
     const horizontallyOverlaps = w.x1 >= box.x0 - 4 && w.x0 <= box.x1 + 4;
