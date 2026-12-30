@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { gate } from "./auth";
 import { APP_VERSION } from "../src/version";
+import { readBuildVersion } from "../scripts/build-version";
 import { ArticleError, fetchArticle, peekLink } from "./article";
 import { mountSync } from "./sync";
 import { MIME_OF, mountCapture } from "./capture";
@@ -86,7 +87,8 @@ mountMeaning(app, vectors, embedder);
 // The running version: an installed app that was only resumed asks this to learn a newer one is out.
 app.get("/api/version", (c) => {
   c.header("cache-control", "no-store");
-  return c.json({ version: APP_VERSION });
+  // Read the same generated file the browser receives, so the API and served app cannot drift.
+  return c.json({ version: (prod ? readBuildVersion("./dist") : null) ?? APP_VERSION });
 });
 
 app.get("/api/health", (c) =>

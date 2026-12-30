@@ -320,3 +320,26 @@ button.margin-page-open { margin: 0; border: 0; background: transparent; text-al
 .voice-block-player > .vault-ink-actions, .passages .voice-block.voice-block-player > .vault-ink-actions {
   align-self: end; margin: 0 0 -8px;
 }
+
+/* iPad: after saving, always offer a visible action that opens the full note card. */
+.pop .pop-add-comment {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; min-height: 48px; padding: 10px 16px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--read) 22%, transparent);
+  border-radius: 14px; background: color-mix(in srgb, var(--read) 6%, var(--card));
+  color: var(--read); font: 600 16px/1.3 Outfit, sans-serif; cursor: pointer;
+}
+.pop .pop-add-comment svg { width: 18px; height: 18px; flex: none; }
+.pop-saved-preview {
+  margin: 0; color: var(--read); font-size: 15px; line-height: 1.4;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.pop .pop-saved-comment .pop-foot { justify-content: space-between; margin: 0; min-height: 32px; }
+.pop-save-foot.with-comment { flex-direction: column; gap: 8px; }
+
+/* Keep a compact composer from collapsing when its content is not a textarea. */
+.pop .note-composer.reader-note.compact[data-typing] {
+  flex: none; min-height: 58px;
+}
+.pop .pop-saved-comment .pop-actions { margin-left: 0; margin-right: auto; }

@@ -6,9 +6,18 @@
 const RELOAD_KEY = "vellum-sw-reloaded";
 
 function typing(): boolean {
-  const el = document.activeElement as HTMLElement | null;
+  let el = document.activeElement as HTMLElement | null;
+  // A reader can also be typing inside a same-origin frame.
+  while (el instanceof HTMLIFrameElement) {
+    try {
+      const inner = el.contentDocument?.activeElement as HTMLElement | null | undefined;
+      if (!inner) break;
+      el = inner;
+    } catch { break; }
+  }
   if (!el) return false;
-  return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "range"].includes(el.type)) || el.isContentEditable;
+  const view = el.ownerDocument.defaultView || window;
+  return el instanceof view.HTMLTextAreaElement || (el instanceof view.HTMLInputElement && !["checkbox", "radio", "button", "range"].includes(el.type)) || el.isContentEditable;
 }
 
 /** The watch page marks unsaved block edits on <html data-unsaved>. */
@@ -25,13 +34,21 @@ export function watchServiceWorkerUpdates() {
 
   const tryReload = () => {
     if (!pending || reloaded) return;
-    if (document.visibilityState === "visible" && (typing() || unsaved())) return;
+    // Keep open note cards too: handwriting may not put focus in a text field.
+    const noteOpen = Boolean(document.querySelector('.pop.note-card, [data-testid="vault-note-sheet"]'));
+    if (typing() || unsaved() || noteOpen) return;
     let last = 0;
+    let stored = false;
     try { last = Number(sessionStorage.getItem(RELOAD_KEY) || 0); } catch { /* private mode */ }
     // Loop guard: at most one automatic reload per minute.
     if (Date.now() - last < 60_000) { pending = false; return; }
+    try {
+      sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      stored = true;
+    } catch { /* private mode */ }
+    // Without a persistent guard, leave the update to the user's reload button.
+    if (!stored) { pending = false; return; }
     reloaded = true;
-    try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch { /* ignore */ }
     window.location.reload();
   };
 
