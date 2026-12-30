@@ -7,7 +7,7 @@ import { diffFields, materialize, type Change, type Fields, type Kind } from "..
 import { pageId, pageKey, allPages, type PageRecord } from "../shared/tagPages";
 import {
   centroid, cleanTag, clusterPage, confirmedTags, decodeVector, dot, establishedTags,
-  hasTopicDecisions, isUntagged,
+  analyzeTags, canReceiveSuggestions, isForbiddenSuggestion,
   makeCluster, pendingTags, planSuggestions, sameTag,
   type SuggestionItem, type SuggestedTag,
 } from "../shared/tagSuggestions";
@@ -102,18 +102,25 @@ export class TagSuggestionWorker {
     return { kind, id, f };
   }
 
+  private analyze(state: Snapshot) {
+    const hidden = new Map(state.pages.filter((p) => !p.deleted).map((p) => [p.key, new Set(p.hidden || [])]));
+    return analyzeTags({ ...state, hidden });
+  }
+
   private eligible(item: SuggestionItem | undefined): item is SuggestionItem {
-    return Boolean(item && !item.deleted && !item.purged && isUntagged(item) &&
-      !pendingTags(item).length && !item.suggestedTags?.length && !hasTopicDecisions(item));
+    return Boolean(item && canReceiveSuggestions(item));
   }
 
   private assign(now: Snapshot, assignments: Map<string, SuggestedTag[]>): Change[] {
     const changes: Change[] = [];
     const byId = new Map(now.items.map((item) => [item.id, item]));
+    const analysis = this.analyze(now);
     for (const [id, suggestions] of assignments) {
       const item = byId.get(id);
       if (!this.eligible(item)) continue;
-      const allowed = suggestions.filter((s) => !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)));
+      const handled = new Set((item.handledTagSuggestions || []).map(pageKey));
+      const allowed = suggestions.filter((s) => !isForbiddenSuggestion(s.tag) && !analysis.blocked.has(s.tag) &&
+        !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)));
       if (!allowed.length) continue;
       // Only the suggestion field: comments, text and the reader's edit time are never written here.
       changes.push(this.change("highlight", id, { id, suggestedTags: item.suggestedTags }, { id, suggestedTags: allowed }));
@@ -159,6 +166,28 @@ export class TagSuggestionWorker {
   private async execute() {
     let state = this.snapshot();
     if (!state.vectors.size) return;
+
+    // Withdraw pending suggestions that are no longer allowed. This is not a reader decision,
+    // so the highlight can receive a more specific topic. Confirmed tags are never changed.
+    const analysis = this.analyze(state);
+    const withdrawn: Change[] = [];
+    for (const item of state.items) {
+      if (item.deleted || item.purged || !Array.isArray(item.suggestedTags) || !item.suggestedTags.length) continue;
+      const kept = item.suggestedTags.filter((s) => {
+        if (!s || typeof s.tag !== "string") return true;
+        const key = pageKey(s.tag);
+        return !isForbiddenSuggestion(key) && analysis.tags.get(key)?.state !== "broad";
+      });
+      if (kept.length !== item.suggestedTags.length) {
+        withdrawn.push(this.change("highlight", item.id, { id: item.id, suggestedTags: item.suggestedTags },
+          { id: item.id, suggestedTags: kept.length ? kept : undefined }));
+      }
+    }
+    if (withdrawn.length) {
+      this.store.apply(withdrawn);
+      state = this.snapshot();
+    }
+
     const plan = this.plan(state);
     const initial = this.assign(state, plan.assignments);
     if (initial.length) this.store.apply(initial);
@@ -209,14 +238,37 @@ export class TagSuggestionWorker {
 
       const proposed = answer.name ? cleanTag(answer.name) : "";
       const known = this.knownTags(state);
-      let chosen = "";
-      if (answer.existing) {
-        const wanted = pageKey(answer.existing);
-        chosen = [...known.keys()].find((k) => k === wanted) || [...known.keys()].find((k) => sameTag(k, wanted)) || "";
+      const current = this.analyze(state);
+      const unavailable = (tag: string) => isForbiddenSuggestion(tag) || current.blocked.has(tag);
+      const resolveExisting = (name: string) => {
+        const wanted = pageKey(name);
+        return [...known.keys()].find((k) => k === wanted) || [...known.keys()].find((k) => sameTag(k, wanted)) || "";
+      };
+
+      // Any reserved or catch-all answer is discarded. Never turn a rejected answer into another tag.
+      const rejectedName = [answer.existing, answer.name].some((name) => Boolean(name && isForbiddenSuggestion(name)));
+      const decline = () => {
+        this.vectors.setMeta("tag-declined-clusters", JSON.stringify([...this.declined(), members].slice(-500)));
+      };
+      if (rejectedName) {
+        decline();
+        continue;
       }
-      if (!chosen && proposed) chosen = [...known.keys()].sort().find((k) => sameTag(k, proposed)) || "";
+
+      let chosen = "";
+      if (answer.existing) chosen = resolveExisting(answer.existing);
+            if (!chosen && proposed) {
+        // Prefer the exact existing tag, so a blocked tag cannot be redirected to a singular or plural alias.
+        chosen = known.has(proposed) ? proposed : [...known.keys()].sort().find((k) => sameTag(k, proposed)) || "";
+      }
       const reused = Boolean(chosen);
       if (!chosen) chosen = proposed;
+      if (chosen && (unavailable(chosen) || isForbiddenSuggestion(pageKey(chosen)))) {
+        decline();
+        continue;
+      }
+      // The members still remaining after the AI call must describe one specific subject.
+      if (usable.length < 3) continue;
       if (!chosen) {
         failed = true;
         console.warn("[tags] Gemini returned no usable hashtag");
@@ -261,7 +313,8 @@ export class TagSuggestionWorker {
     const byId = new Map(state.items.map((i) => [i.id, i]));
     const center = centroid(members.map((id) => state.vectors.get(id)!));
     const known = this.knownTags(state);
-    const existing = [...known.keys()].sort().map((tag) => {
+    const analysis = this.analyze(state);
+    const existing = [...known.keys()].sort().filter((tag) => !isForbiddenSuggestion(tag) && !analysis.blocked.has(tag)).map((tag) => {
       let best = 0;
       let example = "";
       for (const i of state.items) {

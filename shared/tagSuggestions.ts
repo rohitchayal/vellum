@@ -6,6 +6,7 @@ import { normalize, fromBase64, quantize, toBase64 } from "./meaning";
 import { pageKey, pageId, newPage, type PageRecord } from "./tagPages";
 import { isOneField, tagsOf, writing } from "./vault";
 import { linksOf } from "./links";
+import { isCatchAllTag, isForbiddenSuggestion, isManualTag } from "./tagPolicy";
 
 export type SuggestedTag = { tag: string; score: number };
 export type TagCluster = { id: string; centroid: string; members: string[] };
@@ -36,12 +37,21 @@ export const STATUS_TAGS: ReadonlySet<string> = new Set(["todo", "to-do", "done"
 
 /** Whether a highlight has no topic tag yet and can therefore receive suggestions. */
 export function isUntagged(item: SuggestionItem): boolean {
-  return ![...confirmedTags(item)].some((tag) => !STATUS_TAGS.has(tag));
+  return ![...confirmedTags(item)].some((tag) => !isManualTag(tag));
 }
 
 /** Decisions about topic suggestions; manually linking or unlinking a status tag does not count. */
 export function hasTopicDecisions(item: SuggestionItem): boolean {
-  return Boolean(item.handledTagSuggestions?.some((tag) => !STATUS_TAGS.has(pageKey(tag))));
+  return Boolean(item.handledTagSuggestions?.some((tag) => !isForbiddenSuggestion(tag)));
+}
+
+export { isCatchAllTag, isForbiddenSuggestion, isManualTag };
+
+/** Whether a highlight can receive a suggestion, ignoring old suggestions the AI is no longer allowed to show. */
+export function canReceiveSuggestions(item: SuggestionItem): boolean {
+  if (!liveItem(item) || !isUntagged(item) || hasTopicDecisions(item)) return false;
+  if (pendingTags(item).length) return false;
+  return !(item.suggestedTags || []).some((row) => !row || typeof row.tag !== "string" || !isForbiddenSuggestion(row.tag));
 }
 
 export const MAX_SUGGESTIONS = 2;
@@ -72,7 +82,7 @@ export function pendingTags(item: SuggestionItem): SuggestedTag[] {
   for (const row of item.suggestedTags) {
     if (!row || typeof row.tag !== "string") continue;
     const key = pageKey(row.tag);
-    if (!key || confirmed.has(key) || handled.has(key) || seen.has(key)) continue;
+    if (!key || isForbiddenSuggestion(key) || confirmed.has(key) || handled.has(key) || seen.has(key)) continue;
     seen.add(key);
     out.push({ ...row, tag: key });
   }
@@ -129,6 +139,7 @@ export function establishedTags(items: SuggestionItem[], pages: PageRecord[]): M
 }
 
 export function isSuggestedPage(key: string, items: SuggestionItem[], pages: PageRecord[]): boolean {
+  if (isForbiddenSuggestion(key)) return false;
   const page = pages.find((row) => !row.deleted && row.key === key);
   if (!page?.suggestedTag) return false;
   return !establishedTags(items, pages).has(key);
@@ -155,6 +166,126 @@ export function decodeVector(blob: Uint8Array): Float32Array {
   return normalize(Array.from(bytes, (value) => value * scale));
 }
 
+/** The share of the distance between the vault's average similarity and identical meaning. */
+export const TAG_COHERENCE_MIN = 0.29;
+/** A single note cannot show agreement, so a suggestion based on one note must be a closer match. */
+export const SINGLE_NOTE_TAG_MIN = 0.75;
+
+export type TagCoherence = {
+  tag: string;
+  /** Live notes carrying the tag. */
+  notes: number;
+  /** Those notes with a current embedding. */
+  embedded: number;
+  /** Average similarity between different notes carrying the tag; null with fewer than two embeddings. */
+  within: number | null;
+  /** Average similarity between all different embedded notes in the vault. */
+  baseline: number | null;
+  /** (within - baseline) / (1 - baseline). Near 0 means the tag's notes are no more alike than arbitrary notes. */
+  coherence: number | null;
+  state: "single" | "coherent" | "broad" | "unknown";
+};
+
+/** Mean pairwise cosine similarity in linear time. */
+function meanPairs(vectors: Float32Array[]): number | null {
+  if (vectors.length < 2) return null;
+  const dims = vectors[0].length;
+  const sum = new Float64Array(dims);
+  let diagonal = 0;
+  for (const v of vectors) {
+    let norm = 0;
+    for (let d = 0; d < dims; d++) norm += (v[d] || 0) * (v[d] || 0);
+    const scale = norm > 0 ? 1 / Math.sqrt(norm) : 0;
+    for (let d = 0; d < dims; d++) sum[d] += (v[d] || 0) * scale;
+    if (norm > 0) diagonal += 1;
+  }
+  let squares = 0;
+  for (let d = 0; d < dims; d++) squares += sum[d] * sum[d];
+  return (squares - diagonal) / (vectors.length * (vectors.length - 1));
+}
+
+function relativeCoherence(within: number, baseline: number): number {
+  return (within - baseline) / (1 - baseline);
+}
+
+export type TagAnalysisInput = {
+  items: SuggestionItem[];
+  pages: PageRecord[];
+  vectors: Map<string, Float32Array>;
+  hidden?: Map<string, Set<string>>;
+};
+
+export type TagAnalysis = {
+  baseline: number | null;
+  tags: Map<string, TagCoherence>;
+  /** Tags the AI must not suggest now: personal working tags, catch-all names, and broad or unverified tags. */
+  blocked: Set<string>;
+};
+
+/** Measures every tag against the current vault. Recomputed on each run, so a tag that broadens stops being suggested. */
+export function analyzeTags(input: TagAnalysisInput): TagAnalysis {
+  const items = input.items.filter(liveItem);
+  const liveIds = new Set(items.map((i) => i.id));
+  const pages = input.pages.filter((p) => !p.deleted);
+  const vectors = new Map<string, Float32Array>();
+  for (const item of items) {
+    const v = input.vectors.get(item.id);
+    if (v?.length) vectors.set(item.id, v);
+  }
+  const first = vectors.values().next().value as Float32Array | undefined;
+  const same = (v: Float32Array) => !first || v.length === first.length;
+  const baseline = meanPairs([...vectors.values()].filter(same));
+
+  const tagged = new Map<string, string[]>();
+  for (const item of items) {
+    for (const key of confirmedTags(item)) {
+      if (input.hidden?.get(key)?.has(item.id)) continue;
+      const list = tagged.get(key) || [];
+      list.push(item.id);
+      tagged.set(key, list);
+    }
+  }
+
+  const measure = (tag: string, ids: string[]): TagCoherence => {
+    const values = ids.flatMap((id) => {
+      const v = vectors.get(id);
+      return v && same(v) ? [v] : [];
+    });
+    const within = meanPairs(values);
+    let coherence: number | null = null;
+    let state: TagCoherence["state"];
+    if (ids.length === 1 && values.length === 1) state = "single";
+    else if (within === null) state = "unknown";
+    else if (baseline === null || 1 - baseline < 1e-6) {
+      // Every embedded note in the vault is the same: there is no contrast to measure against.
+      state = "coherent";
+    } else {
+      coherence = relativeCoherence(within, baseline);
+      state = coherence >= TAG_COHERENCE_MIN ? "coherent" : "broad";
+    }
+    // A partially embedded tag may look coherent because some notes are missing. Wait for them.
+    if (state !== "broad" && values.length < ids.length) state = "unknown";
+    return { tag, notes: ids.length, embedded: values.length, within, baseline, coherence, state };
+  };
+
+  const tags = new Map<string, TagCoherence>();
+  for (const [key, ids] of tagged) tags.set(key, measure(key, ids));
+
+  // AI-created tags have no confirmed notes until the reader accepts one; judge the cluster that created them.
+  for (const page of pages) {
+    if (tags.has(page.key) || !page.tagClusters?.length) continue;
+    const ids = [...new Set(page.tagClusters.flatMap((c) => c.members))].filter((id) => liveIds.has(id));
+    if (ids.length) tags.set(page.key, measure(page.key, ids));
+  }
+
+  const blocked = new Set<string>();
+  for (const [key, row] of tags) {
+    if (isForbiddenSuggestion(key) || row.state === "broad" || row.state === "unknown") blocked.add(key);
+  }
+  for (const page of pages) if (isForbiddenSuggestion(page.key)) blocked.add(page.key);
+  return { baseline, tags, blocked };
+}
+
 const rounded = (n: number) => Math.round(n * 10000) / 10000;
 
 type Prototype = { key: string; members: Float32Array[]; memberIds: string[]; center: Float32Array; existing: boolean };
@@ -178,12 +309,7 @@ export type SuggestionPlan = {
 };
 
 /** Pure and deterministic: same notes, pages and vectors give the same suggestions. */
-export function planSuggestions(input: {
-  items: SuggestionItem[];
-  pages: PageRecord[];
-  vectors: Map<string, Float32Array>;
-  hidden?: Map<string, Set<string>>;
-}): SuggestionPlan {
+export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
   const items = input.items.filter(liveItem).sort((a, b) => cmp(a.id, b.id));
   const pages = input.pages.filter((p) => !p.deleted).sort((a, b) => cmp(a.key, b.key));
   const pageByKey = new Map(pages.map((p) => [p.key, p]));
@@ -194,13 +320,15 @@ export function planSuggestions(input: {
   }
 
   const established = establishedTags(items, pages);
+  const analysis = analyzeTags({ ...input, items, pages });
+  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key);
   const members = new Map<string, Float32Array[]>();
   const memberIds = new Map<string, string[]>();
   for (const item of items) {
     const v = vectors.get(item.id);
     if (!v) continue;
     for (const key of confirmedTags(item)) {
-      if (STATUS_TAGS.has(key)) continue;
+      if (forbidden(key)) continue;
       if (input.hidden?.get(key)?.has(item.id)) continue;
       const list = members.get(key) || [];
       list.push(v);
@@ -216,8 +344,16 @@ export function planSuggestions(input: {
   }
   // Stored clusters keep their original name and can collect later highlights without another AI call.
   for (const page of pages) {
-    if (STATUS_TAGS.has(page.key)) continue;
+    if (forbidden(page.key)) continue;
     for (const cluster of page.tagClusters || []) {
+      // A stored cluster must not bring back a broad group under a more specific tag.
+      const clusterVectors = cluster.members.flatMap((id) => {
+        const v = vectors.get(id);
+        return v ? [v] : [];
+      });
+      const within = meanPairs(clusterVectors);
+      const base = analysis.baseline;
+      if (within !== null && base !== null && 1 - base >= 1e-6 && relativeCoherence(within, base) < TAG_COHERENCE_MIN) continue;
       const center = decodeVector(fromBase64(cluster.centroid));
       if (center.length) prototypes.push({ key: page.key, members: [], memberIds: cluster.members, center, existing: established.has(page.key) });
     }
@@ -229,11 +365,12 @@ export function planSuggestions(input: {
     const v = vectors.get(item.id);
     if (!v || !isUntagged(item)) continue;
     // Once attached, suggestions stay put. Confirming or removing them never causes a stream of replacements.
-    if (pendingTags(item).length || hasTopicDecisions(item) || item.suggestedTags?.length) continue;
+    if (!canReceiveSuggestions(item)) continue;
 
     const best = new Map<string, { score: number; existing: boolean }>();
     for (const p of prototypes) {
       const score = similarity(v, p);
+      if (analysis.tags.get(p.key)?.state === "single" && score < SINGLE_NOTE_TAG_MIN) continue;
       const was = best.get(p.key);
       if (!was || score > was.score) best.set(p.key, { score, existing: p.existing || Boolean(was?.existing) });
     }
@@ -265,6 +402,64 @@ export function planSuggestions(input: {
     }
   }
 
+  // A coherent tag must not spread through loose suggestions. Strongest matches go first;
+  // a new suggestion is kept only while the tag's notes and its pending suggestions still share a subject.
+  type Group = { ids: Set<string>; sum: Float64Array; squares: number };
+  const groupsByTag = new Map<string, Group>();
+  const unit = (v: Float32Array) => normalize(v);
+  const addToGroup = (g: Group, id: string) => {
+    const v = unit(vectors.get(id)!);
+    g.ids.add(id);
+    for (let d = 0; d < v.length; d++) {
+      g.squares += 2 * g.sum[d] * v[d] + v[d] * v[d];
+      g.sum[d] += v[d];
+    }
+  };
+  const groupFor = (tag: string): Group => {
+    let g = groupsByTag.get(tag);
+    if (g) return g;
+    const dims = vectors.values().next().value?.length || 0;
+    g = { ids: new Set(), sum: new Float64Array(dims), squares: 0 };
+    let seed = memberIds.get(tag) || [];
+    if (!seed.length) seed = pages.filter((p) => p.key === tag).flatMap((p) => (p.tagClusters || []).flatMap((c) => c.members));
+    for (const id of seed) if (vectors.get(id)?.length === dims && !g.ids.has(id)) addToGroup(g, id);
+    for (const item of items) {
+      if (vectors.get(item.id)?.length === dims && !g.ids.has(item.id) && pendingTags(item).some((s) => s.tag === tag)) addToGroup(g, item.id);
+    }
+    groupsByTag.set(tag, g);
+    return g;
+  };
+  const candidates = [...assignments].flatMap(([id, rows]) => rows.map((row) => ({ id, ...row })))
+    .sort((a, b) => b.score - a.score || cmp(a.id, b.id) || cmp(a.tag, b.tag));
+  const rejectedAssignments = new Set<string>();
+  const base = analysis.baseline;
+  for (const c of candidates) {
+    if (base === null || 1 - base < 1e-6) continue;
+    const g = groupFor(c.tag);
+    const v = unit(vectors.get(c.id)!);
+    if (g.ids.has(c.id) || !g.ids.size || v.length !== g.sum.length) continue;
+    let cross = 0;
+    for (let d = 0; d < v.length; d++) cross += g.sum[d] * v[d];
+    const n = g.ids.size + 1;
+    const within = (g.squares + 2 * cross + dot(v, v) - n) / (n * (n - 1));
+    if (relativeCoherence(within, base) >= TAG_COHERENCE_MIN) addToGroup(g, c.id);
+    else rejectedAssignments.add(c.id + "|" + c.tag);
+  }
+  if (rejectedAssignments.size) {
+    const unmatchedIds = new Set(unmatched.map((i) => i.id));
+    for (const item of items) {
+      const rows = assignments.get(item.id);
+      if (!rows) continue;
+      const kept = rows.filter((row) => !rejectedAssignments.has(item.id + "|" + row.tag));
+      if (kept.length) assignments.set(item.id, kept);
+      else {
+        assignments.delete(item.id);
+        if (!unmatchedIds.has(item.id)) unmatched.push(item);
+      }
+    }
+    unmatched.sort((a, b) => cmp(a.id, b.id));
+  }
+
   // Leader clustering in a fixed order. Every member must also fit the cluster's seed to avoid drifting chains.
   const groups: { ids: string[]; sum: Float32Array; seed: Float32Array; center: Float32Array }[] = [];
   for (const item of unmatched) {
@@ -284,7 +479,12 @@ export function planSuggestions(input: {
       g.center = normalize(g.sum);
     }
   }
-  const clusters = groups.filter((g) => g.ids.length >= CLUSTER_SIZE).map((g) => g.ids)
+  const clusters = groups.filter((g) => {
+    if (g.ids.length < CLUSTER_SIZE) return false;
+    const within = meanPairs(g.ids.map((id) => vectors.get(id)!));
+    const base = analysis.baseline;
+    return within === null || base === null || 1 - base < 1e-6 || relativeCoherence(within, base) >= TAG_COHERENCE_MIN;
+  }).map((g) => g.ids)
     .sort((a, b) => b.length - a.length || cmp(a[0], b[0]));
   return { assignments, clusters };
 }
