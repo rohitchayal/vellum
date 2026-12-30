@@ -560,6 +560,9 @@ export async function nameTagCluster(input: import("./tagSuggestions").ClusterNa
     "Never create, reuse, or suggest catch-all names, in any language, including general, misc, miscellaneous, ideas, idea, notes, note, life, thoughts, other, random, various, uncategorized, or combinations of these.",
     "Never create, reuse, or suggest the reader's personal working tags reels, reel, todo, to-do, done, question, idea1, or variants of them. Only the reader adds those tags.",
     "Never create, reuse, or suggest a tag that names a source in the supplied sources: no book or article title, subtitle, shortened title, author name, first name, surname, or a combination of these. Name the specific idea shared by the highlights, one that could connect ideas across different books. A real topic remains allowed when it only shares a word with a title, for example money from The Psychology of Money.",
+    ...(input.splitFrom ? [
+      "This group is one part of the tag named in splitFrom. Give it a narrower, distinct name that describes only this group's idea. Do not return splitFrom or a synonym or variant of it, and distinguish it from the sibling names in splitSiblings.",
+    ] : []),
     "Also return alternative: a different specific idea-based topic, either an existing tag or a new one, under the same rules, for use if the first answer is rejected. Return alternative: null if no other specific topic fits.",
     "If the highlights share no specific, meaningful subject, or no specific topic name fits, return name: null and existing: null.",
     'Return only JSON: {"name": string | null, "existing": string | null, "alternative": string | null}.',

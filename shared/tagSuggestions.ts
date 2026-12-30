@@ -218,6 +218,7 @@ export type TagAnalysisInput = {
   vectors: Map<string, Float32Array>;
   hidden?: Map<string, Set<string>>;
   isSource?: (tag: string) => boolean;
+  splitParents?: Set<string>;
 };
 
 export type TagAnalysis = {
@@ -293,6 +294,7 @@ export function analyzeTags(input: TagAnalysisInput): TagAnalysis {
       if (s && typeof s.tag === "string" && input.isSource(s.tag)) blocked.add(pageKey(s.tag));
     }
   }
+  for (const tag of input.splitParents || []) blocked.add(tag);
   return { baseline, tags, blocked };
 }
 
@@ -331,7 +333,7 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
 
   const established = establishedTags(items, pages);
   const analysis = analyzeTags({ ...input, items, pages });
-  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key) || Boolean(input.isSource?.(key));
+  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key) || Boolean(input.isSource?.(key)) || Boolean(input.splitParents?.has(key));
   const members = new Map<string, Float32Array[]>();
   const memberIds = new Map<string, string[]>();
   for (const item of items) {
