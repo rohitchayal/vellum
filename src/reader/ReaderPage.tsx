@@ -980,7 +980,8 @@ export function ReaderPage({
     const current = { ...chunk.current };
     if (current.spineIndex !== spineIndexRef.current) return;
     const notes = [...controller.notes.values()].filter((n) => !n.deleted && n.spineIndex === current.spineIndex);
-    if (!notes.some(hasUnderlineCrossingColumn)) return;
+    // Also run for saved underlines that may continue onto the next page, or sit low under the last line.
+    if (!notes.length) return;
     repairRunning.current = true;
     let hidden: HTMLIFrameElement | null = null;
     try {
