@@ -20,6 +20,15 @@ describe("iPad reader panels", () => {
     for (const mode of ["menu", "open", "ask"] as const)
       expect(ipadPopupPanel({ ...base, ipad: false, mode })).toBe("other");
   });
+  it("opens the full note card immediately on iPad and iPhone without adding a small comment prompt", () => {
+    const reader = readFileSync("src/reader/ReaderPage.tsx", "utf8");
+    const start = reader.indexOf("async function saveToVault()");
+    const save = reader.slice(start, reader.indexOf("// Track text selection inside any Ask", start));
+    expect(save.match(/setNoteOpen\(true\)/g)?.length).toBe(2);
+    expect(save).not.toContain("setNoteOpen(false)");
+    expect(reader).not.toContain('data-testid="add-comment"');
+    expect(reader).toContain('ipadPanel !== "saved"');
+  });
   it("uses a solid background for reader popovers", () => {
     const css = readFileSync("src/app.css", "utf8");
     const rule = css.match(/\.pop:not\(\.menu\):not\(\.note-sheet\)\s*\{([^}]*)\}/)?.[1];

@@ -356,6 +356,10 @@ export function rememberNoteInk(id: string, block: NoteInk) {
   writeRecovery(recovery);
 }
 
+export function hasPendingNoteInk(id: string): boolean {
+  return [...(unsaved.get(id) || []), ...(readRecovery()[id] || [])].some((block) => block.strokes.length > 0);
+}
+
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 function retryLater() {
   if (retryTimer) return;
