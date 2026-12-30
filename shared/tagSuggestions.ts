@@ -27,6 +27,10 @@ export type SuggestionItem = {
   purged?: boolean;
   createdAt?: number;
   updatedAt?: number;
+  sourceTitle?: string;
+  sourceAuthor?: string;
+  sourceKind?: string;
+  work?: string;
   suggestedTags?: SuggestedTag[];
   /** User-owned: suggestions already confirmed or removed, and tags explicitly unlinked. Never written by the worker. */
   handledTagSuggestions?: string[];
@@ -213,6 +217,7 @@ export type TagAnalysisInput = {
   pages: PageRecord[];
   vectors: Map<string, Float32Array>;
   hidden?: Map<string, Set<string>>;
+  isSource?: (tag: string) => boolean;
 };
 
 export type TagAnalysis = {
@@ -280,9 +285,14 @@ export function analyzeTags(input: TagAnalysisInput): TagAnalysis {
 
   const blocked = new Set<string>();
   for (const [key, row] of tags) {
-    if (isForbiddenSuggestion(key) || row.state === "broad" || row.state === "unknown") blocked.add(key);
+    if (isForbiddenSuggestion(key) || input.isSource?.(key) || row.state === "broad" || row.state === "unknown") blocked.add(key);
   }
-  for (const page of pages) if (isForbiddenSuggestion(page.key)) blocked.add(page.key);
+  for (const page of pages) if (isForbiddenSuggestion(page.key) || input.isSource?.(page.key)) blocked.add(page.key);
+  if (input.isSource) {
+    for (const item of items) for (const s of item.suggestedTags || []) {
+      if (s && typeof s.tag === "string" && input.isSource(s.tag)) blocked.add(pageKey(s.tag));
+    }
+  }
   return { baseline, tags, blocked };
 }
 
@@ -321,7 +331,7 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
 
   const established = establishedTags(items, pages);
   const analysis = analyzeTags({ ...input, items, pages });
-  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key);
+  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key) || Boolean(input.isSource?.(key));
   const members = new Map<string, Float32Array[]>();
   const memberIds = new Map<string, string[]>();
   for (const item of items) {

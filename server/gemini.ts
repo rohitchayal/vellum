@@ -559,24 +559,27 @@ export async function nameTagCluster(input: import("./tagSuggestions").ClusterNa
     "Otherwise propose one short, specific topic hashtag of one to three lowercase words joined by hyphens, at most 40 characters. Use the language of the highlights.",
     "Never create, reuse, or suggest catch-all names, in any language, including general, misc, miscellaneous, ideas, idea, notes, note, life, thoughts, other, random, various, uncategorized, or combinations of these.",
     "Never create, reuse, or suggest the reader's personal working tags reels, reel, todo, to-do, done, question, idea1, or variants of them. Only the reader adds those tags.",
+    "Never create, reuse, or suggest a tag that names a source in the supplied sources: no book or article title, subtitle, shortened title, author name, first name, surname, or a combination of these. Name the specific idea shared by the highlights, one that could connect ideas across different books. A real topic remains allowed when it only shares a word with a title, for example money from The Psychology of Money.",
+    "Also return alternative: a different specific idea-based topic, either an existing tag or a new one, under the same rules, for use if the first answer is rejected. Return alternative: null if no other specific topic fits.",
     "If the highlights share no specific, meaningful subject, or no specific topic name fits, return name: null and existing: null.",
-    'Return only JSON: {"name": string | null, "existing": string | null}.',
+    'Return only JSON: {"name": string | null, "existing": string | null, "alternative": string | null}.',
   ].join(" ");
   const prompt = JSON.stringify(input);
   const started = Date.now();
   const response = await callGemini(route, "generateContent", key, {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: "user", parts: [{ text: prompt }] }],
-  }, 0, 200, { responseMimeType: "application/json" });
+  }, 0, 300, { responseMimeType: "application/json" });
   if (!response.ok) throw new Error("HTTP " + response.status);
   const json = await response.json() as GeminiChunk;
   log("tag-cluster", route.model, estimateTokens(system + prompt), { ...usageOf(json.usageMetadata), totalMs: Date.now() - started });
   const raw = textOf(json);
   const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("Invalid cluster name");
-  const parsed = JSON.parse(raw.slice(start, end + 1)) as { name?: unknown; existing?: unknown };
+  const parsed = JSON.parse(raw.slice(start, end + 1)) as { name?: unknown; existing?: unknown; alternative?: unknown };
   return {
     name: typeof parsed.name === "string" ? parsed.name : null,
     existing: typeof parsed.existing === "string" ? parsed.existing : null,
+    ...(typeof parsed.alternative === "string" ? { alternative: parsed.alternative } : {}),
   };
 }
