@@ -4,6 +4,7 @@ import type { VectorStore } from "./meaning";
 import { apiKey, nameTagCluster } from "./gemini";
 import { librarySources, sourceTagIndex, type LibraryBook, type TagSource } from "../shared/sourceTags";
 import { tagsOf } from "../shared/vault";
+import { tagFeedback, timeKey, type FeedbackTimes } from "../shared/tagFeedback";
 import { findSplit, neverSplit, splitMembers, type SplitCandidate, type SplitRecord } from "../shared/tagSplits";
 import { linksOf } from "../shared/links";
 import { documentText, meaningBody } from "../shared/meaning";
@@ -11,7 +12,7 @@ import { diffFields, materialize, type Change, type Fields, type Kind } from "..
 import { pageId, pageKey, allPages, type PageRecord } from "../shared/tagPages";
 import {
   centroid, cleanTag, clusterPage, confirmedTags, decodeVector, dot, establishedTags,
-  analyzeTags, canReceiveSuggestions, isForbiddenSuggestion, liveItem, MAX_SUGGESTIONS, TAG_COHERENCE_MIN,
+  analyzeTags, canReceiveSuggestions, isForbiddenSuggestion, liveItem, EXISTING_TAG_MIN, MAX_SUGGESTIONS, TAG_COHERENCE_MIN,
   makeCluster, pendingTags, planSuggestions, sameTag,
   type SuggestionItem, type SuggestedTag,
 } from "../shared/tagSuggestions";
@@ -24,7 +25,7 @@ const DELAY_MS = 4000;
 const PER_RUN = 10;
 const DAILY_LIMIT = 40;
 
-type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array>; sources: TagSource[]; isSource: (tag: string) => boolean; splitParents: Set<string> };
+type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array>; sources: TagSource[]; isSource: (tag: string) => boolean; splitParents: Set<string>; feedbackTimes: FeedbackTimes };
 
 /**
  * One server worker proposes hashtags for every device. Matching only reads stored vectors.
@@ -64,10 +65,27 @@ export class TagSuggestionWorker {
     const pages: PageRecord[] = [];
     const books = new Map<string, string>();
     const library: LibraryBook[] = [];
+    const feedbackTimes: FeedbackTimes = new Map();
     for (const row of rows) {
-      const value = materialize<Record<string, unknown>>(row.id, JSON.parse(row.f) as Fields);
-      if (row.kind === "highlight") items.push(value as SuggestionItem);
-      else if (row.kind === "page") pages.push(value as PageRecord);
+      const fields = JSON.parse(row.f) as Fields;
+      const value = materialize<Record<string, unknown>>(row.id, fields);
+      if (row.kind === "highlight") {
+        items.push(value as SuggestionItem);
+        const item = value as SuggestionItem;
+        const handledTime = fields.handledTagSuggestions?.[1] || 0;
+        const handled = new Set((Array.isArray(item.handledTagSuggestions) ? item.handledTagSuggestions : [])
+          .filter((t) => typeof t === "string").map(pageKey));
+        for (const tag of handled) feedbackTimes.set(timeKey(row.id, "note", tag), handledTime);
+        const writtenTime = Math.max(0, ...["note", "text", "tags", "ink", "voice", "aiClips"].map((k) => fields[k]?.[1] || 0));
+        for (const tag of confirmedTags(item)) {
+          feedbackTimes.set(timeKey(row.id, "note", "positive:" + tag), handled.has(tag) && handledTime ? handledTime : writtenTime);
+        }
+      }
+      else if (row.kind === "page") {
+        const page = value as PageRecord;
+        pages.push(page);
+        feedbackTimes.set(timeKey(row.id, "page", page.key), fields.dismissed?.[1] || 0);
+      }
       else {
         books.set(row.id, String(value.title || ""));
         library.push(value as LibraryBook);
@@ -92,7 +110,7 @@ export class TagSuggestionWorker {
     }
     const sources = librarySources(library, items);
     const splitParents = new Set(Object.entries(this.splits()).filter(([, r]) => r.status === "done").map(([tag]) => tag));
-    return { items, pages, vectors, sources, isSource: sourceTagIndex(sources), splitParents };
+    return { items, pages, vectors, sources, isSource: sourceTagIndex(sources), splitParents, feedbackTimes };
   }
 
   private plan(state: Snapshot) {
@@ -125,12 +143,14 @@ export class TagSuggestionWorker {
     const changes: Change[] = [];
     const byId = new Map(now.items.map((item) => [item.id, item]));
     const analysis = this.analyze(now);
+    const feedback = tagFeedback({ ...now, baseline: analysis.baseline });
     for (const [id, suggestions] of assignments) {
       const item = byId.get(id);
       if (!this.eligible(item)) continue;
       const handled = new Set((item.handledTagSuggestions || []).map(pageKey));
       const allowed = suggestions.filter((s) => !isForbiddenSuggestion(s.tag) && !analysis.blocked.has(s.tag) &&
-        !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)));
+        !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)) &&
+        !(feedback.penalty(id, s.tag) > 0 && s.score < EXISTING_TAG_MIN + feedback.penalty(id, s.tag)));
       if (!allowed.length) continue;
       // Only the suggestion field: comments, text and the reader's edit time are never written here.
       changes.push(this.change("highlight", id, { id, suggestedTags: item.suggestedTags }, { id, suggestedTags: allowed }));
@@ -345,6 +365,7 @@ export class TagSuggestionWorker {
       const current = new Set(splitMembers(state.items, state.pages).get(parent) || []);
       const byId = new Map(state.items.map((item) => [item.id, item]));
       const parentPage = state.pages.find((p) => !p.deleted && p.key === parent);
+      const feedback = tagFeedback({ ...state, baseline: this.analyze(state).baseline });
       const rejected = (item: SuggestionItem, tag: string) =>
         (item.handledTagSuggestions || []).some((t) => pageKey(t) === tag) ||
         state.pages.some((p) => !p.deleted && p.key === tag && (p.dismissed?.includes(item.id) || p.hidden?.includes(item.id)));
@@ -374,6 +395,8 @@ export class TagSuggestionWorker {
           const rest = pending.filter((s) => s.tag !== parent);
           if (rest.length >= MAX_SUGGESTIONS) continue;
           const score = Math.round(dot(state.vectors.get(id)!, center) * 10000) / 10000;
+          const penalty = feedback.penalty(id, group.tag);
+          if (penalty > 0 && score < EXISTING_TAG_MIN + penalty) continue;
           const next = [{ tag: group.tag, score }, ...rest];
           changes.push(this.change("highlight", id, { id, suggestedTags: item.suggestedTags }, { id, suggestedTags: next }));
           changedItems.set(id, { ...item, suggestedTags: next });
@@ -619,6 +642,23 @@ export class TagSuggestionWorker {
 
       const vectorMembers = members.filter((m) => state.vectors.has(m));
       if (!vectorMembers.length) continue;
+      const namingFeedback = tagFeedback({ ...state, baseline: current.baseline });
+      const namingCenter = centroid(vectorMembers.map((m) => state.vectors.get(m)!));
+      const discouraged = usable.filter((m) => {
+        const penalty = namingFeedback.penalty(m, chosen);
+        return penalty > 0 && dot(state.vectors.get(m)!, namingCenter) < EXISTING_TAG_MIN + penalty;
+      });
+      if (discouraged.length) {
+        // Remember this naming attempt so rejected members do not cause repeated AI calls.
+        this.vectors.setMeta("tag-declined-clusters", JSON.stringify([...this.declined(), discouraged].slice(-500)));
+        const rejectedIds = new Set(discouraged);
+        for (let i = usable.length - 1; i >= 0; i--) if (rejectedIds.has(usable[i])) usable.splice(i, 1);
+        if (!usable.length) {
+          decline();
+          continue;
+        }
+      }
+
       const stored = makeCluster(id, vectorMembers, state.vectors);
       let page = clusterPage(state.pages, chosen, stored, Date.now());
       const existingPage = state.pages.find((p) => p.id === pageId(chosen));

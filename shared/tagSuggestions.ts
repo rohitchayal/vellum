@@ -7,6 +7,7 @@ import { pageKey, pageId, newPage, type PageRecord } from "./tagPages";
 import { isOneField, tagsOf, writing } from "./vault";
 import { linksOf } from "./links";
 import { isCatchAllTag, isForbiddenSuggestion, isManualTag } from "./tagPolicy";
+import { tagFeedback, type FeedbackTimes } from "./tagFeedback";
 
 export type SuggestedTag = { tag: string; score: number };
 export type TagCluster = { id: string; centroid: string; members: string[] };
@@ -219,6 +220,7 @@ export type TagAnalysisInput = {
   hidden?: Map<string, Set<string>>;
   isSource?: (tag: string) => boolean;
   splitParents?: Set<string>;
+  feedbackTimes?: FeedbackTimes;
 };
 
 export type TagAnalysis = {
@@ -371,6 +373,7 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
     }
   }
 
+  const feedback = tagFeedback({ ...input, items, pages, vectors, baseline: analysis.baseline });
   const assignments = new Map<string, SuggestedTag[]>();
   const unmatched: SuggestionItem[] = [];
   for (const item of items) {
@@ -391,6 +394,14 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
       const page = pageByKey.get(key);
       const blocked = Boolean(page?.dismissed?.includes(item.id) || item.handledTagSuggestions?.includes(key));
       if (blocked && row.score >= EXISTING_TAG_MIN) rejectedClose = true;
+      if (!blocked && row.score >= EXISTING_TAG_MIN) {
+        const penalty = feedback.penalty(item.id, key);
+        const minimum = analysis.tags.get(key)?.state === "single" ? SINGLE_NOTE_TAG_MIN : EXISTING_TAG_MIN;
+        if (penalty > 0 && row.score < minimum + penalty) {
+          rejectedClose = true;
+          return false;
+        }
+      }
       return !blocked && row.score >= EXISTING_TAG_MIN;
     }).sort((a, b) => rounded(b[1].score) - rounded(a[1].score) || Number(b[1].existing) - Number(a[1].existing) || cmp(a[0], b[0]));
 
