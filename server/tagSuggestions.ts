@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import type { Store } from "./store";
 import type { VectorStore } from "./meaning";
 import { apiKey, nameTagCluster } from "./gemini";
+import { embedDocuments } from "./meaning";
 import { librarySources, sourceTagIndex, type LibraryBook, type TagSource } from "../shared/sourceTags";
 import { tagsOf } from "../shared/vault";
 import { tagFeedback, timeKey, type FeedbackTimes } from "../shared/tagFeedback";
 import { findSplit, neverSplit, splitMembers, type SplitCandidate, type SplitRecord } from "../shared/tagSplits";
 import { linksOf } from "../shared/links";
-import { documentText, meaningBody } from "../shared/meaning";
+import { documentText, meaningBody, quantize } from "../shared/meaning";
+import { ideaText, bookExcess } from "../shared/ideaText";
 import { diffFields, materialize, type Change, type Fields, type Kind } from "../shared/sync";
 import { pageId, pageKey, allPages, type PageRecord } from "../shared/tagPages";
 import {
@@ -17,15 +19,15 @@ import {
   type SuggestionItem, type SuggestedTag,
 } from "../shared/tagSuggestions";
 
-export type ClusterNameRequest = { notes: string[]; existing: { tag: string; examples: string[] }[]; sources?: TagSource[]; splitFrom?: string; splitSiblings?: string[] };
-export type ClusterName = { name: string | null; existing?: string | null; alternative?: string | null };
+export type ClusterNameRequest = { notes: string[]; noteIds?: string[]; existing: { tag: string; examples: string[] }[]; sources?: TagSource[]; splitFrom?: string; splitSiblings?: string[]; reviewTag?: string };
+export type ClusterName = { name: string | null; existing?: string | null; alternative?: string | null; fits?: number[] | null };
 export type ClusterNamer = (input: ClusterNameRequest) => Promise<ClusterName>;
 
 const DELAY_MS = 4000;
 const PER_RUN = 10;
 const DAILY_LIMIT = 40;
 
-type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array>; sources: TagSource[]; isSource: (tag: string) => boolean; splitParents: Set<string>; feedbackTimes: FeedbackTimes };
+type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array>; sources: TagSource[]; isSource: (tag: string) => boolean; splitParents: Set<string>; feedbackTimes: FeedbackTimes; ideaBooks?: Map<string, string>; ideaExcess?: Map<string, number>; ideaReady?: boolean; ideaVectors?: Map<string, Float32Array> };
 
 /**
  * One server worker proposes hashtags for every device. Matching only reads stored vectors.
@@ -57,6 +59,154 @@ export class TagSuggestionWorker {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+  }
+
+
+  private ideaHash(text: string) {
+    return createHash("sha256").update("idea-v1:" + text).digest("hex").slice(0, 24);
+  }
+
+  private ideaSource(item: SuggestionItem, books: Map<string, string>, authors: Map<string, string>) {
+    const bookId = String(item.bookId || "");
+    return { title: books.get(bookId) || String(item.sourceTitle || ""), author: authors.get(bookId) || String(item.sourceAuthor || "") };
+  }
+
+  private ideaComplete(items: SuggestionItem[], books: Map<string, string>, authors: Map<string, string>) {
+    const stored = this.vectors.ideaRows();
+    if (!stored.size) return false;
+    for (const item of items) {
+      if (item.deleted || item.purged) continue;
+      const text = ideaText(item, this.ideaSource(item, books, authors));
+      if (!text) continue;
+      const row = stored.get(item.id);
+      if (!row || row.h !== this.ideaHash(text)) return false;
+    }
+    return true;
+  }
+
+  /** One-time, resumable: embed the idea text of notes that do not have a current idea vector. Search vectors are not touched. */
+  async fillIdeaVectors(): Promise<number> {
+    const key = apiKey();
+    if (!key) return 0;
+    const state = this.snapshot();
+    const books = new Map<string, string>();
+    const authors = new Map<string, string>();
+    for (const row of this.store.db.prepare("SELECT id, f FROM records WHERE kind = 'book'").all() as { id: string; f: string }[]) {
+      const value = materialize<LibraryBook & { author?: string }>(row.id, JSON.parse(row.f) as Fields);
+      books.set(row.id, String(value.title || ""));
+      authors.set(row.id, String(value.author || ""));
+    }
+    const stored = this.vectors.ideaRows();
+    const missing: { id: string; text: string; h: string }[] = [];
+    for (const item of state.items) {
+      if (item.deleted || item.purged) continue;
+      const text = ideaText(item, this.ideaSource(item, books, authors));
+      if (!text) continue;
+      const h = this.ideaHash(text);
+      const row = stored.get(item.id);
+      if (!row || row.h !== h) missing.push({ id: item.id, text, h });
+    }
+    let calls = 0;
+    for (let i = 0; i < missing.length; i += 32) {
+      const slice = missing.slice(i, i + 32);
+      const result = await embedDocuments(slice.map((row) => row.text), key);
+      calls++;
+      if ("error" in result) break;
+      this.vectors.putIdea(slice.map((row, n) => ({ id: row.id, h: row.h, v: quantize(result.vectors[n]) })));
+    }
+    return calls;
+  }
+
+
+  private fitMap(): Record<string, string[]> {
+    try { return JSON.parse(this.vectors.meta("tag-idea-fits") || "{}") as Record<string, string[]>; }
+    catch { return {}; }
+  }
+
+  private rememberFits(tag: string, ids: string[]) {
+    const map = this.fitMap();
+    map[pageKey(tag)] = [...new Set([...(map[pageKey(tag)] || []), ...ids])];
+    this.vectors.setMeta("tag-idea-fits", JSON.stringify(map));
+  }
+
+  private withdrawnPairs(): Set<string> {
+    try { return new Set(JSON.parse(this.vectors.meta("tag-idea-withdrawn") || "[]") as string[]); }
+    catch { return new Set(); }
+  }
+
+
+  private fitsExisting(state: Snapshot, id: string, tag: string): boolean {
+    const vectors = state.ideaVectors || state.vectors;
+    const fitted = (this.fitMap()[tag] || []).filter((member) => member !== id && vectors.has(member));
+    const v = vectors.get(id);
+    if (!v || !fitted.length) return false;
+    const scores = fitted.map((member) => dot(v, vectors.get(member)!)).sort((a, b) => b - a);
+    const top = scores.length > 1 ? (scores[0] + scores[1]) / 2 : scores[0];
+    const books = new Set(fitted.map((member) => state.ideaBooks?.get(member)).filter((book) => book && book !== "inbox"));
+    const mine = state.ideaBooks?.get(id);
+    const need = books.size === 1 && mine && books.has(mine) ? 0.70 : 0.66;
+    return top >= need;
+  }
+
+  private reviewedTags(): Set<string> {
+    try { return new Set(JSON.parse(this.vectors.meta("tag-idea-reviewed") || "[]") as string[]); }
+    catch { return new Set(); }
+  }
+
+  private async reviewPendingFits(namer: ClusterNamer, state: Snapshot) {
+    const reviewed = this.reviewedTags();
+    const byTag = new Map<string, string[]>();
+    for (const item of state.items) {
+      if (!liveItem(item)) continue;
+      for (const suggestion of pendingTags(item)) {
+        const list = byTag.get(suggestion.tag) || [];
+        list.push(item.id);
+        byTag.set(suggestion.tag, list);
+      }
+    }
+    for (const [tag, ids] of [...byTag].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
+      if (reviewed.has(tag)) continue;
+      if (!this.budget()) return;
+      const byId = new Map(state.items.map((item) => [item.id, item]));
+      const shown = ids.slice(0, 12);
+      const request: ClusterNameRequest = {
+        reviewTag: tag,
+        notes: shown.map((id, index) => {
+          const item = byId.get(id)!;
+          const comment = [item.note, item.ink?.text, item.voice?.transcript].filter((part) => typeof part === "string" && part.trim()).join(" ").slice(0, 400);
+          const quote = String(item.text || item.excerpt || "").slice(0, 400);
+          return index + ". comment: " + (comment || "(none)") + " | passage: " + quote;
+        }),
+        noteIds: shown,
+        existing: [{ tag, examples: [] }],
+        sources: state.sources,
+      };
+      let answer: ClusterName;
+      try { answer = await namer(request); }
+      catch { return; }
+      const fitIds = Array.isArray(answer.fits)
+        ? answer.fits.map((index) => shown[index]).filter((id): id is string => Boolean(id))
+        : [];
+      const map = this.fitMap();
+      map[tag] = fitIds;
+      this.vectors.setMeta("tag-idea-fits", JSON.stringify(map));
+      reviewed.add(tag);
+      this.vectors.setMeta("tag-idea-reviewed", JSON.stringify([...reviewed]));
+    }
+  }
+
+
+  private titleOnly(item: SuggestionItem, books: Map<string, string>): boolean {
+    const comment = [item.note, item.ink?.text, item.voice?.transcript].filter((part) => typeof part === "string").join(" ").replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, " ").trim();
+    if (comment.replace(/[^\p{L}\p{N}]+/gu, "").length >= 3) return false;
+    const text = String(item.text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!text || text.length > 120) return false;
+    const titles = [...books.values(), ...[...books.keys()].map(() => "")];
+    for (const title of books.values()) {
+      const t = String(title || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (t && (text === t || t.startsWith(text) || text.startsWith(t))) return true;
+    }
+    return false;
   }
 
   private snapshot(): Snapshot {
@@ -108,14 +258,39 @@ export class TagSuggestionWorker {
       const v = decodeVector(new Uint8Array(row.v));
       if (v.length) vectors.set(row.id, v);
     }
+    const ideaBooks = new Map<string, string>();
+    const authors = new Map<string, string>();
+    for (const book of library) {
+      authors.set(book.id, String((book as LibraryBook & { author?: string }).author || ""));
+    }
+    for (const item of items) if (!item.deleted && !item.purged) ideaBooks.set(item.id, String(item.bookId || ""));
+    const ideaReady = this.ideaComplete(items, books, authors);
+    const ideaVectors = new Map<string, Float32Array>();
+    if (ideaReady) {
+      const storedIdea = this.vectors.ideaRows();
+      for (const item of items) {
+        if (item.deleted || item.purged) continue;
+        const title = books.get(String(item.bookId || "")) || String(item.sourceTitle || "");
+        const text = ideaText(item, { title, author: authors.get(String(item.bookId || "")) || item.sourceAuthor || "" });
+        if (!text) continue;
+        const row = storedIdea.get(item.id);
+        if (!row) continue;
+        const hash = createHash("sha256").update("idea-v1:" + text).digest("hex").slice(0, 24);
+        if (row.h !== hash) continue;
+        const v = decodeVector(row.v);
+        if (v.length && !this.titleOnly(item, books)) ideaVectors.set(item.id, v);
+      }
+    }
+    const ideaExcess = ideaReady ? bookExcess(ideaVectors, ideaBooks) : undefined;
+
     const sources = librarySources(library, items);
     const splitParents = new Set(Object.entries(this.splits()).filter(([, r]) => r.status === "done").map(([tag]) => tag));
-    return { items, pages, vectors, sources, isSource: sourceTagIndex(sources), splitParents, feedbackTimes };
+    return { items, pages, vectors, sources, isSource: sourceTagIndex(sources), splitParents, feedbackTimes, ideaBooks: ideaReady ? ideaBooks : undefined, ideaExcess, ideaReady, ideaVectors: ideaReady ? ideaVectors : undefined };
   }
 
   private plan(state: Snapshot) {
     const hidden = new Map(state.pages.filter((p) => !p.deleted).map((p) => [p.key, new Set(p.hidden || [])]));
-    return planSuggestions({ ...state, hidden });
+    return planSuggestions({ ...state, vectors: state.ideaVectors || state.vectors, hidden, ideaBooks: state.ideaBooks, ideaExcess: state.ideaExcess });
   }
 
   private change(kind: Kind, id: string, before: object | undefined, after: object): Change {
@@ -148,7 +323,11 @@ export class TagSuggestionWorker {
       const item = byId.get(id);
       if (!this.eligible(item)) continue;
       const handled = new Set((item.handledTagSuggestions || []).map(pageKey));
-      const allowed = suggestions.filter((s) => !isForbiddenSuggestion(s.tag) && !analysis.blocked.has(s.tag) &&
+      const blockedPairs = this.withdrawnPairs();
+      const fitMap = this.fitMap();
+      const allowed = suggestions.filter((s) => !blockedPairs.has(id + "|" + pageKey(s.tag)) &&
+        (!now.ideaReady || !fitMap[pageKey(s.tag)] || fitMap[pageKey(s.tag)].includes(id) || this.fitsExisting(now, id, pageKey(s.tag))) &&
+        !isForbiddenSuggestion(s.tag) && !analysis.blocked.has(s.tag) &&
         !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)) &&
         !(feedback.penalty(id, s.tag) > 0 && s.score < EXISTING_TAG_MIN + feedback.penalty(id, s.tag)));
       if (!allowed.length) continue;
@@ -455,6 +634,7 @@ export class TagSuggestionWorker {
   }
 
   private async execute() {
+    await this.fillIdeaVectors();
     let state = this.snapshot();
     // Withdraw pending suggestions that are no longer allowed. This is not a reader decision,
     // so the highlight can receive a more specific topic. Confirmed tags are never changed.
@@ -462,13 +642,21 @@ export class TagSuggestionWorker {
     const initialNamer = this.namer || (this.useDefaultNamer && apiKey() ? nameTagCluster : null);
     const candidates = initialNamer && state.vectors.size ? this.splitCandidates(state) : [];
     const pendingSplits = new Set(candidates.map((c) => c.tag));
+    if (state.ideaReady && initialNamer) await this.reviewPendingFits(initialNamer, state);
+    state = this.snapshot();
     const withdrawn: Change[] = [];
+    const withdrawnPairs = this.withdrawnPairs();
+    const fits = this.fitMap();
     for (const item of state.items) {
       if (item.deleted || item.purged || !Array.isArray(item.suggestedTags) || !item.suggestedTags.length) continue;
       const kept = item.suggestedTags.filter((s) => {
         if (!s || typeof s.tag !== "string") return true;
         const key = pageKey(s.tag);
-        return !isForbiddenSuggestion(key) && !state.isSource(key) &&
+        const titleBooks = new Map<string, string>();
+        for (const source of state.sources) titleBooks.set(source.title || "", source.title || "");
+        const ideaOk = (!state.ideaReady || !fits[key] || fits[key].includes(item.id)) && !(state.ideaReady && this.titleOnly(item, new Map([...state.sources].map((source, i) => [String(i), source.title || ""]))));
+        if (!ideaOk) withdrawnPairs.add(item.id + "|" + key);
+        return ideaOk && !isForbiddenSuggestion(key) && !state.isSource(key) &&
           (analysis.tags.get(key)?.state !== "broad" || pendingSplits.has(key));
       });
       if (kept.length !== item.suggestedTags.length) {
@@ -490,6 +678,7 @@ export class TagSuggestionWorker {
       withdrawn.push(this.change("page", page.id, { id: page.id, deleted: page.deleted }, { id: page.id, deleted: true }));
     }
     if (withdrawn.length) {
+      this.vectors.setMeta("tag-idea-withdrawn", JSON.stringify([...withdrawnPairs].slice(-2000)));
       this.store.apply(withdrawn);
       state = this.snapshot();
     }
@@ -667,8 +856,20 @@ export class TagSuggestionWorker {
 
       const center = centroid(vectorMembers.map((m) => state.vectors.get(m)!));
       const assignments = new Map<string, SuggestedTag[]>();
-      for (const m of usable) {
+      let fitted = usable;
+      if (state.ideaReady) {
+        const shown = members.slice(0, 8);
+        const fitIds = new Set((answer.fits || []).map((index) => shown[index]).filter((id): id is string => Boolean(id)));
+        fitted = usable.filter((m) => fitIds.has(m));
+        if (!Array.isArray(answer.fits) || fitted.length < 2) {
+          decline();
+          continue;
+        }
+        this.rememberFits(chosen, fitted);
+      }
+      for (const m of fitted) {
         if (page.dismissed?.includes(m)) continue;
+        if (!state.vectors.has(m)) continue;
         assignments.set(m, [{ tag: chosen, score: Math.round(dot(state.vectors.get(m)!, center) * 10000) / 10000 }]);
       }
       changes.push(...this.assign(state, assignments));
@@ -710,7 +911,13 @@ export class TagSuggestionWorker {
     // Include every existing name, but examples only for the closest tags to keep the request small.
     const close = new Set([...existing].sort((a, b) => b.score - a.score || (a.tag < b.tag ? -1 : 1)).slice(0, 20).map((e) => e.tag));
     return {
-      notes: members.slice(0, 8).map((id) => meaningBody(byId.get(id)!).slice(0, 600)),
+      notes: members.slice(0, 8).map((id, index) => {
+        const item = byId.get(id)!;
+        const comment = [item.note, item.ink?.text, item.voice?.transcript].filter((part) => typeof part === "string" && part.trim()).join(" ").slice(0, 400);
+        const quote = String(item.text || item.excerpt || "").slice(0, 400);
+        return index + ". comment: " + (comment || "(none)") + " | passage: " + quote;
+      }),
+      noteIds: members.slice(0, 8),
       existing: existing.map((e) => ({ tag: e.tag, examples: close.has(e.tag) && e.example ? [e.example] : [] })),
       sources: state.sources,
     };

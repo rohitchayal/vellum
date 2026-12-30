@@ -221,6 +221,9 @@ export type TagAnalysisInput = {
   isSource?: (tag: string) => boolean;
   splitParents?: Set<string>;
   feedbackTimes?: FeedbackTimes;
+  /** When set, similarities are corrected for notes that share a book. */
+  ideaBooks?: Map<string, string>;
+  ideaExcess?: Map<string, number>;
 };
 
 export type TagAnalysis = {
@@ -332,6 +335,20 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
     const v = input.vectors.get(item.id);
     if (v?.length) vectors.set(item.id, v);
   }
+  const ideaBooks = input.ideaBooks;
+  const ideaExcess = input.ideaExcess;
+  const pair = (a: string, b: string) => {
+    const va = vectors.get(a), vb = vectors.get(b);
+    if (!va || !vb) return 0;
+    let score = dot(va, vb);
+    if (ideaBooks) {
+      const book = ideaBooks.get(a);
+      if (book && book === ideaBooks.get(b) && book !== "inbox") score -= ideaExcess?.get(book) || 0;
+    }
+    return score;
+  };
+  const clusterMin = ideaBooks ? 0.68 : CLUSTER_MIN;
+  const existingMin = ideaBooks ? 0.64 : EXISTING_TAG_MIN;
 
   const established = establishedTags(items, pages);
   const analysis = analyzeTags({ ...input, items, pages });
@@ -384,7 +401,18 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
 
     const best = new Map<string, { score: number; existing: boolean }>();
     for (const p of prototypes) {
-      const score = similarity(v, p);
+      let score = similarity(v, p);
+      if (ideaBooks && p.memberIds.length) {
+        const scores = p.memberIds.filter((id) => vectors.has(id)).map((id) => pair(item.id, id)).sort((a, b) => b - a);
+        if (scores.length) {
+          const top = scores.length > 1 ? (scores[0] + scores[1]) / 2 : scores[0];
+          const center = scores.reduce((a, b) => a + b, 0) / scores.length;
+          score = 0.6 * center + 0.4 * top;
+        }
+        const books = new Set(p.memberIds.map((id) => ideaBooks.get(id)).filter((b) => b && b !== "inbox"));
+        const mine = ideaBooks.get(item.id);
+        if (books.size === 1 && mine && books.has(mine)) score -= 0.02;
+      }
       if (analysis.tags.get(p.key)?.state === "single" && score < SINGLE_NOTE_TAG_MIN) continue;
       const was = best.get(p.key);
       if (!was || score > was.score) best.set(p.key, { score, existing: p.existing || Boolean(was?.existing) });
@@ -393,16 +421,16 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
     const ranked = [...best.entries()].filter(([key, row]) => {
       const page = pageByKey.get(key);
       const blocked = Boolean(page?.dismissed?.includes(item.id) || item.handledTagSuggestions?.includes(key));
-      if (blocked && row.score >= EXISTING_TAG_MIN) rejectedClose = true;
-      if (!blocked && row.score >= EXISTING_TAG_MIN) {
+      if (blocked && row.score >= existingMin) rejectedClose = true;
+      if (!blocked && row.score >= existingMin) {
         const penalty = feedback.penalty(item.id, key);
-        const minimum = analysis.tags.get(key)?.state === "single" ? SINGLE_NOTE_TAG_MIN : EXISTING_TAG_MIN;
+        const minimum = analysis.tags.get(key)?.state === "single" ? SINGLE_NOTE_TAG_MIN : existingMin;
         if (penalty > 0 && row.score < minimum + penalty) {
           rejectedClose = true;
           return false;
         }
       }
-      return !blocked && row.score >= EXISTING_TAG_MIN;
+      return !blocked && row.score >= existingMin;
     }).sort((a, b) => rounded(b[1].score) - rounded(a[1].score) || Number(b[1].existing) - Number(a[1].existing) || cmp(a[0], b[0]));
 
     // Reuse established tags before unconfirmed clusters when both fit almost equally well.
@@ -490,8 +518,18 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
     let index = -1, best = -1;
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
-      const s = Math.min(dot(v, g.center), dot(v, g.seed));
-      if (s >= CLUSTER_MIN && s > best) { index = i; best = s; }
+      const centerScore = ideaBooks
+        ? g.ids.reduce((sum, id) => sum + pair(item.id, id), 0) / g.ids.length
+        : dot(v, g.center);
+      const seedId = ideaBooks ? g.ids[0] : "";
+      const seedScore = ideaBooks ? pair(item.id, seedId) : dot(v, g.seed);
+      const s = Math.min(centerScore, seedScore);
+      let need = clusterMin;
+      if (ideaBooks) {
+        const books = new Set([...g.ids, item.id].map((id) => ideaBooks.get(id)).filter((b) => b && b !== "inbox"));
+        if (books.size === 1 && g.ids.every((id) => ideaBooks.get(id) === ideaBooks.get(item.id))) need += 0.02;
+      }
+      if (s >= need && s > best) { index = i; best = s; }
     }
     if (index < 0) {
       groups.push({ ids: [item.id], sum: Float32Array.from(v), seed: v, center: Float32Array.from(v) });

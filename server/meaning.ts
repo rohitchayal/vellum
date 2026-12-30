@@ -35,6 +35,7 @@ export class VectorStore {
     this.db = new DatabaseSync(join(root, "vectors.db"));
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
     this.db.exec(`CREATE TABLE IF NOT EXISTS vec (id TEXT PRIMARY KEY, h TEXT NOT NULL, v BLOB NOT NULL, seq INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS idea_vec (id TEXT PRIMARY KEY, h TEXT NOT NULL, v BLOB NOT NULL) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS vec_seq ON vec (seq);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;`);
     // A different model or size is a different space: start again under a new epoch (devices drop their copy).
@@ -87,6 +88,23 @@ export class VectorStore {
     }
   }
 
+  ideaRows(): Map<string, { h: string; v: Uint8Array }> {
+    return new Map((this.db.prepare("SELECT id, h, v FROM idea_vec").all() as { id: string; h: string; v: Uint8Array }[]).map((row) => [row.id, { h: row.h, v: new Uint8Array(row.v) }]));
+  }
+
+  putIdea(rows: { id: string; h: string; v: Uint8Array }[]) {
+    if (!rows.length) return;
+    const put = this.db.prepare("INSERT INTO idea_vec (id, h, v) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET h = excluded.h, v = excluded.v");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) put.run(row.id, row.h, row.v);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /** Vectors written after `since`, oldest first. */
   pull(since: number, limit: number): { items: [string, string][]; seq: number; more: boolean } {
     const rows = this.db.prepare("SELECT id, v, seq FROM vec WHERE seq > ? ORDER BY seq LIMIT ?").all(since, limit + 1) as { id: string; v: Uint8Array; seq: number }[];
@@ -124,7 +142,7 @@ async function post(path: string, body: unknown, key: string): Promise<{ status:
 }
 
 /** Embed documents (one vector each). Returns null for a request that failed. */
-async function embedDocuments(texts: string[], key: string): Promise<{ vectors: Float32Array[]; tokens: number } | { error: number; retryAfter?: number }> {
+export async function embedDocuments(texts: string[], key: string): Promise<{ vectors: Float32Array[]; tokens: number } | { error: number; retryAfter?: number }> {
   const result = await post("batchEmbedContents", { requests: texts.map((text) => ({ model: `models/${MODEL}`, content: { parts: [{ text }] }, output_dimensionality: DIMS })) }, key);
   const list = result.json?.embeddings;
   if (result.status !== 200 || !list || list.length !== texts.length || list.some((row) => !row.values || row.values.length !== DIMS)) return { error: result.status === 200 ? 502 : result.status, retryAfter: result.retryAfter };
