@@ -560,12 +560,17 @@ export async function nameTagCluster(input: import("./tagSuggestions").ClusterNa
     "Never create, reuse, or suggest catch-all names, in any language, including general, misc, miscellaneous, ideas, idea, notes, note, life, thoughts, other, random, various, uncategorized, or combinations of these.",
     "Never create, reuse, or suggest the reader's personal working tags reels, reel, todo, to-do, done, question, idea1, or variants of them. Only the reader adds those tags.",
     "Never create, reuse, or suggest a tag that names a source in the supplied sources: no book or article title, subtitle, shortened title, author name, first name, surname, or a combination of these. Name the specific idea shared by the highlights, one that could connect ideas across different books. A real topic remains allowed when it only shares a word with a title, for example money from The Psychology of Money.",
+    ...(input.reviewTag ? [
+      "This is a review of the existing tag named in reviewTag. Do not invent a replacement. Return that tag in existing, and return fits: the indexes of the notes that this tag really describes. Judge the idea in the reader's own comment, or the passage when there is no comment. Leave out notes that are only nearby or only from the same book.",
+    ] : []),
     ...(input.splitFrom ? [
       "This group is one part of the tag named in splitFrom. Give it a narrower, distinct name that describes only this group's idea. Do not return splitFrom or a synonym or variant of it, and distinguish it from the sibling names in splitSiblings.",
     ] : []),
     "Also return alternative: a different specific idea-based topic, either an existing tag or a new one, under the same rules, for use if the first answer is rejected. Return alternative: null if no other specific topic fits.",
     "If the highlights share no specific, meaningful subject, or no specific topic name fits, return name: null and existing: null.",
-    'Return only JSON: {"name": string | null, "existing": string | null, "alternative": string | null}.',
+    "Judge the idea in the reader's own comment. Use the passage only when the note has no comment. Do not group notes just because they come from the same book.",
+    "Also return fits: the zero-based indexes of the notes that the chosen name really describes. Leave out a note that is only nearby, about another idea, or only from the same book. If none fit, return an empty list.",
+    'Return only JSON: {"name": string | null, "existing": string | null, "alternative": string | null, "fits": number[]}.',
   ].join(" ");
   const prompt = JSON.stringify(input);
   const started = Date.now();
@@ -579,10 +584,11 @@ export async function nameTagCluster(input: import("./tagSuggestions").ClusterNa
   const raw = textOf(json);
   const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("Invalid cluster name");
-  const parsed = JSON.parse(raw.slice(start, end + 1)) as { name?: unknown; existing?: unknown; alternative?: unknown };
+  const parsed = JSON.parse(raw.slice(start, end + 1)) as { name?: unknown; existing?: unknown; alternative?: unknown; fits?: unknown };
   return {
     name: typeof parsed.name === "string" ? parsed.name : null,
     existing: typeof parsed.existing === "string" ? parsed.existing : null,
     ...(typeof parsed.alternative === "string" ? { alternative: parsed.alternative } : {}),
+    ...(Array.isArray(parsed.fits) ? { fits: parsed.fits.filter((n): n is number => typeof n === "number" && Number.isInteger(n)) } : {}),
   };
 }
