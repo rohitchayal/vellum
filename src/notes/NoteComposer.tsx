@@ -83,6 +83,8 @@ function makeBlock(previous: NoteInk, strokes: string[]): NoteInk {
 }
 
 const pendingClose = new Map<string, ReturnType<typeof setTimeout>>();
+export const FLUSH_NOTE_INK = "vellum:flush-note-ink";
+export type NoteInkFlush = { id: string; promises: Promise<void>[]; hasInk: boolean };
 
 export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkStart, reader = false }: {
   id: string;
@@ -545,6 +547,18 @@ export function NoteComposer({ id, value, ink, legacyInk, card, children, onInkS
       }, 0);
       pendingClose.set(id, t);
     };
+  }, [id]);
+
+  useEffect(() => {
+    const flush = (event: Event) => {
+      const detail = (event as CustomEvent<NoteInkFlush>).detail;
+      if (detail.id !== id) return;
+      latest.current.finishStroke();
+      detail.hasInk ||= blocksRef.current.some((block) => block.strokes.length > 0 && !block.transcribed);
+      detail.promises.push(chain.current);
+    };
+    window.addEventListener(FLUSH_NOTE_INK, flush);
+    return () => window.removeEventListener(FLUSH_NOTE_INK, flush);
   }, [id]);
 
   // Leaving the expanded card (for example with Return) also finishes its handwriting.

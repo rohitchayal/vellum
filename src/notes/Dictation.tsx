@@ -70,6 +70,10 @@ export function dismissKeyboard() {
   if (el?.matches("textarea, input, [contenteditable=true]")) el.blur();
 }
 
+export function hasPendingDictation(id: string): boolean {
+  return state.active.startsWith(id + "|") || Boolean(state.busy[id]) || Boolean(state.failed[id]);
+}
+
 let owner = 0;
 
 export function Dictation({ id, onStart }: { id: string; onStart?: () => void }) {

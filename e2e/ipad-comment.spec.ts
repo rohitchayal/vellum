@@ -91,6 +91,7 @@ async function menu(page: Page) {
   if (["chromium", "webkit"].includes(test.info().project.name)) await page.mouse.click(at.x, at.y);
   else await tapPoint(page, at.x, at.y);
   await expect(page.getByTestId("kept-menu")).toBeVisible();
+  if (test.info().project.name.startsWith("ipad")) await smallPanel(page);
   return page.getByTestId("kept-menu");
 }
 
@@ -150,6 +151,15 @@ async function askOnly(page: Page) {
   await expect(pop.locator(".pop-chips .chip").first()).toBeVisible();
 }
 
+async function smallPanel(page: Page) {
+  const pop = page.getByTestId("chips");
+  await expect(pop).not.toHaveClass(/note-card/);
+  await expect(pop.getByTestId("add-comment")).toHaveCount(0);
+  await expect(pop.locator(".pop-kept")).toHaveCount(0);
+  await expect(pop.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
+  await expect(pop.getByTestId("open-vault")).toHaveCount(0);
+}
+
 async function shot(page: Page, name: string) {
   const dir = process.env.VELLUM_COMMENT_SHOTS;
   if (!dir || test.info().project.name !== "ipad-mini") return;
@@ -179,9 +189,10 @@ test.describe("iPad comment panels", () => {
   test("saving, tapping a highlight, Comment and Ask open the right panels", async ({ page }) => {
     await start(page);
     await save(page);
-    await expect(page.getByTestId("chips")).toContainText("Saved to Vault");
-    await expect(page.getByTestId("add-comment")).toBeVisible();
-    await expect(page.getByTestId("note-composer")).toHaveCount(0);
+    await card(page);
+    await expect(page.getByTestId("note-quote")).toContainText(PHRASE);
+    await expect(page.getByTestId("add-comment")).toHaveCount(0);
+    await expect(page.getByTestId("toast")).toContainText("Saved");
     const opacity = await page.getByTestId("chips").evaluate((el) => {
       const s = getComputedStyle(el);
       const canvas = document.createElement("canvas");
@@ -191,9 +202,7 @@ test.describe("iPad comment panels", () => {
       return { opacity: s.opacity, alpha: c.getImageData(0, 0, 1, 1).data[3] };
     });
     expect(opacity).toEqual({ opacity: "1", alpha: 255 });
-    await shot(page, "04-after-save");
-    await act(page, page.getByTestId("add-comment"));
-    await card(page);
+    await shot(page, "v2-after-save");
 
     let m = await menu(page);
     await act(page, m.getByRole("menuitem", { name: "Comment", exact: true }));
@@ -252,28 +261,123 @@ test.describe("iPad comment panels", () => {
     await expect(pop.locator("textarea")).toHaveCount(0);
   });
 
-  test("an answer on a new selection stays Ask-only and saving offers a comment", async ({ page }) => {
+  test("an answer on a new selection stays Ask-only; Save to Vault opens the note card", async ({ page }) => {
     await start(page);
     await select(page, PHRASE);
     const pop = page.getByTestId("chips");
     await askOnly(page);
+    await smallPanel(page);
     await act(page, pop.getByRole("button", { name: "Explain simply", exact: true }));
     await expect(pop.getByTestId("answer")).toContainText("Austen opens");
-    await act(page, pop.getByTestId("save-vault"));
-    await expect(pop.getByTestId("saved")).toBeVisible();
     await askOnly(page);
-    await expect(pop.getByTestId("answer")).toContainText("Austen opens");
-    await act(page, pop.getByTestId("close-answer"));
-    await expect(pop.getByTestId("add-comment")).toBeVisible();
-    await act(page, pop.getByTestId("add-comment"));
+    await smallPanel(page);
+    await act(page, pop.getByTestId("save-vault"));
     await card(page);
+    await expect(pop.getByTestId("note-quote")).toContainText(PHRASE);
+    await expect(pop.getByTestId("inline-answer")).toHaveCount(0);
     await act(page, pop.getByTestId("comment-preview"));
     await pop.getByTestId("comment").fill("Saved with Return");
     await pop.getByTestId("comment").press("Enter");
-    await expect(pop.getByTestId("add-comment")).toContainText("Edit comment");
-    await expect(pop).toContainText("Saved with Return");
-    await act(page, pop.getByTestId("add-comment"));
+    await expect.poll(async () => (await savedRows(page))[0].note).toBe("Saved with Return");
+    await expect(pop).toHaveClass(/note-card/);
+    await expect(pop.getByTestId("add-comment")).toHaveCount(0);
+  });
+
+  for (const method of ["Done", "outside", "swipe"] as const) {
+    test("closing an empty new note with " + method + " keeps only the highlight", async ({ page }) => {
+      await start(page);
+      await save(page);
+      const pop = await card(page);
+      const toast = page.getByTestId("toast");
+      await expect(toast).toBeVisible();
+      const t = (await toast.boundingBox())!;
+      const c = (await pop.boundingBox())!;
+      expect(t.y + t.height).toBeLessThanOrEqual(c.y);
+      if (method === "Done") await act(page, pop.getByTestId("note-done"));
+      else if (method === "outside") await tapPoint(page, 20, 110);
+      else {
+        const head = pop.getByRole("heading", { name: "Note", exact: true });
+        const box = (await head.boundingBox())!;
+        await head.dispatchEvent("pointerdown", { pointerId: 7, pointerType: "touch", button: 0, clientX: box.x + 10, clientY: box.y + 10, bubbles: true });
+        await page.evaluate(({ x, y }) => {
+          window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 7, pointerType: "touch", clientX: x, clientY: y + 240, bubbles: true }));
+          window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, pointerType: "touch", clientX: x, clientY: y + 240, bubbles: true }));
+        }, { x: box.x + 10, y: box.y + 10 });
+      }
+      await expect(pop).toHaveCount(0);
+      await page.waitForTimeout(250);
+      const rows = await savedRows(page);
+      expect(rows.length).toBe(1);
+      expect(rows[0].note || "").toBe("");
+      expect(rows[0].noteInk || []).toEqual([]);
+      await reloadBook(page, {});
+      expect((await savedRows(page))[0].note || "").toBe("");
+    });
+  }
+
+  test("Undo removes an empty new highlight and closes its card", async ({ page }) => {
+    await start(page);
+    await save(page);
     await card(page);
+    await act(page, page.getByTestId("toast-undo"));
+    await expect(page.getByTestId("chips")).toHaveCount(0);
+    await expect.poll(async () => (await savedRows(page)).length).toBe(0);
+  });
+
+  for (const kind of ["typed", "handwritten"] as const) {
+    test("Undo preserves " + kind + " writing and can restore it", async ({ page }) => {
+      await start(page);
+      await save(page);
+      const pop = await card(page);
+      if (kind === "typed") {
+        await act(page, pop.getByTestId("comment-preview"));
+        await pop.getByTestId("comment").fill("Keep this thought");
+      } else {
+        await pen(page);
+        await page.waitForTimeout(900); // allow palm rejection after writing to end
+      }
+      await act(page, page.getByTestId("toast-undo"));
+      await expect(pop).toHaveCount(0);
+      await expect(page.getByTestId("toast")).toContainText("your writing is in the Bin");
+      await expect.poll(async () => (await savedRows(page)).length).toBe(0);
+      await act(page, page.getByTestId("toast-undo"));
+      await expect.poll(async () => (await savedRows(page)).length).toBe(1);
+      const row = (await savedRows(page))[0];
+      if (kind === "typed") expect(row.note).toBe("Keep this thought");
+      else expect(row.noteInk?.length || 0).toBeGreaterThan(0);
+    });
+  }
+
+  test("saving part of an Ask answer keeps the answer open", async ({ page }) => {
+    await start(page);
+    await select(page, PHRASE);
+    const pop = page.getByTestId("chips");
+    await act(page, pop.getByRole("button", { name: "Explain simply", exact: true }));
+    await expect(pop.getByTestId("answer")).toContainText("Austen opens");
+    await page.waitForTimeout(250);
+    await pop.getByTestId("answer").evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node && !node.textContent?.trim()) node = walker.nextNode();
+      if (!node) throw new Error("No answer text");
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await expect(page.getByTestId("ai-save-pill")).toBeVisible();
+    await page.getByTestId("ai-save-pill").click();
+    await expect(page.getByTestId("ai-save-sheet")).toBeVisible();
+    await page.getByTestId("ai-save-confirm").click();
+    await expect.poll(async () => (await savedRows(page)).length).toBe(1);
+    await expect(pop.getByTestId("answer")).toContainText("Austen opens");
+    await askOnly(page);
+    await smallPanel(page);
+    await act(page, pop.getByTestId("close-answer"));
+    await expect(pop).toHaveCount(0);
+    expect((await savedRows(page)).length).toBe(1);
   });
 
   for (const kind of ["ink", "recording"] as const) {
@@ -320,7 +424,6 @@ test.describe("iPad comment panels", () => {
     await select(page, "However little known the feelings");
     await act(page, page.getByTestId("save-vault"));
     await expect.poll(async () => (await savedRows(page)).length).toBe(2);
-    await act(page, page.getByTestId("add-comment"));
     await card(page);
   });
 });
@@ -330,7 +433,19 @@ test("iPhone and desktop keep their existing comment editor", async ({ page }, i
   await start(page);
   await save(page);
   const pop = page.getByTestId("chips");
-  if (info.project.name === "webkit-iphone") await act(page, pop.getByTestId("comment"));
+  await expect(pop.getByTestId("comment")).toBeVisible();
+  expect((await pop.locator(".note-composer").boundingBox())!.height).toBeGreaterThanOrEqual(56);
+  if (info.project.name === "webkit-iphone") {
+    await expect(pop).toHaveClass(/note-card/);
+    await expect(pop.getByTestId("note-quote")).toContainText(PHRASE);
+    await expect(pop.getByTestId("comment")).not.toBeFocused();
+    if (process.env.VELLUM_COMMENT_SHOTS) {
+      mkdirSync(process.env.VELLUM_COMMENT_SHOTS, { recursive: true });
+      await page.waitForTimeout(WAIT);
+      await page.screenshot({ path: process.env.VELLUM_COMMENT_SHOTS + "/v2-after-save-iphone.png" });
+    }
+    await act(page, pop.getByTestId("comment"));
+  }
   if (info.project.name !== "webkit-iphone") await expect(pop.getByTestId("comment")).toBeFocused();
   await pop.getByTestId("comment").fill("Existing workflow");
   await close(page);
