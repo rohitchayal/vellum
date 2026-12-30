@@ -10,6 +10,7 @@ const COMPACT_MANUAL = new Set([
   "todo", "todos", "todolist", "todolists", "todofirst", "todolater", "todotoday",
   "done", "completed", "finished",
   "question", "questions",
+  "idea1", "ideas1",
 ]);
 
 export function isManualTag(name: string): boolean {

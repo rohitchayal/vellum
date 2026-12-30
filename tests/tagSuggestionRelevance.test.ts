@@ -69,7 +69,7 @@ function background() {
 
 describe("personal and general-purpose tags", () => {
   it("recognizes simple variants without blocking specific topics", () => {
-    for (const tag of ["#reels", "reel", "Reels", "instagram-reels", "TODO", "to-do", "to_dos", "todo-list", "done", "completed", "questions"]) {
+    for (const tag of ["#reels", "reel", "Reels", "instagram-reels", "TODO", "to-do", "to_dos", "todo-list", "done", "completed", "questions", "#idea1", "IDEA-1", "idea_1"]) {
       expect(isManualTag(tag), tag).toBe(true);
       expect(isUntagged(note("a", { tags: [tag] })), tag).toBe(true);
       expect(hasTopicDecisions(note("a", { handledTagSuggestions: [tag] })), tag).toBe(false);
@@ -77,7 +77,7 @@ describe("personal and general-purpose tags", () => {
     for (const tag of ["general", "#Misc", "ideas", "notes", "life", "thoughts", "random-thoughts", "generalideas", "divers"]) {
       expect(isCatchAllTag(tag), tag).toBe(true);
     }
-    for (const tag of ["general-relativity", "sleep", "mental-models", "idea1", "realism", "life-cycle"]) {
+    for (const tag of ["general-relativity", "sleep", "mental-models", "idea2", "idea1-pricing", "realism", "life-cycle"]) {
       expect(isManualTag(tag) || isCatchAllTag(tag), tag).toBe(false);
     }
     expect(hasTopicDecisions(note("a", { handledTagSuggestions: ["reels", "sleep"] }))).toBe(true);
@@ -129,6 +129,8 @@ describe("personal and general-purpose tags", () => {
     { name: "general" },
     { name: "misc" },
     { name: "ideas" },
+    { name: "idea1" },
+    { name: "sleep", existing: "idea1" },
     { name: "notes" },
     { name: "life" },
     { name: "thoughts" },
@@ -150,6 +152,32 @@ describe("personal and general-purpose tags", () => {
     await w.run();
     expect(seen.length).toBe(1);
     expect(f.store.seq()).toBe(seq);
+  });
+
+  it("withdraws pending idea1 suggestions through the worker and keeps the reader's typed idea1", async () => {
+    const f = fixture();
+    const b = background();
+    b.items.forEach((item) => f.add(item, b.vectors.get(item.id)!));
+    f.add(note("typed1", { note: "My own #idea1", tags: ["idea1"] }), vec(1));
+    f.add(note("typed2", { note: "#idea1" }), vec(1));
+    f.add(note("p1", { note: "First", suggestedTags: [{ tag: "idea1", score: .9 }] }), vec(11));
+    f.add(note("p2", { note: "Second", suggestedTags: [{ tag: "idea1", score: .9 }, { tag: "sleep", score: .8 }] }), vec(10));
+    f.add(note("candidate", { note: "#idea-1" }), vec(1));
+    f.add(note("sleep1", { note: "#sleep" }), vec(10));
+    f.add(note("sleep2", { note: "#sleep" }), vec(10));
+
+    const w = f.worker({ name: null });
+    await w.run();
+
+    expect(f.read<SuggestionItem>("highlight", "p1").suggestedTags).toBeUndefined();
+    expect(f.read<SuggestionItem>("highlight", "p2").suggestedTags).toEqual([{ tag: "sleep", score: .8 }]);
+    for (const row of f.store.all().filter((r) => r.kind === "highlight")) {
+      const item = materialize<SuggestionItem>(row.id, row.f).suggestedTags || [];
+      expect(item.map((s) => s.tag)).not.toContain("idea1");
+    }
+    expect(f.read<SuggestionItem>("highlight", "typed1")).toMatchObject({ note: "My own #idea1", tags: ["idea1"] });
+    expect(f.read<SuggestionItem>("highlight", "typed2").note).toBe("#idea1");
+    for (const id of ["p1", "p2"]) expect(f.read<SuggestionItem>("highlight", id).handledTagSuggestions).toBeUndefined();
   });
 
   it("lets a previously cleared highlight receive a specific new tag from the AI", async () => {
