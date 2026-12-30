@@ -7,7 +7,7 @@ it("tells the AI not to use catch-all names or personal working tags", async () 
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ name: null, existing: null }) }] } }] }));
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ name: null, existing: null, alternative: 'quiet-perseverance' }) }] } }] }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -17,9 +17,12 @@ it("tells the AI not to use catch-all names or personal working tags", async () 
   try {
     vi.resetModules();
     const { nameTagCluster } = await import("../server/gemini");
-    const answer = await nameTagCluster({ notes: ["a", "b", "c"], existing: [] });
-    expect(answer).toEqual({ name: null, existing: null });
+    const answer = await nameTagCluster({ notes: ["a", "b", "c"], existing: [], sources: [{ title: "Stoner", author: "John Williams" }] });
+    expect(answer).toEqual({ name: null, existing: null, alternative: "quiet-perseverance" });
+    const sent = JSON.parse(body) as { contents: { parts: { text: string }[] }[] };
+    expect(JSON.parse(sent.contents[0].parts[0].text).sources).toEqual([{ title: "Stoner", author: "John Williams" }]);
     const prompt = JSON.stringify((JSON.parse(body) as { systemInstruction: unknown }).systemInstruction);
+    expect(prompt).toContain("Never create, reuse, or suggest a tag that names a source");
     expect(prompt).toContain("Never create, reuse, or suggest catch-all names");
     for (const word of ["general", "misc", "ideas", "notes", "life", "thoughts", "reels", "reel", "todo"]) {
       expect(prompt).toContain(word);

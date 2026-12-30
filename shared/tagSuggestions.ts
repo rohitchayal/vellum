@@ -7,6 +7,7 @@ import { pageKey, pageId, newPage, type PageRecord } from "./tagPages";
 import { isOneField, tagsOf, writing } from "./vault";
 import { linksOf } from "./links";
 import { isCatchAllTag, isForbiddenSuggestion, isManualTag } from "./tagPolicy";
+import { tagFeedback, type FeedbackTimes } from "./tagFeedback";
 
 export type SuggestedTag = { tag: string; score: number };
 export type TagCluster = { id: string; centroid: string; members: string[] };
@@ -27,6 +28,10 @@ export type SuggestionItem = {
   purged?: boolean;
   createdAt?: number;
   updatedAt?: number;
+  sourceTitle?: string;
+  sourceAuthor?: string;
+  sourceKind?: string;
+  work?: string;
   suggestedTags?: SuggestedTag[];
   /** User-owned: suggestions already confirmed or removed, and tags explicitly unlinked. Never written by the worker. */
   handledTagSuggestions?: string[];
@@ -213,6 +218,9 @@ export type TagAnalysisInput = {
   pages: PageRecord[];
   vectors: Map<string, Float32Array>;
   hidden?: Map<string, Set<string>>;
+  isSource?: (tag: string) => boolean;
+  splitParents?: Set<string>;
+  feedbackTimes?: FeedbackTimes;
 };
 
 export type TagAnalysis = {
@@ -280,9 +288,15 @@ export function analyzeTags(input: TagAnalysisInput): TagAnalysis {
 
   const blocked = new Set<string>();
   for (const [key, row] of tags) {
-    if (isForbiddenSuggestion(key) || row.state === "broad" || row.state === "unknown") blocked.add(key);
+    if (isForbiddenSuggestion(key) || input.isSource?.(key) || row.state === "broad" || row.state === "unknown") blocked.add(key);
   }
-  for (const page of pages) if (isForbiddenSuggestion(page.key)) blocked.add(page.key);
+  for (const page of pages) if (isForbiddenSuggestion(page.key) || input.isSource?.(page.key)) blocked.add(page.key);
+  if (input.isSource) {
+    for (const item of items) for (const s of item.suggestedTags || []) {
+      if (s && typeof s.tag === "string" && input.isSource(s.tag)) blocked.add(pageKey(s.tag));
+    }
+  }
+  for (const tag of input.splitParents || []) blocked.add(tag);
   return { baseline, tags, blocked };
 }
 
@@ -321,7 +335,7 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
 
   const established = establishedTags(items, pages);
   const analysis = analyzeTags({ ...input, items, pages });
-  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key);
+  const forbidden = (key: string) => isForbiddenSuggestion(key) || analysis.blocked.has(key) || Boolean(input.isSource?.(key)) || Boolean(input.splitParents?.has(key));
   const members = new Map<string, Float32Array[]>();
   const memberIds = new Map<string, string[]>();
   for (const item of items) {
@@ -359,6 +373,7 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
     }
   }
 
+  const feedback = tagFeedback({ ...input, items, pages, vectors, baseline: analysis.baseline });
   const assignments = new Map<string, SuggestedTag[]>();
   const unmatched: SuggestionItem[] = [];
   for (const item of items) {
@@ -379,6 +394,14 @@ export function planSuggestions(input: TagAnalysisInput): SuggestionPlan {
       const page = pageByKey.get(key);
       const blocked = Boolean(page?.dismissed?.includes(item.id) || item.handledTagSuggestions?.includes(key));
       if (blocked && row.score >= EXISTING_TAG_MIN) rejectedClose = true;
+      if (!blocked && row.score >= EXISTING_TAG_MIN) {
+        const penalty = feedback.penalty(item.id, key);
+        const minimum = analysis.tags.get(key)?.state === "single" ? SINGLE_NOTE_TAG_MIN : EXISTING_TAG_MIN;
+        if (penalty > 0 && row.score < minimum + penalty) {
+          rejectedClose = true;
+          return false;
+        }
+      }
       return !blocked && row.score >= EXISTING_TAG_MIN;
     }).sort((a, b) => rounded(b[1].score) - rounded(a[1].score) || Number(b[1].existing) - Number(a[1].existing) || cmp(a[0], b[0]));
 

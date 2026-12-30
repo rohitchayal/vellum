@@ -2,25 +2,30 @@ import { createHash } from "node:crypto";
 import type { Store } from "./store";
 import type { VectorStore } from "./meaning";
 import { apiKey, nameTagCluster } from "./gemini";
+import { librarySources, sourceTagIndex, type LibraryBook, type TagSource } from "../shared/sourceTags";
+import { tagsOf } from "../shared/vault";
+import { tagFeedback, timeKey, type FeedbackTimes } from "../shared/tagFeedback";
+import { findSplit, neverSplit, splitMembers, type SplitCandidate, type SplitRecord } from "../shared/tagSplits";
+import { linksOf } from "../shared/links";
 import { documentText, meaningBody } from "../shared/meaning";
 import { diffFields, materialize, type Change, type Fields, type Kind } from "../shared/sync";
 import { pageId, pageKey, allPages, type PageRecord } from "../shared/tagPages";
 import {
   centroid, cleanTag, clusterPage, confirmedTags, decodeVector, dot, establishedTags,
-  analyzeTags, canReceiveSuggestions, isForbiddenSuggestion,
+  analyzeTags, canReceiveSuggestions, isForbiddenSuggestion, liveItem, EXISTING_TAG_MIN, MAX_SUGGESTIONS, TAG_COHERENCE_MIN,
   makeCluster, pendingTags, planSuggestions, sameTag,
   type SuggestionItem, type SuggestedTag,
 } from "../shared/tagSuggestions";
 
-export type ClusterNameRequest = { notes: string[]; existing: { tag: string; examples: string[] }[] };
-export type ClusterName = { name: string | null; existing?: string | null };
+export type ClusterNameRequest = { notes: string[]; existing: { tag: string; examples: string[] }[]; sources?: TagSource[]; splitFrom?: string; splitSiblings?: string[] };
+export type ClusterName = { name: string | null; existing?: string | null; alternative?: string | null };
 export type ClusterNamer = (input: ClusterNameRequest) => Promise<ClusterName>;
 
 const DELAY_MS = 4000;
 const PER_RUN = 10;
 const DAILY_LIMIT = 40;
 
-type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array> };
+type Snapshot = { items: SuggestionItem[]; pages: PageRecord[]; vectors: Map<string, Float32Array>; sources: TagSource[]; isSource: (tag: string) => boolean; splitParents: Set<string>; feedbackTimes: FeedbackTimes };
 
 /**
  * One server worker proposes hashtags for every device. Matching only reads stored vectors.
@@ -59,11 +64,32 @@ export class TagSuggestionWorker {
     const items: SuggestionItem[] = [];
     const pages: PageRecord[] = [];
     const books = new Map<string, string>();
+    const library: LibraryBook[] = [];
+    const feedbackTimes: FeedbackTimes = new Map();
     for (const row of rows) {
-      const value = materialize<Record<string, unknown>>(row.id, JSON.parse(row.f) as Fields);
-      if (row.kind === "highlight") items.push(value as SuggestionItem);
-      else if (row.kind === "page") pages.push(value as PageRecord);
-      else books.set(row.id, String(value.title || ""));
+      const fields = JSON.parse(row.f) as Fields;
+      const value = materialize<Record<string, unknown>>(row.id, fields);
+      if (row.kind === "highlight") {
+        items.push(value as SuggestionItem);
+        const item = value as SuggestionItem;
+        const handledTime = fields.handledTagSuggestions?.[1] || 0;
+        const handled = new Set((Array.isArray(item.handledTagSuggestions) ? item.handledTagSuggestions : [])
+          .filter((t) => typeof t === "string").map(pageKey));
+        for (const tag of handled) feedbackTimes.set(timeKey(row.id, "note", tag), handledTime);
+        const writtenTime = Math.max(0, ...["note", "text", "tags", "ink", "voice", "aiClips"].map((k) => fields[k]?.[1] || 0));
+        for (const tag of confirmedTags(item)) {
+          feedbackTimes.set(timeKey(row.id, "note", "positive:" + tag), handled.has(tag) && handledTime ? handledTime : writtenTime);
+        }
+      }
+      else if (row.kind === "page") {
+        const page = value as PageRecord;
+        pages.push(page);
+        feedbackTimes.set(timeKey(row.id, "page", page.key), fields.dismissed?.[1] || 0);
+      }
+      else {
+        books.set(row.id, String(value.title || ""));
+        library.push(value as LibraryBook);
+      }
     }
     const byId = new Map(items.map((item) => [item.id, item]));
     const vectors = new Map<string, Float32Array>();
@@ -82,7 +108,9 @@ export class TagSuggestionWorker {
       const v = decodeVector(new Uint8Array(row.v));
       if (v.length) vectors.set(row.id, v);
     }
-    return { items, pages, vectors };
+    const sources = librarySources(library, items);
+    const splitParents = new Set(Object.entries(this.splits()).filter(([, r]) => r.status === "done").map(([tag]) => tag));
+    return { items, pages, vectors, sources, isSource: sourceTagIndex(sources), splitParents, feedbackTimes };
   }
 
   private plan(state: Snapshot) {
@@ -115,12 +143,14 @@ export class TagSuggestionWorker {
     const changes: Change[] = [];
     const byId = new Map(now.items.map((item) => [item.id, item]));
     const analysis = this.analyze(now);
+    const feedback = tagFeedback({ ...now, baseline: analysis.baseline });
     for (const [id, suggestions] of assignments) {
       const item = byId.get(id);
       if (!this.eligible(item)) continue;
       const handled = new Set((item.handledTagSuggestions || []).map(pageKey));
       const allowed = suggestions.filter((s) => !isForbiddenSuggestion(s.tag) && !analysis.blocked.has(s.tag) &&
-        !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)));
+        !handled.has(pageKey(s.tag)) && !now.pages.some((p) => !p.deleted && p.key === s.tag && p.dismissed?.includes(id)) &&
+        !(feedback.penalty(id, s.tag) > 0 && s.score < EXISTING_TAG_MIN + feedback.penalty(id, s.tag)));
       if (!allowed.length) continue;
       // Only the suggestion field: comments, text and the reader's edit time are never written here.
       changes.push(this.change("highlight", id, { id, suggestedTags: item.suggestedTags }, { id, suggestedTags: allowed }));
@@ -147,6 +177,267 @@ export class TagSuggestionWorker {
     this.poke(Math.min(60 * 60_000, 60_000 * 2 ** Math.min(this.failures - 1, 6)));
   }
 
+  private splits(): Record<string, SplitRecord> {
+    try { return Object.assign(Object.create(null), JSON.parse(this.vectors.meta("tag-splits") || "{}")); }
+    catch { return Object.create(null); }
+  }
+
+  private saveSplits(records: Record<string, SplitRecord>) {
+    this.vectors.setMeta("tag-splits", JSON.stringify(records));
+  }
+
+  private splitCandidates(state: Snapshot): SplitCandidate[] {
+    const records = this.splits();
+    const analysis = this.analyze(state);
+    const members = splitMembers(state.items, state.pages);
+    const out: SplitCandidate[] = [];
+    for (const [tag, record] of Object.entries(records)) {
+      if (record.status === "naming") {
+        if (isForbiddenSuggestion(tag) || state.isSource(tag)) continue;
+        out.push({ tag, groups: record.groups, size: record.groups.flat().length, coherence: 0 });
+      }
+    }
+    for (const [tag, ids] of [...members].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      if (neverSplit(tag, records, state.isSource)) continue;
+      const found = findSplit(tag, ids, state.vectors, analysis.baseline);
+      if (found) out.push(found);
+    }
+    return out;
+  }
+
+  /** Choose a narrower name from one response and its alternative. */
+  private splitName(state: Snapshot, parent: string, answer: ClusterName | null, group: string[], chosen: string[]): string {
+    if (!answer) return "";
+    if ([answer.name, answer.existing].some((name) => Boolean(name && isForbiddenSuggestion(pageKey(name))))) return "";
+    const known = this.knownTags(state);
+    const analysis = this.analyze(state);
+    const members = splitMembers(state.items, state.pages);
+    const records = this.splits();
+    const resolve = (name: string) => {
+      const key = cleanTag(name);
+      if (!key) return "";
+      return known.has(key) ? key : [...known.keys()].sort().find((k) => sameTag(k, key)) || key;
+    };
+    const valid = (name: string | null | undefined): string => {
+      if (!name || state.isSource(name) || isForbiddenSuggestion(pageKey(name))) return "";
+      const tag = resolve(name);
+      if (!tag || state.isSource(tag) || isForbiddenSuggestion(tag) || analysis.blocked.has(tag)) return "";
+      if ([parent, ...chosen, ...state.splitParents].some((other) => sameTag(tag, other))) return "";
+      // A name previously used by another split stays separate and stable.
+      if (Object.values(records).some((r) => r.children.some((child) => sameTag(child, tag)))) return "";
+      const deleted = state.pages.find((p) => p.deleted && p.id === pageId(tag));
+      if (deleted && !state.pages.some((p) => !p.deleted && p.key === tag)) return "";
+      if (known.has(tag)) {
+        const existing = (members.get(tag) || []).filter((id) => state.vectors.has(id));
+        const own = group.filter((id) => state.vectors.has(id));
+        if (!existing.length || !own.length || analysis.baseline === null || analysis.baseline >= 1) return "";
+        let sum = 0;
+        for (const a of own) for (const b of existing) sum += dot(state.vectors.get(a)!, state.vectors.get(b)!);
+        const fit = (sum / (own.length * existing.length) - analysis.baseline) / (1 - analysis.baseline);
+        if (fit < TAG_COHERENCE_MIN) return "";
+      }
+      return tag;
+    };
+    const existing = answer.existing ? cleanTag(answer.existing) : "";
+    const preferredExisting = existing && (known.has(existing) || [...known.keys()].some((k) => sameTag(k, existing)))
+      ? answer.existing : null;
+    const primary = preferredExisting || answer.name;
+    const first = valid(primary);
+    if (first) return first;
+    for (const other of [answer.existing, answer.name, answer.alternative]) {
+      const tag = valid(other);
+      if (tag) return tag;
+    }
+    return "";
+  }
+
+  private async splitTags(namer: ClusterNamer, candidates: SplitCandidate[]): Promise<{ named: number; failed: boolean; held: Set<string> }> {
+    let named = 0;
+    let failed = false;
+    const held = new Set<string>();
+    for (const candidate of candidates) {
+      if (this.stopped) break;
+      const parent = candidate.tag;
+      let records = this.splits();
+      let record = records[parent];
+      let state = this.snapshot();
+      if (!record) {
+        const needed = candidate.groups.length;
+        const day = new Date().toISOString().slice(0, 10);
+        const used = this.vectors.meta("tag-naming-day") === day ? Number(this.vectors.meta("tag-naming-count") || 0) : 0;
+        if (used + needed > DAILY_LIMIT || named + needed > PER_RUN) {
+          held.add(parent);
+          if (used + needed > DAILY_LIMIT) this.poke(60 * 60_000);
+          else this.poke(2000);
+          continue;
+        }
+        record = { status: "naming", groups: candidate.groups, answers: candidate.groups.map(() => null), children: [] };
+        records[parent] = record;
+        this.saveSplits(records);
+      }
+
+      let interrupted = false;
+      for (let index = 0; index < record.groups.length; index++) {
+        if (record.answers[index]) continue;
+        if (this.stopped) { interrupted = true; break; }
+        state = this.snapshot();
+        const current = new Set(splitMembers(state.items, state.pages).get(parent) || []);
+        const group = record.groups[index].filter((id) => current.has(id) && state.vectors.has(id));
+        if (group.length < 2) {
+          record.answers[index] = { name: null };
+          records[parent] = record;
+          this.saveSplits(records);
+          continue;
+        }
+        const request = this.request(state, group);
+        request.existing = request.existing.filter((e) => !sameTag(e.tag, parent));
+        request.splitFrom = parent;
+        const siblings: string[] = [];
+        record.answers.forEach((answer, i) => {
+          if (answer) {
+            const name = this.splitName(state, parent, answer, record.groups[i], siblings);
+            if (name) siblings.push(name);
+          }
+        });
+        request.splitSiblings = siblings;
+        if (!this.budget()) {
+          interrupted = true;
+          this.poke(60 * 60_000);
+          break;
+        }
+        named++;
+        try {
+          record.answers[index] = await namer(request);
+        } catch (error) {
+          failed = true;
+          interrupted = true;
+          record.failures = (record.failures || 0) + 1;
+          console.warn("[tags] split naming failed: " + (error instanceof Error ? error.message.slice(0, 120) : "error"));
+          if (record.failures >= 3) {
+            record.status = "declined";
+            interrupted = false;
+          }
+          records[parent] = record;
+          this.saveSplits(records);
+          break;
+        }
+        records[parent] = record;
+        this.saveSplits(records);
+      }
+      if (interrupted) {
+        held.add(parent);
+        if (failed) {
+          // Keep other broad candidates until the retry rather than discarding their members.
+          for (const other of candidates) if (other.tag !== parent) {
+            const r = this.splits()[other.tag];
+            if (!r || r.status === "naming") held.add(other.tag);
+          }
+          break;
+        }
+        continue;
+      }
+      if (record.status === "declined") continue;
+
+      state = this.snapshot();
+      if (isForbiddenSuggestion(parent) || state.isSource(parent)) {
+        record.status = "declined";
+        records[parent] = record;
+        this.saveSplits(records);
+        continue;
+      }
+      const chosen: string[] = [];
+      const groups: { tag: string; ids: string[] }[] = [];
+      record.answers.forEach((answer, i) => {
+        const tag = this.splitName(state, parent, answer, record.groups[i], chosen);
+        if (tag) {
+          chosen.push(tag);
+          groups.push({ tag, ids: record.groups[i] });
+        }
+      });
+      if (groups.length < 2) {
+        record.status = "declined";
+        records[parent] = record;
+        this.saveSplits(records);
+        continue;
+      }
+
+      const known = this.knownTags(state);
+      const current = new Set(splitMembers(state.items, state.pages).get(parent) || []);
+      const byId = new Map(state.items.map((item) => [item.id, item]));
+      const parentPage = state.pages.find((p) => !p.deleted && p.key === parent);
+      const feedback = tagFeedback({ ...state, baseline: this.analyze(state).baseline });
+      const rejected = (item: SuggestionItem, tag: string) =>
+        (item.handledTagSuggestions || []).some((t) => pageKey(t) === tag) ||
+        state.pages.some((p) => !p.deleted && p.key === tag && (p.dismissed?.includes(item.id) || p.hidden?.includes(item.id)));
+      const changes: Change[] = [];
+      const applied: string[] = [];
+      const changedItems = new Map<string, SuggestionItem>();
+
+      for (const group of groups) {
+        const ids = group.ids.filter((id) => current.has(id) && state.vectors.has(id));
+        if (ids.length < 2) continue;
+        const center = centroid(ids.map((id) => state.vectors.get(id)!));
+        const clusterId = createHash("sha256").update("split:" + parent + ":" + ids.join("\n")).digest("hex").slice(0, 24);
+        const existingPage = state.pages.find((p) => p.id === pageId(group.tag));
+        let page = clusterPage(state.pages, group.tag, makeCluster(clusterId, ids, state.vectors), Date.now());
+        if (!known.has(group.tag)) page = { ...page, suggestedTag: true };
+        let count = 0;
+        for (const id of ids) {
+          const item = byId.get(id);
+          if (!item || !liveItem(item)) continue;
+          const confirmed = confirmedTags(item);
+          const pending = pendingTags(item);
+          if (rejected(item, group.tag) || confirmed.has(group.tag)) continue;
+          if (parentPage?.dismissed?.includes(id)) continue;
+          if (!confirmed.has(parent) && !pending.some((s) => s.tag === parent)) continue;
+          // A previous split already refined this note; leave that decision stable.
+          if (pending.some((s) => Object.values(records).some((r) => r.status === "done" && r.children.includes(s.tag)))) continue;
+          const rest = pending.filter((s) => s.tag !== parent);
+          if (rest.length >= MAX_SUGGESTIONS) continue;
+          const score = Math.round(dot(state.vectors.get(id)!, center) * 10000) / 10000;
+          const penalty = feedback.penalty(id, group.tag);
+          if (penalty > 0 && score < EXISTING_TAG_MIN + penalty) continue;
+          const next = [{ tag: group.tag, score }, ...rest];
+          changes.push(this.change("highlight", id, { id, suggestedTags: item.suggestedTags }, { id, suggestedTags: next }));
+          changedItems.set(id, { ...item, suggestedTags: next });
+          count++;
+        }
+        if (count) {
+          applied.push(group.tag);
+          changes.push(this.change("page", page.id, existingPage, page));
+        }
+      }
+
+      records = this.splits();
+      if (applied.length < 2) {
+        records[parent] = { ...record, status: "declined" };
+        this.saveSplits(records);
+        continue;
+      }
+
+      // Retire an empty parent page only if it was never used by the reader.
+      if (parentPage?.suggestedTag) {
+        const remaining = state.items.map((item) => changedItems.get(item.id) || item);
+        const carried = remaining.some((item) => !item.purged && (confirmedTags(item).has(parent) || pendingTags(item).some((s) => s.tag === parent)));
+        const content = (parentPage.body || []).some((entry) => entry.t !== "b" || Boolean(entry.text.trim()));
+        const linked = state.pages.some((other) => !other.deleted && other.id !== parentPage.id &&
+          (other.body || []).some((entry) => entry.t === "b" &&
+            [...tagsOf(entry.text), ...linksOf(entry.text)].some((name) => pageKey(name) === parent)));
+        if (!carried && !content && !linked && !parentPage.hidden?.length && !parentPage.dismissed?.length) {
+          changes.push(this.change("page", parentPage.id, { id: parentPage.id, deleted: parentPage.deleted }, { id: parentPage.id, deleted: true }));
+        }
+      }
+      this.store.apply(changes);
+      records[parent] = { ...record, status: "done", children: applied };
+      this.saveSplits(records);
+    }
+    if (this.stopped) for (const candidate of candidates) {
+      const r = this.splits()[candidate.tag];
+      if (!r || r.status === "naming") held.add(candidate.tag);
+    }
+    return { named, failed, held };
+  }
+
   run(): Promise<void> {
     if (this.running) { this.again = true; return this.running; }
     this.running = this.execute().catch((error) => {
@@ -165,27 +456,68 @@ export class TagSuggestionWorker {
 
   private async execute() {
     let state = this.snapshot();
-    if (!state.vectors.size) return;
-
     // Withdraw pending suggestions that are no longer allowed. This is not a reader decision,
     // so the highlight can receive a more specific topic. Confirmed tags are never changed.
     const analysis = this.analyze(state);
+    const initialNamer = this.namer || (this.useDefaultNamer && apiKey() ? nameTagCluster : null);
+    const candidates = initialNamer && state.vectors.size ? this.splitCandidates(state) : [];
+    const pendingSplits = new Set(candidates.map((c) => c.tag));
     const withdrawn: Change[] = [];
     for (const item of state.items) {
       if (item.deleted || item.purged || !Array.isArray(item.suggestedTags) || !item.suggestedTags.length) continue;
       const kept = item.suggestedTags.filter((s) => {
         if (!s || typeof s.tag !== "string") return true;
         const key = pageKey(s.tag);
-        return !isForbiddenSuggestion(key) && analysis.tags.get(key)?.state !== "broad";
+        return !isForbiddenSuggestion(key) && !state.isSource(key) &&
+          (analysis.tags.get(key)?.state !== "broad" || pendingSplits.has(key));
       });
       if (kept.length !== item.suggestedTags.length) {
         withdrawn.push(this.change("highlight", item.id, { id: item.id, suggestedTags: item.suggestedTags },
           { id: item.id, suggestedTags: kept.length ? kept : undefined }));
       }
     }
+    for (const page of state.pages) {
+      if (page.deleted || !page.suggestedTag || !state.isSource(page.key)) continue;
+      const key = page.key;
+      const carried = state.items.some((item) => !item.purged && confirmedTags(item).has(key));
+      const content = (page.body || []).some((entry) => entry.t !== "b" || Boolean(entry.text.trim()));
+      const linked = state.pages.some((other) => !other.deleted && other.id !== page.id &&
+        (other.body || []).some((entry) => entry.t === "b" &&
+          [...tagsOf(entry.text), ...linksOf(entry.text)]
+            .some((name) => pageKey(name) === key)));
+      // Keep anything the reader created, tagged, wrote on, or linked to.
+      if (carried || content || linked || page.hidden?.length || page.dismissed?.length) continue;
+      withdrawn.push(this.change("page", page.id, { id: page.id, deleted: page.deleted }, { id: page.id, deleted: true }));
+    }
     if (withdrawn.length) {
       this.store.apply(withdrawn);
       state = this.snapshot();
+    }
+    if (!state.vectors.size) return;
+
+    const splitResult = initialNamer && pendingSplits.size
+      ? await this.splitTags(initialNamer, candidates)
+      : { named: 0, failed: false, held: new Set<string>() };
+    if (pendingSplits.size) {
+      state = this.snapshot();
+      const after = this.analyze(state);
+      const cleanup: Change[] = [];
+      for (const item of state.items) {
+        if (!liveItem(item) || !Array.isArray(item.suggestedTags)) continue;
+        const kept = item.suggestedTags.filter((s) => {
+          if (!s || typeof s.tag !== "string") return true;
+          const key = pageKey(s.tag);
+          return !pendingSplits.has(key) || splitResult.held.has(key) || after.tags.get(key)?.state !== "broad";
+        });
+        if (kept.length !== item.suggestedTags.length) {
+          cleanup.push(this.change("highlight", item.id, { id: item.id, suggestedTags: item.suggestedTags },
+            { id: item.id, suggestedTags: kept.length ? kept : undefined }));
+        }
+      }
+      if (cleanup.length) {
+        this.store.apply(cleanup);
+        state = this.snapshot();
+      }
     }
 
     const plan = this.plan(state);
@@ -194,11 +526,12 @@ export class TagSuggestionWorker {
 
     const namer = this.namer || (this.useDefaultNamer && apiKey() ? nameTagCluster : null);
     if (!namer) return;
-    let named = 0;
+    let named = splitResult.named;
     let more = false;
-    let failed = false;
+    let failed = splitResult.failed;
 
     for (const cluster of plan.clusters) {
+      if (splitResult.failed) break;
       if (this.stopped) break;
       const declined = this.declined().some((old) => cluster.filter((id) => old.includes(id)).length >= Math.min(cluster.length, old.length));
       if (declined) continue;
@@ -236,33 +569,65 @@ export class TagSuggestionWorker {
         continue;
       }
 
-      const proposed = answer.name ? cleanTag(answer.name) : "";
       const known = this.knownTags(state);
       const current = this.analyze(state);
-      const unavailable = (tag: string) => isForbiddenSuggestion(tag) || current.blocked.has(tag);
+      const unavailable = (tag: string) => isForbiddenSuggestion(tag) || current.blocked.has(tag) || state.isSource(tag);
       const resolveExisting = (name: string) => {
         const wanted = pageKey(name);
         return [...known.keys()].find((k) => k === wanted) || [...known.keys()].find((k) => sameTag(k, wanted)) || "";
       };
+      const resolveName = (name: string) => {
+        const proposed = cleanTag(name);
+        if (!proposed) return "";
+        // Prefer the exact existing tag, so a blocked tag cannot be redirected to a singular or plural alias.
+        return known.has(proposed) ? proposed : [...known.keys()].sort().find((k) => sameTag(k, proposed)) || "";
+      };
 
-      // Any reserved or catch-all answer is discarded. Never turn a rejected answer into another tag.
-      const rejectedName = [answer.existing, answer.name].some((name) => Boolean(name && isForbiddenSuggestion(name)));
       const decline = () => {
         this.vectors.setMeta("tag-declined-clusters", JSON.stringify([...this.declined(), members].slice(-500)));
       };
-      if (rejectedName) {
+      // Reserved or catch-all primary answers are discarded.
+      if ([answer.existing, answer.name].some((name) => Boolean(name && isForbiddenSuggestion(pageKey(name))))) {
         decline();
         continue;
       }
 
-      let chosen = "";
-      if (answer.existing) chosen = resolveExisting(answer.existing);
-            if (!chosen && proposed) {
-        // Prefer the exact existing tag, so a blocked tag cannot be redirected to a singular or plural alias.
-        chosen = known.has(proposed) ? proposed : [...known.keys()].sort().find((k) => sameTag(k, proposed)) || "";
+      let existingMatch = answer.existing ? resolveExisting(answer.existing) : "";
+      if (!existingMatch && answer.name) existingMatch = resolveName(answer.name);
+      let reused = Boolean(existingMatch);
+      let chosen = existingMatch || (answer.name ? cleanTag(answer.name) : "");
+
+      const namesSource = (name: string | null | undefined): boolean => {
+        if (!name) return false;
+        const retired = (tag: string) => [...state.splitParents].some((parent) => sameTag(parent, tag));
+        if (state.isSource(name) || retired(name)) return true;
+        const resolved = resolveExisting(name);
+        return Boolean(resolved && (state.isSource(resolved) || retired(resolved)));
+      };
+      if (namesSource(answer.existing) || namesSource(answer.name) || (chosen && state.isSource(chosen))) {
+        // The same AI response supplies an alternative, so a rejected source name needs no second call.
+        const alternatives: { tag: string; existing: boolean }[] = [];
+        const addAlternative = (name: string | null | undefined) => {
+          if (!name || namesSource(name) || isForbiddenSuggestion(pageKey(name))) return;
+          const proposed = cleanTag(name);
+          if (!proposed) return;
+          const match = resolveName(name);
+          const tag = match || proposed;
+          if (unavailable(tag) || isForbiddenSuggestion(pageKey(tag))) return;
+          alternatives.push({ tag, existing: Boolean(match) });
+        };
+        addAlternative(answer.existing);
+        addAlternative(answer.name);
+        addAlternative(answer.alternative);
+        const fallback = alternatives[0];
+        if (!fallback) {
+          decline();
+          continue;
+        }
+        chosen = fallback.tag;
+        reused = fallback.existing;
       }
-      const reused = Boolean(chosen);
-      if (!chosen) chosen = proposed;
+
       if (chosen && (unavailable(chosen) || isForbiddenSuggestion(pageKey(chosen)))) {
         decline();
         continue;
@@ -277,6 +642,23 @@ export class TagSuggestionWorker {
 
       const vectorMembers = members.filter((m) => state.vectors.has(m));
       if (!vectorMembers.length) continue;
+      const namingFeedback = tagFeedback({ ...state, baseline: current.baseline });
+      const namingCenter = centroid(vectorMembers.map((m) => state.vectors.get(m)!));
+      const discouraged = usable.filter((m) => {
+        const penalty = namingFeedback.penalty(m, chosen);
+        return penalty > 0 && dot(state.vectors.get(m)!, namingCenter) < EXISTING_TAG_MIN + penalty;
+      });
+      if (discouraged.length) {
+        // Remember this naming attempt so rejected members do not cause repeated AI calls.
+        this.vectors.setMeta("tag-declined-clusters", JSON.stringify([...this.declined(), discouraged].slice(-500)));
+        const rejectedIds = new Set(discouraged);
+        for (let i = usable.length - 1; i >= 0; i--) if (rejectedIds.has(usable[i])) usable.splice(i, 1);
+        if (!usable.length) {
+          decline();
+          continue;
+        }
+      }
+
       const stored = makeCluster(id, vectorMembers, state.vectors);
       let page = clusterPage(state.pages, chosen, stored, Date.now());
       const existingPage = state.pages.find((p) => p.id === pageId(chosen));
@@ -314,7 +696,7 @@ export class TagSuggestionWorker {
     const center = centroid(members.map((id) => state.vectors.get(id)!));
     const known = this.knownTags(state);
     const analysis = this.analyze(state);
-    const existing = [...known.keys()].sort().filter((tag) => !isForbiddenSuggestion(tag) && !analysis.blocked.has(tag)).map((tag) => {
+    const existing = [...known.keys()].sort().filter((tag) => !isForbiddenSuggestion(tag) && !analysis.blocked.has(tag) && !state.isSource(tag)).map((tag) => {
       let best = 0;
       let example = "";
       for (const i of state.items) {
@@ -330,6 +712,7 @@ export class TagSuggestionWorker {
     return {
       notes: members.slice(0, 8).map((id) => meaningBody(byId.get(id)!).slice(0, 600)),
       existing: existing.map((e) => ({ tag: e.tag, examples: close.has(e.tag) && e.example ? [e.example] : [] })),
+      sources: state.sources,
     };
   }
 }
