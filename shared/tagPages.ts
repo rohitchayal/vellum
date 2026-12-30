@@ -6,6 +6,7 @@ import type { CommentIntegration } from "./commentIntegration";
  */
 import { linksOf } from "./links";
 import type { SuggestedTag, TagCluster } from "./tagSuggestions";
+import { isForbiddenSuggestion } from "./tagPolicy";
 import { isOneField, tagsOf, writing } from "./vault";
 
 /** One paragraph of writing, or a reference to a Vault note. */
@@ -192,7 +193,7 @@ export function allPages(items: (Note & { updatedAt?: number; createdAt?: number
     for (const suggestion of item.suggestedTags) {
       if (!suggestion || typeof suggestion.tag !== "string") continue;
       const key = pageKey(suggestion.tag);
-      if (!key || carried.has(key) || handled.has(key) || seen.has(key)) continue;
+      if (!key || isForbiddenSuggestion(key) || carried.has(key) || handled.has(key) || seen.has(key)) continue;
       if (seen.size >= 2) break;
       seen.add(key);
       const record = records.find((page) => !page.deleted && page.key === key);
