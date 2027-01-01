@@ -14,6 +14,7 @@ import { migrateInboxTodos } from "./todo";
 import { mountAdd } from "./add";
 import "./pdf"; // shared PDFs go to the Library (sets the capture hook)
 import { mountMail } from "./mail";
+import { mountWeekly, startWeeklyScheduler } from "./weeklyEmail";
 import { readFileSync } from "node:fs";
 import { FILE_NAME, ID_NAME } from "../shared/sync";
 import { Store } from "./store";
@@ -68,6 +69,9 @@ if (store) {
 if (store) setTimeout(() => void backfillYouTubeTitles(store).catch(() => undefined), 5000);
 mountAdd(app, store);
 mountMail(app, store);
+mountWeekly(app, store);
+// Weekly recap email (off unless VELLUM_WEEKLY_EMAIL=1).
+if (store) startWeeklyScheduler(store);
 
 // Search by meaning: vectors for every Vault entry, made in the background whenever notes change (and once at start-up, which is the backfill).
 const vectors = store && process.env.VELLUM_EMBED !== "0" ? new VectorStore(process.env.VELLUM_DATA_DIR!) : null;

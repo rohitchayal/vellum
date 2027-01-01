@@ -9,6 +9,7 @@ import type { Fields } from "../shared/sync";
 import { assertPublic, clean, extractArticle, peekLink } from "./article";
 import { extOf, MAX_IMAGE, MIME_OF, newCardId } from "./capture";
 import type { Store } from "./store";
+import { handleWeeklyReply, type WeeklyDeps } from "./weeklyEmail";
 
 /**
  * Email to Vellum. A message from an allowed sender to the private address becomes cards in the Vault Inbox:
@@ -322,7 +323,7 @@ function note(result: MailResult) {
   else if (result.status === "kept") console.log(`mail: kept ${result.cards.length} card(s)`);
 }
 
-export function mountMail(app: Hono, store: Store | null) {
+export function mountMail(app: Hono, store: Store | null, weeklyDeps: WeeklyDeps = {}) {
   if (store) ensureTable(store);
   const done = (c: Context, result: MailResult) => {
     note(result);
@@ -343,6 +344,8 @@ export function mountMail(app: Hono, store: Store | null) {
     const mail = await mailFromAgentMail(event, cfg);
     if (!mail) return c.json({ ok: true }, 202);
     try {
+      // A reply to the weekly recap email is handled there (comments, deletes), never kept as an Inbox card.
+      if ((await handleWeeklyReply(store, event as Record<string, any>, mail, weeklyDeps)).handled) return c.json({ ok: true }, 202);
       return done(c, await keepMail(store, mail));
     } catch {
       console.log("mail: failed, the sender will retry");
@@ -383,6 +386,7 @@ export function mountMail(app: Hono, store: Store | null) {
       return c.json({ message: "Could not read that message." }, 400);
     }
     try {
+      if ((await handleWeeklyReply(store, { message: { in_reply_to: mail.headers["in-reply-to"], references: mail.headers["references"], message_id: mail.key } }, mail, weeklyDeps)).handled) return c.json({ ok: true }, 202);
       return done(c, await keepMail(store, mail));
     } catch {
       console.log("mail: failed, the sender will retry");
